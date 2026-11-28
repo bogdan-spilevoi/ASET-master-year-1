@@ -1,13 +1,27 @@
 using System.Diagnostics;
+using System.Threading.RateLimiting;
 using SkiaSharp;
 
 namespace SmartLost.Ai.Api;
 
 internal sealed class ModelRunner(IConfiguration configuration, IHostEnvironment environment,
-    IHostApplicationLifetime lifetime, ILogger<ModelRunner> logger)
+    IHostApplicationLifetime lifetime, ILogger<ModelRunner> logger) : IDisposable
 {
-    private readonly SemaphoreSlim _dinoSlot = new(1, 1);
-    private readonly SemaphoreSlim _qwenSlot = new(1, 1);
+    private readonly ConcurrencyLimiter _dinoSlot = CreateLimiter(permitLimit: 2, queueLimit: 16);
+    private readonly ConcurrencyLimiter _qwenSlot = CreateLimiter(permitLimit: 1, queueLimit: 0);
+
+    private static ConcurrencyLimiter CreateLimiter(int permitLimit, int queueLimit) => new(new ConcurrencyLimiterOptions
+    {
+        PermitLimit = permitLimit,
+        QueueLimit = queueLimit,
+        QueueProcessingOrder = QueueProcessingOrder.OldestFirst
+    });
+
+    public void Dispose()
+    {
+        _dinoSlot.Dispose();
+        _qwenSlot.Dispose();
+    }
 
     public Task<IResult> RunDinoAsync(HttpContext context) =>
         RunAsync(context, Resolve("Dino", "DINOv3-ViTL16-ONNX", "DinoVision"), _dinoSlot);
@@ -18,7 +32,7 @@ internal sealed class ModelRunner(IConfiguration configuration, IHostEnvironment
     private static string DefaultPath(string project, string assembly) =>
         $"../{project}/bin/Release/net10.0/{assembly}.dll";
 
-    private async Task<IResult> RunAsync(HttpContext context, string assembly, SemaphoreSlim slot)
+    private async Task<IResult> RunAsync(HttpContext context, string assembly, ConcurrencyLimiter slot)
     {
         string? extension = context.Request.ContentType?.ToLowerInvariant() switch
         {
@@ -30,17 +44,20 @@ internal sealed class ModelRunner(IConfiguration configuration, IHostEnvironment
         {
             return Results.StatusCode(StatusCodes.Status415UnsupportedMediaType);
         }
-        if (!slot.Wait(0, context.RequestAborted))
-        {
-            context.Response.Headers.RetryAfter = "10";
-            return Results.StatusCode(StatusCodes.Status429TooManyRequests);
-        }
-
-        string temporary = Path.Combine(Path.GetTempPath(), $"{Guid.NewGuid():N}{extension}");
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted, lifetime.ApplicationStopping);
         deadline.CancelAfter(TimeSpan.FromMinutes(3));
+        string? temporary = null;
+        RateLimitLease? lease = null;
         try
         {
+            lease = await slot.AcquireAsync(permitCount: 1, cancellationToken: deadline.Token);
+            if (!lease.IsAcquired)
+            {
+                context.Response.Headers.RetryAfter = "10";
+                return Results.StatusCode(StatusCodes.Status429TooManyRequests);
+            }
+
+            temporary = Path.Combine(Path.GetTempPath(), $"{Guid.NewGuid():N}{extension}");
             await using (var file = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
             {
                 await context.Request.Body.CopyToAsync(file, deadline.Token);
@@ -88,8 +105,17 @@ internal sealed class ModelRunner(IConfiguration configuration, IHostEnvironment
         }
         finally
         {
-            try { File.Delete(temporary); }
-            finally { slot.Release(); }
+            try
+            {
+                if (temporary is not null)
+                {
+                    File.Delete(temporary);
+                }
+            }
+            finally
+            {
+                lease?.Dispose();
+            }
         }
     }
 
