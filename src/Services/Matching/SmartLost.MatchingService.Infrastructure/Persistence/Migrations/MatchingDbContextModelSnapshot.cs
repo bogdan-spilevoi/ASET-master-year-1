@@ -241,6 +241,91 @@ namespace SmartLost.MatchingService.Infrastructure.Persistence.Migrations
 
                     b.ToTable("PhotoAnalyses", (string)null);
                 });
+
+            modelBuilder.Entity("SmartLost.MatchingService.Infrastructure.Focus.PhotoFocusJob", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("Attempt")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime>("DueAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("ErrorCode")
+                        .HasColumnType("text");
+
+                    b.Property<Guid>("Lease")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("ListingId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("ModelVersion")
+                        .HasColumnType("text");
+
+                    b.Property<Guid>("PhotoId")
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("PhotoRevision")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("PreprocessingVersion")
+                        .HasColumnType("text");
+
+                    b.Property<string>("ProposalsJson")
+                        .HasColumnType("text");
+
+                    b.Property<Guid?>("RepresentationId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("RequestJson")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<uint>("RowVersion")
+                        .IsConcurrencyToken()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("xid")
+                        .HasColumnName("xmin");
+
+                    b.Property<string>("State")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.PrimitiveCollection<float[]>("Vector")
+                        .HasColumnType("real[]");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("State", "DueAt");
+
+                    b.ToTable("PhotoFocusJobs", (string)null);
+                });
+
+            modelBuilder.Entity("SmartLost.MatchingService.Infrastructure.Focus.PhotoFocusSelection", b =>
+                {
+                    b.Property<Guid>("ListingId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("PhotoId")
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("PhotoRevision")
+                        .HasColumnType("integer");
+
+                    b.Property<Guid?>("ActiveCropId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("SelectedCropId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("ListingId", "PhotoId", "PhotoRevision");
+
+                    b.ToTable("PhotoFocusSelections", (string)null);
+                });
 #pragma warning restore 612, 618
         }
     }

@@ -4,5 +4,6 @@ public enum VisualSuggestionStatus
 {
     Ready,
     Pending,
-    Unavailable
+    Unavailable,
+    Failed
 }

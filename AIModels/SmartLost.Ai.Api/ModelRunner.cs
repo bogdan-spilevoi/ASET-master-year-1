@@ -13,7 +13,7 @@ internal sealed class ModelRunner(IConfiguration configuration, IHostEnvironment
     private static string DefaultPath(string project, string assembly) =>
         $"../{project}/bin/Release/net10.0/{assembly}.dll";
 
-    public async Task<IResult> RunAsync(HttpContext context, string assembly)
+    public async Task<IResult> RunAsync(HttpContext context, string assembly, string? localizationHint = null)
     {
         string? extension = context.Request.ContentType?.ToLowerInvariant() switch
         {
@@ -55,6 +55,11 @@ internal sealed class ModelRunner(IConfiguration configuration, IHostEnvironment
             var start = new ProcessStartInfo("dotnet") { UseShellExecute = false, RedirectStandardOutput = true };
             start.ArgumentList.Add(assembly);
             start.ArgumentList.Add(temporary);
+            if (localizationHint is not null)
+            {
+                start.ArgumentList.Add("--localize");
+                start.ArgumentList.Add(localizationHint);
+            }
             using var process = Process.Start(start) ?? throw new InvalidOperationException("Cannot start inference.");
             try
             {

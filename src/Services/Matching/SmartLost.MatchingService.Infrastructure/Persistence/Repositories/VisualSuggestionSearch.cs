@@ -10,12 +10,35 @@ public sealed class VisualSuggestionSearch(MatchingDbContext context, MatchingOp
 {
     // A single PostgreSQL statement uses one snapshot for status, ranking and cursor validation.
     private const string SearchQuery = """
-        WITH source AS (
+        WITH active_crops AS NOT MATERIALIZED (
+            SELECT selection."ListingId", selection."PhotoId", selection."PhotoRevision", job."RepresentationId" AS "Id",
+                job."Vector", job."ModelVersion", job."PreprocessingVersion"
+            FROM "PhotoFocusSelections" selection
+            JOIN "PhotoFocusJobs" job ON job."Id" = selection."ActiveCropId"
+                AND job."ListingId" = selection."ListingId" AND job."PhotoId" = selection."PhotoId"
+                AND job."PhotoRevision" = selection."PhotoRevision"
+            WHERE job."State" = 'Ready' AND job."ModelVersion" = @model AND job."PreprocessingVersion" = @preprocessing
+        ), representations AS NOT MATERIALIZED (
+            SELECT * FROM active_crops
+            UNION ALL
+            SELECT full_photo."ListingId", full_photo."PhotoId", full_photo."PhotoRevision", full_photo."Id",
+                full_photo."Vector", full_photo."ModelVersion", full_photo."PreprocessingVersion"
+            FROM "ImageEmbeddings" full_photo
+            WHERE full_photo."ModelVersion" = @model AND full_photo."PreprocessingVersion" = @preprocessing
+                AND NOT EXISTS (SELECT 1 FROM active_crops crop WHERE crop."ListingId" = full_photo."ListingId"
+                    AND crop."PhotoId" = full_photo."PhotoId" AND crop."PhotoRevision" = full_photo."PhotoRevision")
+        ), source AS (
             SELECT l."Id", l."SourceRevision", l."Type", l."AuthorId", l."OccurredOn", l."Eligible",
                 l."CurrentPhotoId", l."CurrentPhotoRevision", e."Id" AS "EmbeddingId",
-                e."Vector", e."ModelVersion", e."PreprocessingVersion"
+                e."Vector", e."ModelVersion", e."PreprocessingVersion",
+                e."Id" IS NULL AND EXISTS (
+                    SELECT 1 FROM "EmbeddingPreparationTasks" t
+                    WHERE t."ListingId" = l."Id" AND t."PhotoId" = l."CurrentPhotoId"
+                        AND t."PhotoRevision" = l."CurrentPhotoRevision" AND t."IsPublicationWork"
+                        AND t."ModelVersion" = @model AND t."PreprocessingVersion" = @preprocessing AND t."State" = 'Failed'
+                ) AS "PreparationFailed"
             FROM "SearchListings" l
-            LEFT JOIN "ImageEmbeddings" e ON e."ListingId" = l."Id"
+            LEFT JOIN representations e ON e."ListingId" = l."Id"
                 AND e."PhotoId" = l."CurrentPhotoId" AND e."PhotoRevision" = l."CurrentPhotoRevision"
                 AND e."ModelVersion" = @model
                 AND e."PreprocessingVersion" = @preprocessing
@@ -28,7 +51,7 @@ public sealed class VisualSuggestionSearch(MatchingDbContext context, MatchingOp
             FROM source s
             JOIN "SearchListings" candidate ON candidate."Eligible" AND candidate."AuthorId" <> s."AuthorId"
                 AND candidate."Type" = CASE WHEN s."Type" = 'Lost' THEN 'Found' ELSE 'Lost' END
-            JOIN "ImageEmbeddings" e ON e."ListingId" = candidate."Id"
+            JOIN representations e ON e."ListingId" = candidate."Id"
                 AND e."PhotoId" = candidate."CurrentPhotoId" AND e."PhotoRevision" = candidate."CurrentPhotoRevision"
                 AND e."ModelVersion" = s."ModelVersion" AND e."PreprocessingVersion" = s."PreprocessingVersion"
             WHERE s."Eligible" AND s."SourceRevision" = @source_revision AND s."EmbeddingId" IS NOT NULL
@@ -44,7 +67,7 @@ public sealed class VisualSuggestionSearch(MatchingDbContext context, MatchingOp
             ORDER BY "Distance", "ListingId"
             LIMIT @page_limit
         )
-        SELECT s."SourceRevision", s."Eligible", s."CurrentPhotoId", s."CurrentPhotoRevision", s."EmbeddingId",
+        SELECT s."SourceRevision", s."Eligible", s."CurrentPhotoId", s."CurrentPhotoRevision", s."EmbeddingId", s."PreparationFailed",
             p."ListingId", p."ListingRevision", p."PhotoId", p."PhotoRevision", p."Distance"
         FROM (VALUES (1)) AS seed(n)
         LEFT JOIN source s ON TRUE
@@ -72,7 +95,8 @@ public sealed class VisualSuggestionSearch(MatchingDbContext context, MatchingOp
         return new VisualSearchPage(source.SourceRevision, source.Eligible.GetValueOrDefault(), source.CurrentPhotoId,
             source.CurrentPhotoRevision, source.EmbeddingId,
             [.. rows.Where(row => row.ListingId.HasValue).Select(row => new VisualSearchHit(row.ListingId!.Value,
-                row.ListingRevision!.Value, row.PhotoId!.Value, row.PhotoRevision!.Value, row.Distance!.Value))]);
+                row.ListingRevision!.Value, row.PhotoId!.Value, row.PhotoRevision!.Value, row.Distance!.Value))],
+            source.PreparationFailed.GetValueOrDefault());
     }
 
     private sealed class SearchRow
@@ -98,6 +122,11 @@ public sealed class VisualSuggestionSearch(MatchingDbContext context, MatchingOp
         }
 
         public Guid? EmbeddingId
+        {
+            get; init;
+        }
+
+        public bool? PreparationFailed
         {
             get; init;
         }

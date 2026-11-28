@@ -68,6 +68,8 @@ Start with no cursor on a fresh visit to discover embeddings that became ready s
 the last visit. `Ready` indicates results to review, `CaughtUp` means a fresh search has
 no unreviewed results, and `EndOfResults` means a continuation has reached the end.
 `Pending` means the source projection or embedding is still being prepared.
+`Failed` means preparation exhausted its attempts for the current photo and no
+compatible representation is ready. Already embedded listings remain searchable.
 `Unavailable` means the source cannot participate.
 A stale cursor or source revision returns 409.
 
@@ -327,3 +329,38 @@ with no HIGH/CRITICAL vulnerabilities or secrets, and the repository filesystem 
 passed without HIGH/CRITICAL dependency/configuration findings. Swagger/OpenAPI returned
 200 from a temporary container on loopback 5082, which was removed afterward. The
 temporary check did not connect to an application database. Hosted CI validation is separate.
+
+## Focus on my item
+
+These owner-only operations are available in Development Swagger for both Lost and
+Found listings, including drafts and published listings after reviewing suggestions.
+Use the bearer token and the current photo ID and revision from the draft details or
+suggestions response. The base path below is
+`/api/listings/{listingId}/focus/{photoId}/{revision}`.
+
+| Method and suffix | Use |
+| --- | --- |
+| GET `/photo` | Open the correctly oriented original preview. Its visible bounds define the coordinates. |
+| POST `/proposals` | Submit an optional Qwen localization job with a client-generated `operationId` and a `hint` of up to 160 characters. |
+| GET `?operationId={id}` | Poll the job. A successful proposal returns up to three boxes. `Failed` and an empty box list both allow manual selection. Omit the parameter to read the selected and active crop IDs. |
+| PUT `/selection` | Confirm a suggested, adjusted, or manually drawn box with a new `operationId`. Supply the current `selectedCropId` as `expectedSelectionId`, or `null` on the first confirmation. |
+
+Coordinates are **integer edges from 0 to 1000** on each axis, measured from the
+top left of the upright image. Right and bottom are exclusive. A confirmation body
+can look like this. Generate a new UUID for a new selection.
+
+```json
+{
+  "operationId": "0b554ff1-d8ca-4aff-ada2-e94f65368199",
+  "expectedSelectionId": null,
+  "box": { "left": 250, "top": 150, "right": 800, "bottom": 875 }
+}
+```
+
+Poll the same operation until it is `Ready` and its ID equals `activeCropId`.
+While work is pending or failed, suggestions continue with the last ready representation,
+or the whole photo when there is no active crop. The preview and thumbnails display
+the original. A 409 on confirmation means the selected crop changed. Reload the
+status before submitting a different confirmation. Resend the identical confirmation
+and operation ID to retry a failed job. Once the crop is active, refresh suggestions
+without the old cursor. Prior dismissals for the same original photos still apply.

@@ -9,5 +9,6 @@ public enum SuggestionFeedState
     Pending,
     Unavailable,
     CaughtUp,
-    EndOfResults
+    EndOfResults,
+    Failed
 }

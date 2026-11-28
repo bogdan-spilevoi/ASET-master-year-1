@@ -141,3 +141,7 @@ setting, for example in unit tests or a plain `dotnet run`, a process-local stor
 Only successful results are cached, and a Redis outage falls back to the database read.
 List/detail reads still execute their
 Open-only SQL queries. See [flow, policy and AOP explanation](../../../docs/QUERY_CACHING.md).
+
+Owners can request Qwen localization and confirm manual or proposed crops on draft
+and open listings. The original remains the display photo, and personal dismissals
+keep their original-photo scope. [Focus API and Swagger steps](SmartLost.ListingsService.Api/README.md#focus-on-my-item)

@@ -28,6 +28,7 @@ public sealed class VisualSuggestionSearchTests
         rows.Columns.Add("PhotoId", typeof(Guid));
         rows.Columns.Add("PhotoRevision", typeof(int));
         rows.Columns.Add("Distance", typeof(double));
+        rows.Columns.Add("PreparationFailed", typeof(bool));
         var cursor = new VisualSearchCursor(Guid.NewGuid(), 3, 0.12345678901234567, Guid.NewGuid());
         var listing = Guid.NewGuid();
         var sourcePhoto = Guid.NewGuid();

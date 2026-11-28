@@ -255,7 +255,8 @@ sequenceDiagram
 A missing or incorrect key returns 401 before dispatch. Invalid input returns 400. A newer
 projected revision or a cursor bound to a different source returns 409. Sources awaiting a
 vector return Pending. Candidates awaiting vectors are omitted until a fresh search can
-read their ready embeddings. Listings calls the route from its owner feed and rechecks each
+read their ready embeddings. Exhausted current-photo work reports Failed when there is no
+compatible stored representation. Listings calls the route from its owner feed and rechecks each
 batch against its own state. Matching reads only its own database for this query.
 
 ## Local Kubernetes alternative
@@ -440,3 +441,22 @@ current reservations, recoveries and revision-specific pair rejections to each r
   and model tests.
 - 2026-10-26: added nullable CurrentPhotoId/CurrentPhotoRevision to SearchListing.
 - Added the separate NMF model and unit-test flow for SearchListing/ImageEmbedding.
+
+## Photo focus and representation changes
+
+```mermaid
+sequenceDiagram
+    participant L as Listings
+    participant M as Matching
+    participant DB as Matching PostgreSQL
+    participant AI as Qwen or DINOv3 runtime
+    L->>M: 1. Submit authenticated proposal or owner-confirmed crop
+    M->>DB: 2. Record durable job and compare selection on confirmation
+    M->>DB: 3. Claim a due job with an expiring lease
+    M->>L: 4. Get upright original for proposals or rendered crop for confirmation
+    M->>AI: 5. Localize or embed, depending on the operation
+    M->>DB: 6. Retry failures, save proposals, or atomically activate a current crop
+    L->>M: 7. Request ranked page
+    M->>DB: 8. Rank stored compatible full and active crop representations
+    M-->>L: 9. Return ranks or conflict for an old source representation cursor
+```

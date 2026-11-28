@@ -26,13 +26,15 @@ public sealed class VisualSuggestionQueryTests
     [InlineData(2, true, false, false, VisualSuggestionStatus.Unavailable)]
     [InlineData(2, true, true, false, VisualSuggestionStatus.Pending)]
     [InlineData(2, true, true, true, VisualSuggestionStatus.Ready)]
+    [InlineData(2, true, true, false, VisualSuggestionStatus.Failed, true)]
+    [InlineData(2, true, true, true, VisualSuggestionStatus.Ready, true)]
     public async Task MapsSourceStateBeforeReturningAnEmptyPage(int? revision, bool eligible, bool hasPhoto,
-        bool hasEmbedding, VisualSuggestionStatus expected)
+        bool hasEmbedding, VisualSuggestionStatus expected, bool preparationFailed = false)
     {
         IVisualSuggestionSearch search = Substitute.For<IVisualSuggestionSearch>();
         search.SearchAsync(_sourceId, 2, 20, null, CancellationToken.None)
             .Returns(new VisualSearchPage(revision, eligible, hasPhoto ? _photoId : null, hasPhoto ? 3 : null,
-                hasEmbedding ? _embeddingId : null, []));
+                hasEmbedding ? _embeddingId : null, [], preparationFailed));
         var handler = new GetVisualSuggestionsQueryHandler(search);
 
         VisualSuggestionsResponse result = (await handler.Handle(new(_sourceId, 2, 20, null), CancellationToken.None)).Value;

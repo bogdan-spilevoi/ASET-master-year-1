@@ -6,15 +6,21 @@ using System.Security.Claims;
 using System.Text;
 using MediatR;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Tokens;
 using Npgsql;
 using SkiaSharp;
+using SmartLost.BuildingBlocks.Infrastructure.Outbox;
 using SmartLost.Contracts.Listings;
 using SmartLost.ListingsService.Api.Contracts;
 using SmartLost.ListingsService.Application.Dtos;
@@ -24,9 +30,13 @@ using SmartLost.ListingsService.Domain.ValueObjects;
 using SmartLost.ListingsService.Infrastructure.Matching;
 using SmartLost.ListingsService.Infrastructure.Persistence;
 using SmartLost.MatchingService.Application.Commands.ApplyListingSnapshot;
+using SmartLost.MatchingService.Application.Interfaces;
 using SmartLost.MatchingService.Application.Services;
 using SmartLost.MatchingService.Domain.Entities;
+using SmartLost.MatchingService.Domain.Enums;
 using SmartLost.MatchingService.Domain.ValueObjects;
+using SmartLost.MatchingService.Infrastructure.Ai;
+using SmartLost.MatchingService.Infrastructure.Focus;
 using SmartLost.MatchingService.Infrastructure.Persistence;
 using Testcontainers.PostgreSql;
 using Xunit;
@@ -34,7 +44,7 @@ using ListingsProgram = SmartLost.ListingsService.Api.Program;
 
 namespace SmartLost.MatchingService.IntegrationTests;
 
-public sealed class ListingsSuggestionFeedTests
+public sealed partial class ListingsSuggestionFeedTests
 {
     private static readonly DateTime _now = new(2026, 11, 20, 12, 0, 0, DateTimeKind.Utc);
 
@@ -292,33 +302,56 @@ public sealed class ListingsSuggestionFeedTests
         db.Add(new PhotoPayload(photo.Id, encoded.ToArray()));
     }
 
-    private sealed class SuggestionHosts : IAsyncDisposable
+    private sealed class SuggestionHosts(bool brokered = false, DbCommandInterceptor? metrics = null) : IAsyncDisposable
     {
         private const string Key = "test-only-listings-matching-service-key";
         private readonly string _jwtKey = Guid.NewGuid().ToString("N") + Guid.NewGuid().ToString("N");
-        private readonly PostgreSqlContainer _server = new PostgreSqlBuilder(MatchingPostgreSqlImages.Current)
+        private readonly ListingSnapshotBroker? _broker = brokered ? new ListingSnapshotBroker() : null;
+        private readonly PostgreSqlContainer? _server = brokered ? null : new PostgreSqlBuilder(MatchingPostgreSqlImages.Current)
             .WithDatabase("matching_feed_tests").WithUsername("suggestion_tests").WithPassword("test-only-database-password").Build();
 
         private WebApplicationFactory<Program> _matching = null!;
         private WebApplicationFactory<ListingsProgram> _listings = null!;
         private string _listingsConnection = null!;
+        private string _matchingConnection = null!;
 
         public Func<Task>? AfterRanking
         {
             get; set;
         }
 
+        public FocusModels Models { get; } = new();
+
+        public async Task<bool> RunFocusAsync()
+        {
+            await using AsyncServiceScope scope = _matching.Services.CreateAsyncScope();
+            return await scope.ServiceProvider.GetRequiredService<PhotoFocusProcessor>().ProcessNextAsync(CancellationToken.None);
+        }
+
         public async Task StartAsync()
         {
-            await _server.StartAsync();
-            string matchingConnection = _server.GetConnectionString();
-            _listingsConnection = new NpgsqlConnectionStringBuilder(matchingConnection)
+            if (_broker is not null)
+            {
+                await _broker.InitializeAsync();
+                _matchingConnection = _broker.Database.GetConnectionString();
+            }
+            else
+            {
+                await _server!.StartAsync();
+                _matchingConnection = _server.GetConnectionString();
+            }
+            _listingsConnection = new NpgsqlConnectionStringBuilder(_matchingConnection)
             {
                 Database = "listings_feed_tests"
             }.ConnectionString;
-            _matching = new MatchingHost(matchingConnection);
+            Dictionary<string, string?> settings = _broker?.Settings() ?? [];
+            settings["ConnectionStrings:MatchingDatabase"] = _matchingConnection;
+            settings["ListingsPhotos:ApiKey"] = Key;
+            settings["MockAdapters:Enabled"] = "true";
+            settings["PhotoFocus:WorkerEnabled"] = brokered ? "true" : "false";
+            _matching = new MatchingHost(settings, Models, () => new PrivatePhotoTransport(_listings.Server), metrics);
             _listings = new ListingsHost(_listingsConnection, _jwtKey, () =>
-                new AfterResponseHandler(_matching.Server.CreateHandler(), () => AfterRanking?.Invoke() ?? Task.CompletedTask));
+                new AfterResponseHandler(_matching.Server.CreateHandler(), () => AfterRanking?.Invoke() ?? Task.CompletedTask), metrics);
             await using (ListingsDbContext context = ListingsDb())
             {
                 await context.Database.MigrateAsync();
@@ -330,6 +363,40 @@ public sealed class ListingsSuggestionFeedTests
         public ListingsDbContext ListingsDb()
         {
             return new ListingsDbContext(new DbContextOptionsBuilder<ListingsDbContext>().UseNpgsql(_listingsConnection).Options);
+        }
+
+        public MatchingDbContext MatchingDb()
+        {
+            return new MatchingDbContext(new DbContextOptionsBuilder<MatchingDbContext>().UseNpgsql(_matchingConnection).Options);
+        }
+
+        public async Task PublishOutboxAsync(int expected)
+        {
+            await using ListingsDbContext listings = ListingsDb();
+            var processor = new OutboxProcessor<ListingsDbContext>(listings, _broker!.Publisher,
+                Options.Create(new OutboxOptions()), TimeProvider.System, NullLogger<OutboxProcessor<ListingsDbContext>>.Instance);
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            int delivered = 0;
+            int batch;
+            do
+            {
+                batch = await processor.ProcessBatchAsync(deadline.Token);
+                delivered += batch;
+            }
+            while (batch > 0);
+            Assert.Equal(expected, delivered);
+            Assert.False(await listings.OutboxMessages.AnyAsync(row => row.ProcessedOn == null));
+        }
+
+        public async Task WaitForPreparationAsync(Guid listingId, EmbeddingPreparationState state)
+        {
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            await using MatchingDbContext db = MatchingDb();
+            while (!await db.EmbeddingPreparationTasks.AnyAsync(row => row.ListingId == listingId &&
+                       row.IsPublicationWork && row.State == state, deadline.Token))
+            {
+                await Task.Delay(50, deadline.Token);
+            }
         }
 
         public HttpClient Client(Guid owner)
@@ -377,24 +444,51 @@ public sealed class ListingsSuggestionFeedTests
                 await _matching.DisposeAsync();
             }
 
-            await _server.DisposeAsync();
-        }
-
-        private sealed class MatchingHost(string connectionString) : WebApplicationFactory<Program>
-        {
-            protected override IHost CreateHost(IHostBuilder builder)
+            if (_broker is not null)
             {
-                builder.ConfigureHostConfiguration(configuration => configuration.AddInMemoryCollection(new Dictionary<string, string?>
-                {
-                    ["ConnectionStrings:MatchingDatabase"] = connectionString,
-                    ["ListingsPhotos:ApiKey"] = Key,
-                    ["MockAdapters:Enabled"] = "true"
-                }));
-                return base.CreateHost(builder);
+                await _broker.DisposeAsync();
+            }
+            if (_server is not null)
+            {
+                await _server.DisposeAsync();
             }
         }
 
-        private sealed class ListingsHost(string connectionString, string jwtKey, Func<HttpMessageHandler> matching) : WebApplicationFactory<ListingsProgram>
+        private sealed class MatchingHost(Dictionary<string, string?> settings, FocusModels models, Func<HttpMessageHandler> photos,
+            DbCommandInterceptor? metrics) : WebApplicationFactory<Program>
+        {
+            protected override IHost CreateHost(IHostBuilder builder)
+            {
+                builder.ConfigureHostConfiguration(configuration => configuration.AddInMemoryCollection(settings));
+                return base.CreateHost(builder);
+            }
+
+            protected override void ConfigureWebHost(IWebHostBuilder builder)
+            {
+                if (metrics is not null)
+                {
+                    builder.ConfigureLogging(logging => logging.ClearProviders());
+                }
+                builder.ConfigureTestServices(services =>
+                {
+                    services.AddSingleton(new MatchingOptions
+                    {
+                        MaximumAttempts = 1
+                    });
+                    if (metrics is not null)
+                    {
+                        services.ConfigureDbContext<MatchingDbContext>(options => options.AddInterceptors(metrics));
+                    }
+                    services.AddSingleton<IPhotoLocalizer>(models);
+                    services.AddSingleton<IImageEmbeddingGenerator>(models);
+                    services.AddSingleton<IPhotoAnalyzer>(models);
+                    services.AddHttpClient(nameof(ListingsPhotoClient)).ConfigurePrimaryHttpMessageHandler(photos);
+                });
+            }
+        }
+
+        private sealed class ListingsHost(string connectionString, string jwtKey, Func<HttpMessageHandler> matching,
+            DbCommandInterceptor? metrics) : WebApplicationFactory<ListingsProgram>
         {
             protected override IHost CreateHost(IHostBuilder builder)
             {
@@ -409,8 +503,42 @@ public sealed class ListingsSuggestionFeedTests
 
             protected override void ConfigureWebHost(IWebHostBuilder builder)
             {
-                builder.ConfigureTestServices(services => services.AddHttpClient<IMatchingVisualReader, MatchingVisualReader>()
-                    .ConfigurePrimaryHttpMessageHandler(matching));
+                if (metrics is not null)
+                {
+                    builder.ConfigureLogging(logging => logging.ClearProviders());
+                }
+                builder.ConfigureTestServices(services =>
+                {
+                    if (metrics is not null)
+                    {
+                        services.ConfigureDbContext<ListingsDbContext>(options => options.AddInterceptors(metrics));
+                    }
+                    services.AddHttpClient<IMatchingVisualReader, MatchingVisualReader>().ConfigurePrimaryHttpMessageHandler(matching);
+                    services.AddHttpClient<IMatchingFocusClient, MatchingFocusClient>().ConfigurePrimaryHttpMessageHandler(matching);
+                });
+            }
+        }
+
+        private sealed class PrivatePhotoTransport(TestServer server) : HttpMessageHandler
+        {
+            protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+            {
+                HttpContext context = await server.SendAsync(http =>
+                {
+                    http.Connection.LocalPort = 8082;
+                    http.Request.Path = request.RequestUri!.AbsolutePath;
+                    http.Request.QueryString = new QueryString(request.RequestUri.Query);
+                    http.Request.Headers["X-Listings-Photo-Key"] = Assert.Single(request.Headers.GetValues("X-Listings-Photo-Key"));
+                }, cancellationToken);
+                var response = new HttpResponseMessage((HttpStatusCode)context.Response.StatusCode)
+                {
+                    Content = new StreamContent(context.Response.Body)
+                };
+                if (context.Response.ContentType is string type)
+                {
+                    response.Content.Headers.ContentType = MediaTypeHeaderValue.Parse(type);
+                }
+                return response;
             }
         }
 

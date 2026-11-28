@@ -29,4 +29,11 @@ app.Use(async (context, next) =>
 
 app.MapPost("/embeddings", (HttpContext context, ModelRunner runner) => runner.RunAsync(context, runner.DinoPath));
 app.MapPost("/photo-analysis", (HttpContext context, ModelRunner runner) => runner.RunAsync(context, runner.QwenPath));
+app.MapPost("/photo-localization", (HttpContext context, ModelRunner runner) =>
+{
+    string hint = context.Request.Query["hint"].ToString();
+    return hint.Length <= 160
+        ? runner.RunAsync(context, runner.QwenPath, hint)
+        : Task.FromResult<IResult>(Results.BadRequest("The object description must be at most 160 characters."));
+});
 app.Run();

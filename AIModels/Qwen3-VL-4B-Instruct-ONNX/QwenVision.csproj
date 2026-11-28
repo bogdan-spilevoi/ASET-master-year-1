@@ -14,6 +14,9 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Compile Include="../../src/Contracts/SmartLost.Contracts.Listings/FocusBox.cs" Link="Contracts/FocusBox.cs" />
+    <Compile Include="../../src/Contracts/SmartLost.Contracts.Listings/FocusProposals.cs" Link="Contracts/FocusProposals.cs" />
+    <None Update="Prompts/image-localization.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Compile Include="../Configuration/PathResolver.cs" Link="Configuration/PathResolver.cs" />
     <Compile Include="../Configuration/ExecutionOptions.cs" Link="Configuration/ExecutionOptions.cs" />
     <None Update="appsettings.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />

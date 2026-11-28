@@ -52,6 +52,8 @@ sequenceDiagram
 The page reads current data on every request. Unauthorized owners cannot access the
 feed or thumbnails. A stale thumbnail returns 404. Matching errors return 503 and
 stale continuations return 409. Browsing does not write review history.
+An eligible source with no ready representation returns Pending while work is outstanding
+and Failed when current-photo preparation exhausts its attempts.
 
 ## On-demand analysis of private drafts
 
@@ -701,3 +703,30 @@ The separate draft-analysis flow above handles explicit requests to process the 
   paths; HTTP, workers, storage and inter-service integrations remain unimplemented.
 - Earlier model-only changes added ChangeSequence and the decision/recovery/award
   structure. These remain structural NMF test interactions, separate from Domain operations.
+
+## Owner-confirmed photo focus
+
+```mermaid
+sequenceDiagram
+    actor Owner
+    participant L as Listings API
+    participant M as Matching API and worker
+    participant DB as Matching PostgreSQL
+    participant AI as Authenticated inference API
+    Owner->>L: 1. Read the upright original with JWT
+    Owner->>L: 2. Optionally request localization for the owned revision
+    L->>M: 3. Authenticate and enqueue proposal
+    M->>L: 4. Read upright original through the private photo endpoint
+    M->>AI: 5. Run Qwen localization and validate boxes
+    M->>DB: 6. Save proposals or retry state
+    Owner->>L: 7. Confirm a proposed, adjusted or manual box
+    L->>M: 8. Compare current selection and queue the confirmed crop
+    M->>L: 9. Read rendered crop of the exact original revision
+    M->>AI: 10. Generate DINOv3 embedding
+    M->>DB: 11. Commit crop vector and switch active representation if still selected
+    Owner->>L: 12. Poll status and restart suggestions with a fresh cursor
+```
+
+Listings checks ownership for drafts and open listings. It preserves the original
+photo payload and dismissal history. A failed proposal leaves manual confirmation
+available. A superseded job cannot activate a representation.

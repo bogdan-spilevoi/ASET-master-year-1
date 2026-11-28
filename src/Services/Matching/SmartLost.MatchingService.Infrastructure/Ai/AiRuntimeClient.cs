@@ -1,6 +1,7 @@
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using SmartLost.Contracts.Listings;
 using SmartLost.MatchingService.Application.Contracts;
 using SmartLost.MatchingService.Application.Exceptions;
@@ -10,7 +11,7 @@ using SmartLost.MatchingService.Domain.ValueObjects;
 
 namespace SmartLost.MatchingService.Infrastructure.Ai;
 
-public sealed class AiRuntimeClient(HttpClient http) : IImageEmbeddingGenerator, IPhotoAnalyzer
+public sealed class AiRuntimeClient(HttpClient http) : IImageEmbeddingGenerator, IPhotoAnalyzer, IPhotoLocalizer
 {
     private static readonly JsonSerializerOptions _embeddingJson = new(JsonSerializerDefaults.Web)
     {
@@ -20,6 +21,12 @@ public sealed class AiRuntimeClient(HttpClient http) : IImageEmbeddingGenerator,
     private static readonly JsonSerializerOptions _labelJson = new(_embeddingJson)
     {
         PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower
+    };
+
+    private static readonly JsonSerializerOptions _focusJson = new(_embeddingJson)
+    {
+        NumberHandling = JsonNumberHandling.Strict,
+        UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow
     };
 
     public async Task<GeneratedEmbedding> GenerateAsync(PhotoContent photo, CancellationToken cancellationToken)
@@ -42,6 +49,17 @@ public sealed class AiRuntimeClient(HttpClient http) : IImageEmbeddingGenerator,
             throw new AiInferenceException("Invalid object received from the AI runtime.");
         }
         return labels;
+    }
+
+    public async Task<FocusProposals> LocateAsync(PhotoContent photo, string hint, CancellationToken token)
+    {
+        FocusProposals proposals = await PostAsync<FocusProposals>("photo-localization?hint=" + Uri.EscapeDataString(hint),
+            photo, _focusJson, token);
+        if (!proposals.IsValid())
+        {
+            throw new AiInferenceException("Invalid localization boxes received from the AI runtime.");
+        }
+        return proposals;
     }
 
     private async Task<T> PostAsync<T>(string route, PhotoContent photo, JsonSerializerOptions json, CancellationToken token)

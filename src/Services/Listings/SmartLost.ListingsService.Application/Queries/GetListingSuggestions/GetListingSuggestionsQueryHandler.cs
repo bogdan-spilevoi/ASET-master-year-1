@@ -55,7 +55,7 @@ public sealed class GetListingSuggestionsQueryHandler(ICurrentUser user, ISugges
             }
             catch (HttpRequestException error) when (error.StatusCode == HttpStatusCode.Conflict)
             {
-                return Result<SuggestionFeedDto>.Failure(ListingErrors.RevisionConflict);
+                return Result<SuggestionFeedDto>.Failure(request.Cursor is null ? ListingErrors.RevisionConflict : ListingErrors.StaleSuggestionCursor);
             }
             catch (Exception error) when (!cancellationToken.IsCancellationRequested &&
                 error is HttpRequestException or OperationCanceledException or JsonException or IOException)
@@ -89,10 +89,13 @@ public sealed class GetListingSuggestionsQueryHandler(ICurrentUser user, ISugges
                 return Result<SuggestionFeedDto>.Failure(ListingErrors.RevisionConflict);
             }
 
-            if (batch.Status != VisualSuggestionStatus.Ready || batch.SourceRevision != source.Revision ||
-                batch.SourcePhotoId != source.Photo.Id || batch.SourcePhotoRevision != source.Photo.Revision)
+            bool current = batch.SourceRevision == source.Revision && batch.SourcePhotoId == source.Photo.Id &&
+                batch.SourcePhotoRevision == source.Photo.Revision;
+            if (batch.Status != VisualSuggestionStatus.Ready || !current)
             {
-                return Page(SuggestionFeedState.Pending, source);
+                SuggestionFeedState state = batch.Status == VisualSuggestionStatus.Failed && current
+                    ? SuggestionFeedState.Failed : SuggestionFeedState.Pending;
+                return Page(state, source);
             }
 
             var candidates = snapshot.Candidates.ToDictionary(candidate => candidate.ListingId);

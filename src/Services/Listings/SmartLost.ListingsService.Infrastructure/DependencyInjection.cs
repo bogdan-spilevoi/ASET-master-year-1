@@ -23,6 +23,8 @@ public static class DependencyInjection
             .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
         services.AddHttpClient<IMatchingVisualReader, Matching.MatchingVisualReader>(client => ConfigureMatchingClient(client, configuration))
             .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
+        services.AddHttpClient<IMatchingFocusClient, Matching.MatchingFocusClient>(client => ConfigureMatchingClient(client, configuration))
+            .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
         services.AddScoped<IListingLifecycleStore, ListingLifecycleStore>();
         services.AddScoped<ISuggestionStore, SuggestionStore>();
         services.AddScoped<IDraftPhotoStore, DraftPhotoStore>();

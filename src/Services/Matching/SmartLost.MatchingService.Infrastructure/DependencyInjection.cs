@@ -45,6 +45,12 @@ public static class DependencyInjection
                 configuration["ListingsPhotos:ApiKey"] ?? throw new InvalidOperationException("Configure ListingsPhotos:ApiKey."));
             client.MaxResponseContentBufferSize = 10 * 1024 * 1024;
         }).ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
+        services.AddScoped<Focus.PhotoFocusStore>();
+        services.AddScoped<Focus.PhotoFocusProcessor>();
+        if (configuration.GetValue("PhotoFocus:WorkerEnabled", !string.IsNullOrWhiteSpace(configuration["ListingsPhotos:ApiKey"])))
+        {
+            services.AddHostedService<Focus.PhotoFocusWorker>();
+        }
         services.AddScoped<Analysis.DraftAnalysisResults>();
         services.AddScoped<Analysis.DraftAnalysisInbox>();
         services.AddScoped<Analysis.DraftAnalysisProcessor>();
@@ -93,6 +99,7 @@ public static class DependencyInjection
             }).ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
             services.AddTransient<IImageEmbeddingGenerator>(provider => provider.GetRequiredService<AiRuntimeClient>());
             services.AddTransient<IPhotoAnalyzer>(provider => provider.GetRequiredService<AiRuntimeClient>());
+            services.AddTransient<IPhotoLocalizer>(provider => provider.GetRequiredService<AiRuntimeClient>());
             return services;
         }
 
@@ -110,6 +117,7 @@ public static class DependencyInjection
         services.AddSingleton<IListingPhotoReader, MockListingPhotoReader>();
         services.AddSingleton<IImageEmbeddingGenerator, MockImageEmbeddingGenerator>();
         services.AddSingleton<IPhotoAnalyzer, MockPhotoAnalyzer>();
+        services.AddSingleton<IPhotoLocalizer, Focus.UnavailablePhotoLocalizer>();
         return services;
     }
 }

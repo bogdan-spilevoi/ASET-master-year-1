@@ -10,6 +10,7 @@ AnalyzePhotoContentQuery is cacheable; the outer AnalyzeListingPhotoQuery reads 
 permitted photo on every request before dispatching it. Profiling remains active.
 Matching Domain uses `ListingType` from the shared [Listings contract](../../Contracts/SmartLost.Contracts.Listings/README.md).
 Matching consumes published listing snapshots through RabbitMQ when the consumer is enabled.
+[Journey tests and measured search latency](../../../docs/MATCHING_VALIDATION.md)
 
 ## Current state
 
@@ -157,6 +158,7 @@ distance and listing UUID to resume after the last result.
 | Status | Meaning |
 | --- | --- |
 | Pending | The requested projection is missing or behind, or the eligible current photo lacks its embedding |
+| Failed | The current photo's whole-photo preparation exhausted attempts and no compatible representation is ready |
 | Unavailable | The current listing is ineligible or has no photo |
 | Ready | The source embedding is available. The result page may be empty |
 
@@ -394,3 +396,19 @@ values are unchanged, so no database migration is required.
 
 The host database port is 5434, leaving 5433 for Listings and 5432 for Auth. Container
 connections continue using `matching-db:5432`; existing local settings must use 5434.
+
+## Owner-confirmed photo focus
+
+Apply the `AddPhotoFocus` migration before deploying Matching. The service stores
+localization and crop jobs in `PhotoFocusJobs` and keeps the selected and active crop
+IDs for each original revision in `PhotoFocusSelections`. The worker starts when the
+Listings service key is configured. Set `PhotoFocus:WorkerEnabled=false` to stop it.
+Operations use the existing authenticated Listings/Matching HTTP link.
+
+Qwen proposals are independent of the labels operation and do not select a crop.
+A confirmation uses the current selection ID to prevent lost updates, then schedules
+DINOv3 on a rendered crop. The completed vector and active pointer commit together,
+provided the job still owns the lease and selection. The pgvector query chooses the
+active compatible representation for both sides and uses the whole-photo vector
+when there is no compatible active crop. The cursor includes the source
+representation ID. Visual paging only uses persisted evidence.

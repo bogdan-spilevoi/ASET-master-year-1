@@ -6,6 +6,7 @@ One ASP.NET Core process listens on `http://127.0.0.1:5050`. It accepts one infe
 | --- | --- | --- |
 | `/embeddings` | JPEG or PNG | DINO model ID, preprocessing version, dimensions and normalized vector |
 | `/photo-analysis` | JPEG or PNG | Qwen JSON containing `objects` and `uncertainties` |
+| `/photo-localization?hint=blue%20bag` | Upright JPEG or PNG | Up to three validated Qwen boxes, with integer edges from 0 to 1000 |
 
 Both routes require the `X-Api-Key` header and the matching `image/jpeg` or `image/png` content type. Uploads are limited to 10 MiB and 4 megapixels. A missing or incorrect key returns 401. A busy laptop returns 429 with `Retry-After: 10`. An unsuccessful model process returns 502.
 

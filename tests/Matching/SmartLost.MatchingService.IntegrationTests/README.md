@@ -55,6 +55,13 @@ domain and Outbox with a separate database.
 - `ListingsSuggestionFeedTests` calls both APIs with separate PostgreSQL databases and real
   pgvector. It covers 20 dismissals across two pages, a lower ranked newcomer in both directions,
   concurrent dismissal retries, authoritative filtering and refill, and stale thumbnails.
+  Its focus tests use model test doubles and exercise draft proposals, manual fallback,
+  recovery from failed inference, competing crop selections and cursor invalidation.
+  They verify crop-to-full and crop-to-crop ranking and count model calls during paging.
+  The `BrokerJourney` cases use authenticated JPEG upload, the real Listings Outbox
+  processor and RabbitMQ, hosted publication and focus workers, and controlled
+  adapters. `BenchmarkExactSearch` is opt-in. See the
+  [verification report](../../../docs/MATCHING_VALIDATION.md) for commands and results.
 - `VisualSuggestionTests` uses real pgvector and the Production API host to verify service-key
   authentication, both Lost/Found date directions, compatible current photo vectors, cross-category
   ranking, negative scores, full-precision pagination across ties, and distinct empty statuses.

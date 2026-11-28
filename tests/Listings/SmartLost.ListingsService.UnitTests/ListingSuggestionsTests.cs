@@ -101,6 +101,8 @@ public sealed class ListingSuggestionsTests
         Assert.Equal(SuggestionFeedState.EndOfResults, (await client.GetFromJsonAsync<SuggestionFeedDto>(route + "?cursor=end"))!.Status);
         status = VisualSuggestionStatus.Pending;
         Assert.Equal(SuggestionFeedState.Pending, (await client.GetFromJsonAsync<SuggestionFeedDto>(route))!.Status);
+        status = VisualSuggestionStatus.Failed;
+        Assert.Equal(SuggestionFeedState.Failed, (await client.GetFromJsonAsync<SuggestionFeedDto>(route))!.Status);
 
         foreach (HttpStatusCode error in new[] { HttpStatusCode.BadRequest, HttpStatusCode.Conflict, HttpStatusCode.ServiceUnavailable })
         {

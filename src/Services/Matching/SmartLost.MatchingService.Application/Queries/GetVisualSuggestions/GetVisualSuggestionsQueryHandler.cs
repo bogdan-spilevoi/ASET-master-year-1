@@ -36,6 +36,7 @@ public sealed class GetVisualSuggestionsQueryHandler(IVisualSuggestionSearch sea
             { SourceRevision: null } => VisualSuggestionStatus.Pending,
             _ when page.SourceRevision < request.ExpectedSourceRevision => VisualSuggestionStatus.Pending,
             { Eligible: false } or { SourcePhotoId: null } => VisualSuggestionStatus.Unavailable,
+            { SourceEmbeddingId: null, PreparationFailed: true } => VisualSuggestionStatus.Failed,
             { SourceEmbeddingId: null } => VisualSuggestionStatus.Pending,
             _ => VisualSuggestionStatus.Ready
         };

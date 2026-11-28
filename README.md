@@ -684,10 +684,12 @@ through its transactional commands.
 (connection string `MatchingDatabase`). It is reachable only from Matching. Its
 [checked-in migrations](src/Services/Matching/SmartLost.MatchingService.Infrastructure/Persistence/Migrations/)
 include `InitialCreate`, `AddDraftPhotoAnalyses`, `EnablePgvector` and
-`AddPublicationEmbeddingWork`. They create four tables:
+`AddPublicationEmbeddingWork` and `AddPhotoFocus`. They create six tables:
 - `SearchListings`
 - `ImageEmbeddings`, with a `real[]` vector column
 - `EmbeddingPreparationTasks`
+- `PhotoFocusJobs`
+- `PhotoFocusSelections`
 - `PhotoAnalyses`
 
 They also create the unique photo/model target indexes. `EnablePgvector` runs
@@ -772,6 +774,8 @@ Listings exposes draft uploads and public reads.
 | GET | `/api/listings/{id}/suggestions` | Owner's ranked feed, up to 10 unreviewed results per page |
 | PUT | `/api/listings/{id}/suggestions/{candidateId}/dismissal` | Owner's idempotent “Not my item” action for the displayed photo pair |
 | GET | `/api/listings/{id}/suggestions/{candidateId}/thumbnail` | Owner's thumbnail read for a current, visible photo revision |
+| GET | `/api/listings/{id}/focus/{photoId}/{revision}` or `/photo` under the same route | Owner's focus status or upright original preview |
+| POST / PUT | `/proposals` or `/selection` under the same focus route | Request localization or explicitly confirm a crop |
 | GET | `/api/listings/{id:guid}` | Open listing details and safe optional photo metadata; hidden/missing records return 404 |
 
 `pageIndex` defaults to 0 and `pageSize` to 10 (1..100); optional `type=Lost`/`Found`
@@ -797,7 +801,11 @@ with `X-Listings-Photo-Key` and an expected source revision. It returns a pagina
 ranking with similarity scores and listing/photo revisions. Listings calls it for the
 owner's suggestions feed and rechecks the ranked results against its own database. [Internal request and response contract](src/Services/Matching/README.md#internal-visual-suggestions)
 
-The laptop API accepts authenticated `POST /embeddings` and `POST /photo-analysis` with a raw JPEG/PNG. Matching uses these routes when `AiRuntime:BaseUrl` is configured. Swagger is available at `http://localhost:8081/swagger` in Development
+Owners can use [the focus endpoints](src/Services/Listings/SmartLost.ListingsService.Api/README.md#focus-on-my-item)
+from drafts or suggestions. Apply Matching's `AddPhotoFocus` migration before rollout.
+
+The laptop API accepts authenticated `POST /embeddings`, `POST /photo-analysis` and
+`POST /photo-localization` with a raw JPEG/PNG. Matching uses these routes when `AiRuntime:BaseUrl` is configured. Swagger is available at `http://localhost:8081/swagger` in Development
 with Compose, or at `http://localhost:5083/swagger` while `./k8s.sh ui matching` forwards the local Kubernetes Service.
 Matching also exposes health endpoints in every environment:
 
@@ -951,6 +959,7 @@ change as code/configuration, using relative links and verified, secret-safe exa
 
 ## Further reading
 
+- [Matching journey verification, exact-search latency, real ONNX retrieval and Swagger walkthrough](docs/MATCHING_VALIDATION.md)
 - [Attribute-driven query cache: implementation, flow, AOP explanation and observation commands](docs/QUERY_CACHING.md)
 - [Local Kubernetes Listings/Matching/PostgreSQL/Redis setup, migration Jobs and lifecycle](deploy/kubernetes/README.md)
 
