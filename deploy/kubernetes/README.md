@@ -415,6 +415,10 @@ automatic cache invalidation.
 
 ## Matching API and PostgreSQL
 
+The Matching migration bundle includes `AddPublicationEmbeddingWork`. The existing
+snapshot consumer flag also enables the publication embedding worker. The worker
+uses the configured private Listings photo endpoint and embedding adapter.
+
 Matching reuses the `smartlost-local` cluster and `smartlost` namespace. It adds two
 `matching-service` API pods (container port 8080) behind an internal ClusterIP Service on
 port 80, and its own `matching-db` PostgreSQL 16 StatefulSet with PVC

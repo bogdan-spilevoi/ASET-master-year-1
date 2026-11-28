@@ -6,7 +6,7 @@ using SmartLost.MatchingService.Domain.ValueObjects;
 namespace SmartLost.MatchingService.Infrastructure.Ai;
 
 /// <summary>Private Listings photo source for trusted service workflows.</summary>
-public sealed class ListingsPhotoClient(HttpClient client) : IListingPhotoReader
+public sealed class ListingsPhotoClient(HttpClient client) : IPublishedListingPhotoReader
 {
     public async Task<PhotoContent?> ReadAsync(Guid listingId, PhotoReference photo, CancellationToken cancellationToken)
     {

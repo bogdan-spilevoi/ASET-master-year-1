@@ -125,7 +125,8 @@ public sealed class PgvectorMigrationTests
 
             await using (MatchingDbContext context = Context(current))
             {
-                Assert.Equal(["20261128123746_EnablePgvector"], await context.Database.GetPendingMigrationsAsync());
+                Assert.Equal(["20261128123746_EnablePgvector", "20261128142712_AddPublicationEmbeddingWork"],
+                    await context.Database.GetPendingMigrationsAsync());
                 await context.Database.MigrateAsync();
                 Assert.Empty(await context.Database.GetPendingMigrationsAsync());
 

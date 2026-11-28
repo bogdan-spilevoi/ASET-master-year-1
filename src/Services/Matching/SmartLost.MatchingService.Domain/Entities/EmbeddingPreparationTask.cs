@@ -47,6 +47,12 @@ public sealed class EmbeddingPreparationTask : AggregateRoot<Guid>
         get; private set;
     }
 
+    public bool IsPublicationWork
+    {
+        get;
+        private set;
+    }
+
     public int AttemptCount
     {
         get; private set;
@@ -159,6 +165,17 @@ public sealed class EmbeddingPreparationTask : AggregateRoot<Guid>
 
         State = EmbeddingPreparationState.Pending;
         NextAttemptAtUtc = nowUtc + retryDelay;
+    }
+
+    public void Defer(Guid leaseId, string reason, DateTime nowUtc, TimeSpan retryDelay)
+    {
+        EnsureLease(leaseId, nowUtc);
+        Guard.Against(retryDelay <= TimeSpan.Zero, MatchingErrors.InvalidDuration);
+        AttemptCount--;
+        State = EmbeddingPreparationState.Pending;
+        LastError = reason;
+        NextAttemptAtUtc = nowUtc + retryDelay;
+        ReleaseLease();
     }
 
     public void MarkObsolete()

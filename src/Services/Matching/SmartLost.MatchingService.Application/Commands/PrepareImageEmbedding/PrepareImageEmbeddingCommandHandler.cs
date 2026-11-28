@@ -1,3 +1,4 @@
+using System.Net;
 using MediatR;
 using SmartLost.BuildingBlocks.Application.Transactions;
 using SmartLost.BuildingBlocks.Core.Exceptions;
@@ -20,7 +21,10 @@ public sealed class PrepareImageEmbeddingCommandHandler(
     IImageEmbeddingGenerator generator,
     IUnitOfWork unitOfWork,
     MatchingOptions options,
-    TimeProvider timeProvider) : IRequestHandler<PrepareImageEmbeddingCommand, Result<EmbeddingPreparationState>>
+    TimeProvider timeProvider,
+    IPublishedEmbeddingWork? publication = null,
+    Func<IPublishedListingPhotoReader>? publishedPhotos = null,
+    IEmbeddingTargetLock? targetLock = null) : IRequestHandler<PrepareImageEmbeddingCommand, Result<EmbeddingPreparationState>>
 {
     public async Task<Result<EmbeddingPreparationState>> Handle(PrepareImageEmbeddingCommand request, CancellationToken cancellationToken)
     {
@@ -36,11 +40,20 @@ public sealed class PrepareImageEmbeddingCommandHandler(
         }
 
         SearchListing? listing = await listings.GetAsync(task.ListingId, cancellationToken);
-        if (listing is null || listing.CurrentPhoto != task.Photo || task.Version != options.EmbeddingVersion)
+        if (listing is null || listing.CurrentPhoto != task.Photo || (task.IsPublicationWork && !listing.Eligible) || task.Version != options.EmbeddingVersion)
         {
-            task.MarkObsolete();
-            await unitOfWork.SaveChangesAsync(cancellationToken);
-            return Result<EmbeddingPreparationState>.Success(task.State);
+            await using ITransaction? transaction = task.IsPublicationWork ? await unitOfWork.BeginTransactionAsync(cancellationToken) : null;
+            if (transaction is null || task.Version != options.EmbeddingVersion ||
+                !await PublicationWork.LockCurrentPhotoAsync(task.ListingId, task.Photo, cancellationToken))
+            {
+                task.MarkObsolete();
+                await unitOfWork.SaveChangesAsync(cancellationToken);
+                if (transaction is not null)
+                {
+                    await transaction.CommitAsync(cancellationToken);
+                }
+                return Result<EmbeddingPreparationState>.Success(task.State);
+            }
         }
 
         if (!task.IsDue(UtcNow()))
@@ -59,22 +72,42 @@ public sealed class PrepareImageEmbeddingCommandHandler(
         task.Claim(leaseId, UtcNow(), options.LeaseDuration, options.MaximumAttempts);
         await unitOfWork.SaveChangesAsync(cancellationToken);
 
-        PhotoContent? photo = await photos.ReadAsync(task.ListingId, task.Photo, cancellationToken);
-        if (photo is null)
+        await using IAsyncDisposable? target = targetLock is null ? null :
+            await targetLock.TryAcquireAsync(task.ListingId, task.Photo, task.Version, cancellationToken);
+        if (targetLock is not null && target is null)
         {
-            return await FailAsync(task, leaseId, MatchingErrors.PhotoUnavailable, cancellationToken);
+            return await DeferAsync(task, leaseId, "matching.embedding_target_busy", cancellationToken);
+        }
+
+        IReadOnlyList<ImageEmbedding> cached = await embeddings.GetAsync([task.Photo], task.Version, cancellationToken);
+        if (cached.Any(item => item.ListingId == task.ListingId))
+        {
+            return await CompleteAsync(task, leaseId, null, cancellationToken);
         }
 
         GeneratedEmbedding generated;
         try
         {
+            IListingPhotoReader reader = task.IsPublicationWork
+                ? publishedPhotos?.Invoke() ?? throw new InvalidOperationException("The published photo reader is missing.")
+                : photos;
+            PhotoContent? photo = await reader.ReadAsync(task.ListingId, task.Photo, cancellationToken);
+            if (photo is null)
+            {
+                return await FailAsync(task, leaseId, MatchingErrors.PhotoUnavailable, cancellationToken);
+            }
+
             generated = await generator.GenerateAsync(photo, cancellationToken);
         }
         catch (TimeoutException)
         {
             return await FailAsync(task, leaseId, MatchingErrors.InferenceTimedOut, cancellationToken);
         }
-        catch (AiInferenceException)
+        catch (AiInferenceException error) when (error.InnerException is HttpRequestException { StatusCode: HttpStatusCode.TooManyRequests })
+        {
+            return await DeferAsync(task, leaseId, "ai.busy", cancellationToken);
+        }
+        catch (Exception error) when (error is AiInferenceException or HttpRequestException or IOException)
         {
             return await FailAsync(task, leaseId, MatchingErrors.InferenceUnavailable, cancellationToken);
         }
@@ -94,9 +127,42 @@ public sealed class PrepareImageEmbeddingCommandHandler(
             return await FailAsync(task, leaseId, exception.Error, cancellationToken);
         }
 
-        // The vector upsert and Ready state are committed together.
-        await embeddings.UpsertAsync(embedding, cancellationToken);
-        task.Complete(leaseId, UtcNow());
+        return await CompleteAsync(task, leaseId, embedding, cancellationToken);
+    }
+
+    private async Task<Result<EmbeddingPreparationState>> CompleteAsync(
+        EmbeddingPreparationTask task, Guid leaseId, ImageEmbedding? embedding, CancellationToken cancellationToken)
+    {
+        await using ITransaction? transaction = task.IsPublicationWork ? await unitOfWork.BeginTransactionAsync(cancellationToken) : null;
+        if (task.IsPublicationWork && !await PublicationWork.LockCurrentPhotoAsync(task.ListingId, task.Photo, cancellationToken))
+        {
+            task.MarkObsolete();
+        }
+        else
+        {
+            task.Complete(leaseId, UtcNow());
+            if (embedding is not null)
+            {
+                await embeddings.UpsertAsync(embedding, cancellationToken);
+            }
+        }
+
+        await unitOfWork.SaveChangesAsync(cancellationToken);
+        if (transaction is not null)
+        {
+            await transaction.CommitAsync(cancellationToken);
+        }
+
+        return Result<EmbeddingPreparationState>.Success(task.State);
+    }
+
+    private IPublishedEmbeddingWork PublicationWork =>
+        publication ?? throw new InvalidOperationException("Publication work is not configured.");
+
+    private async Task<Result<EmbeddingPreparationState>> DeferAsync(
+        EmbeddingPreparationTask task, Guid leaseId, string reason, CancellationToken cancellationToken)
+    {
+        task.Defer(leaseId, reason, UtcNow(), options.RetryDelay);
         await unitOfWork.SaveChangesAsync(cancellationToken);
         return Result<EmbeddingPreparationState>.Success(task.State);
     }

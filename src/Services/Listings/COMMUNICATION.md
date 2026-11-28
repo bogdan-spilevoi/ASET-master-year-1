@@ -523,7 +523,7 @@ flowchart LR
     RabbitMQ -.->|"4. Planned projection updates and opposite-type candidate ranking"| Matching
 ```
 
-Publication emits a metadata event. Full snapshot consumption and candidate ranking are future work.
+Publication stages a search snapshot without waiting for inference. Matching consumes the snapshot and schedules any required embedding using the existing authenticated photo route.
 The separate draft-analysis flow above handles explicit requests to process the current photo.
 
 ## Source references

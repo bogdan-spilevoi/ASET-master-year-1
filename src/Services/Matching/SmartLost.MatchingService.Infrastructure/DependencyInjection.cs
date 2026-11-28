@@ -30,6 +30,9 @@ public static class DependencyInjection
         services.AddScoped<IImageEmbeddingRepository, ImageEmbeddingRepository>();
         services.AddScoped<IEmbeddingPreparationTaskRepository, EmbeddingPreparationTaskRepository>();
         services.AddScoped<IUnitOfWork, MatchingUnitOfWork>();
+        services.AddScoped<IPublishedEmbeddingWork, PublishedEmbeddingWork>();
+        services.AddScoped<IEmbeddingTargetLock, PostgresEmbeddingTargetLock>();
+        services.AddScoped<Func<IPublishedListingPhotoReader>>(provider => () => provider.GetRequiredService<ListingsPhotoClient>());
         services.AddHealthChecks().AddCheck<MatchingDatabaseHealthCheck>(MatchingDatabaseHealthCheck.Name,
             tags: [MatchingDatabaseHealthCheck.ReadinessTag]);
 
@@ -59,6 +62,7 @@ public static class DependencyInjection
 
         if (listingSnapshots)
         {
+            services.AddHostedService<Projection.PublishedEmbeddingWorker>();
             services.AddRabbitMqQueueConsumer<Projection.ListingSnapshotInbox>(SmartLost.Contracts.Listings.ListingSearchSnapshot.Queue,
                 settings => configuration.GetSection("ListingSnapshots").Bind(settings));
         }

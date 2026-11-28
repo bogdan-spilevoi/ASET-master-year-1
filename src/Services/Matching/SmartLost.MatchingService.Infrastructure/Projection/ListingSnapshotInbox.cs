@@ -11,7 +11,7 @@ using SmartLost.MatchingService.Application.Contracts;
 namespace SmartLost.MatchingService.Infrastructure.Projection;
 
 /// <summary>
-/// Reads Listings snapshot envelopes from RabbitMQ. The projection statement commits before this returns true,
+/// Reads Listings snapshot envelopes from RabbitMQ. The projection and embedding schedule commit before this returns true,
 /// so the delivery is acknowledged only after commit; database failures propagate and cause redelivery.
 /// </summary>
 public sealed class ListingSnapshotInbox(ISender sender, ILogger<ListingSnapshotInbox> logger) : IRabbitMqMessageHandler

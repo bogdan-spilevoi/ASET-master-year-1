@@ -155,17 +155,18 @@ sequenceDiagram
     participant C as RabbitMqQueueConsumer (each API replica)
     participant I as ListingSnapshotInbox
     participant H as ApplyListingSnapshotCommandHandler
-    participant DB as Matching PostgreSQL SearchListings
+    participant DB as Matching PostgreSQL projection and tasks
     C->>R: 1. BasicGet, manual acknowledgement
     C->>I: 2. Handle body in a fresh scope
     I->>I: 2.1 Check envelope type and version 1, parse the JSON contract
     I->>H: 3. MediatR command (profiling, validation of identity and sequence)
     H->>H: 3.1 SearchListing.Create normalizes and validates values
-    H->>DB: 4. One INSERT ... ON CONFLICT DO UPDATE WHERE stored ChangeSequence is older (auto-commit)
-    DB-->>H: 4.1 One affected row means Applied, none means Stale
+    H->>DB: 4. Begin transaction and apply snapshot when ChangeSequence is newer
+    H->>DB: 4.1 Schedule eligible current photo when its exact version lacks an embedding
+    H->>DB: 4.2 Commit projection and task together
     H-->>I: 5. Applied, Stale or Suppressed
     I-->>C: 6. true
-    C->>R: 7. BasicAck after the statement committed
+    C->>R: 7. BasicAck after the transaction committed
 ```
 
 Failure and retry paths:
@@ -184,7 +185,27 @@ Failure and retry paths:
   channel and reconnects after `ListingSnapshots:RetryDelay`, and RabbitMQ redelivers the
   unacknowledged message.
 
-The projection does not create embedding preparation tasks yet; suggestions still rank in memory.
+### Published photo preparation
+
+```mermaid
+sequenceDiagram
+    participant W as Published embedding worker
+    participant DB as Matching PostgreSQL
+    participant L as Listings private photo endpoint
+    participant AI as Embedding generator
+    W->>DB: 1. Claim due task with an expiring lease
+    W->>DB: 2. Try exact target lock and check for a compatible draft or published vector
+    alt Compatible vector missing and lock acquired
+        W->>L: 3. Read photo by listing ID, photo ID and revision using service key
+        W->>AI: 4. Generate embedding for that photo
+    end
+    W->>DB: 5. Lock and recheck eligible current photo, then commit vector and task state
+```
+
+The draft embedding worker uses the same target lock. If work is busy, Matching
+defers it. Other transient failures are retried up to the attempt limit. A replaced
+or ineligible photo is marked obsolete rather than receiving a late result. Processing
+uses the configured DINOv3 adapter or the distinct synthetic adapter.
 
 ## Database schema and pgvector
 

@@ -1,13 +1,18 @@
 using System.Text;
+using MediatR;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.EntityFrameworkCore.Migrations.Operations;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using NSubstitute;
 using SmartLost.BuildingBlocks.Application.Transactions;
 using SmartLost.Contracts.Listings;
+using SmartLost.MatchingService.Application.Commands.PrepareImageEmbedding;
 using SmartLost.MatchingService.Application.Contracts;
 using SmartLost.MatchingService.Application.Exceptions;
 using SmartLost.MatchingService.Application.Services;
@@ -17,6 +22,7 @@ using SmartLost.MatchingService.Infrastructure.Demo;
 using SmartLost.MatchingService.Infrastructure.Mock;
 using SmartLost.MatchingService.Infrastructure.Persistence;
 using SmartLost.MatchingService.Infrastructure.Persistence.Repositories;
+using SmartLost.MatchingService.Infrastructure.Projection;
 using Xunit;
 
 namespace SmartLost.MatchingService.UnitTests.Runtime;
@@ -56,13 +62,43 @@ public sealed class MatchingInfrastructureTests
     }
 
     [Fact]
+    public async Task PublicationWorkerSelectsDuePublicationWorkAndLeavesManualAndFutureTasksAlone()
+    {
+        var services = new ServiceCollection();
+        ISender sender = Substitute.For<ISender>();
+        services.AddSingleton(sender);
+        string database = Guid.NewGuid().ToString();
+        services.AddDbContext<MatchingDbContext>(options => options.UseInMemoryDatabase(database));
+        using ServiceProvider provider = services.BuildServiceProvider();
+        await using AsyncServiceScope scope = provider.CreateAsyncScope();
+        MatchingDbContext db = scope.ServiceProvider.GetRequiredService<MatchingDbContext>();
+        var worker = new PublishedEmbeddingWorker(provider.GetRequiredService<IServiceScopeFactory>(), TimeProvider.System,
+            NullLogger<PublishedEmbeddingWorker>.Instance);
+
+        DateTime now = DateTime.UtcNow;
+        var photo = new PhotoReference(Guid.NewGuid(), 1);
+        var manual = EmbeddingPreparationTask.Create(Guid.NewGuid(), photo, MatchingOptions.Dinov3Version, now.AddMinutes(-2));
+        var due = EmbeddingPreparationTask.Create(Guid.NewGuid(), photo, MatchingOptions.Dinov3Version, now.AddMinutes(-1));
+        var future = EmbeddingPreparationTask.Create(Guid.NewGuid(), photo, MatchingOptions.Dinov3Version, now.AddHours(1));
+        db.AddRange(manual, future);
+        db.Entry(future).Property(task => task.IsPublicationWork).CurrentValue = true;
+        await db.SaveChangesAsync();
+        Assert.False(await worker.ProcessNextAsync(CancellationToken.None));
+
+        db.Add(due);
+        db.Entry(due).Property(task => task.IsPublicationWork).CurrentValue = true;
+        await db.SaveChangesAsync();
+        Assert.True(await worker.ProcessNextAsync(CancellationToken.None));
+        await sender.Received(1).Send(new PrepareImageEmbeddingCommand(due.Id), CancellationToken.None);
+    }
+
+    [Fact]
     public void PgvectorMigrationEnablesTheExtensionAndKeepsRealArrayVectors()
     {
         using MatchingDbContext context = new MatchingDbContextFactory().CreateDbContext([]);
         Assert.NotNull(context.GetService<Microsoft.EntityFrameworkCore.Metadata.IDesignTimeModel>().Model.FindAnnotation("Npgsql:PostgresExtension:vector"));
         IMigrationsAssembly assembly = context.GetService<IMigrationsAssembly>();
         KeyValuePair<string, System.Reflection.TypeInfo> entry = Assert.Single(assembly.Migrations, item => item.Key.EndsWith("_EnablePgvector", StringComparison.Ordinal));
-        Assert.Equal(entry.Key, assembly.Migrations.Keys.Max(StringComparer.Ordinal));
         Migration migration = assembly.CreateMigration(entry.Value, context.Database.ProviderName!);
         Assert.NotNull(migration.TargetModel!.FindEntityType(typeof(ImageEmbedding).FullName!));
         Assert.Empty(migration.UpOperations.OfType<AlterColumnOperation>());
@@ -76,6 +112,8 @@ public sealed class MatchingInfrastructureTests
         Assert.Contains("REINDEX TABLE \"ImageEmbeddings\";", up, StringComparison.Ordinal);
         Assert.DoesNotContain("ALTER TABLE", up, StringComparison.Ordinal);
         Assert.Contains("DROP EXTENSION IF EXISTS vector;", migrator.GenerateScript(entry.Key, "20261122204036_AddDraftPhotoAnalyses"), StringComparison.Ordinal);
+        Assert.Contains("DROP COLUMN \"IsPublicationWork\";", migrator.GenerateScript(
+            "20261128142712_AddPublicationEmbeddingWork", entry.Key), StringComparison.Ordinal);
     }
 
     [Fact]

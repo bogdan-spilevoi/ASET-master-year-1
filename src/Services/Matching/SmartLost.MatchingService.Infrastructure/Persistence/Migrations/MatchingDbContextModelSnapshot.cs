@@ -31,6 +31,9 @@ namespace SmartLost.MatchingService.Infrastructure.Persistence.Migrations
                     b.Property<int>("AttemptCount")
                         .HasColumnType("integer");
 
+                    b.Property<bool>("IsPublicationWork")
+                        .HasColumnType("boolean");
+
                     b.Property<string>("LastError")
                         .HasMaxLength(100)
                         .HasColumnType("character varying(100)");

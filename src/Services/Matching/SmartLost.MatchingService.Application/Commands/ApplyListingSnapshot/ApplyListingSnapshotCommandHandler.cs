@@ -1,20 +1,24 @@
 using MediatR;
+using SmartLost.BuildingBlocks.Application.Transactions;
 using SmartLost.BuildingBlocks.Core.Exceptions;
 using SmartLost.BuildingBlocks.Core.Results;
 using SmartLost.Contracts.Listings;
 using SmartLost.MatchingService.Application.Contracts;
 using SmartLost.MatchingService.Application.Interfaces;
+using SmartLost.MatchingService.Application.Services;
 using SmartLost.MatchingService.Domain.Entities;
 using SmartLost.MatchingService.Domain.ValueObjects;
 
 namespace SmartLost.MatchingService.Application.Commands.ApplyListingSnapshot;
 
-public sealed class ApplyListingSnapshotCommandHandler(ISearchListingRepository listings)
+public sealed class ApplyListingSnapshotCommandHandler(ISearchListingRepository listings, IUnitOfWork unitOfWork,
+    IPublishedEmbeddingWork work, MatchingOptions options, TimeProvider clock)
     : IRequestHandler<ApplyListingSnapshotCommand, Result<ListingSnapshotOutcome>>
 {
     public async Task<Result<ListingSnapshotOutcome>> Handle(ApplyListingSnapshotCommand request, CancellationToken cancellationToken)
     {
         ListingSearchSnapshot snapshot = request.Snapshot;
+        await using ITransaction transaction = await unitOfWork.BeginTransactionAsync(cancellationToken);
         SearchListing projection;
         try
         {
@@ -32,10 +36,13 @@ public sealed class ApplyListingSnapshotCommandHandler(ISearchListingRepository 
         {
             bool suppressed = await listings.SuppressIfNewerAsync(snapshot.ListingId, snapshot.Type, snapshot.OwnerId,
                 snapshot.SourceRevision, snapshot.ChangeSequence, snapshot.OccurredOn, cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
             return Result<ListingSnapshotOutcome>.Success(suppressed ? ListingSnapshotOutcome.Suppressed : ListingSnapshotOutcome.Stale);
         }
 
         bool applied = await listings.UpsertIfNewerAsync(projection, cancellationToken);
+        await work.ScheduleAsync(snapshot.ListingId, options.EmbeddingVersion, clock.GetUtcNow().UtcDateTime, cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
         return Result<ListingSnapshotOutcome>.Success(applied ? ListingSnapshotOutcome.Applied : ListingSnapshotOutcome.Stale);
     }
 }

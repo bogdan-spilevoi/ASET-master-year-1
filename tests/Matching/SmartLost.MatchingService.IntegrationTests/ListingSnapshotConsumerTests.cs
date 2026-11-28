@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Data.Common;
+using System.Net;
 using System.Text.Json;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -14,8 +15,18 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Npgsql;
 using SmartLost.BuildingBlocks.Application.Outbox;
+using SmartLost.BuildingBlocks.Infrastructure.Outbox;
 using SmartLost.Contracts.Listings;
+using SmartLost.ListingsService.Domain.Entities;
+using SmartLost.ListingsService.Domain.Enums;
+using SmartLost.ListingsService.Infrastructure.Persistence;
+using SmartLost.MatchingService.Application.Contracts;
+using SmartLost.MatchingService.Application.Interfaces;
+using SmartLost.MatchingService.Application.Services;
 using SmartLost.MatchingService.Domain.Entities;
+using SmartLost.MatchingService.Domain.Enums;
+using SmartLost.MatchingService.Infrastructure.Ai;
+using SmartLost.MatchingService.Infrastructure.Analysis;
 using SmartLost.MatchingService.Infrastructure.Persistence;
 using Xunit;
 
@@ -28,6 +39,187 @@ namespace SmartLost.MatchingService.IntegrationTests;
 public sealed class ListingSnapshotConsumerTests(ListingSnapshotBroker broker) : IClassFixture<ListingSnapshotBroker>
 {
     private static readonly TimeSpan _wait = TimeSpan.FromSeconds(30);
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task PublishedPhotoUsesDinoOnceAndReusesTheExactVectorAfterAnEdit(bool precomputeDraft)
+    {
+        var listingsConnection = new NpgsqlConnectionStringBuilder(broker.Database.GetConnectionString())
+        {
+            Database = precomputeDraft ? "listings_with_draft_vector" : "listings_without_draft_vector"
+        };
+        await using ListingsDbContext listings = new(new DbContextOptionsBuilder<ListingsDbContext>()
+            .UseNpgsql(listingsConnection.ConnectionString).Options);
+        await listings.Database.MigrateAsync();
+        var owner = Guid.NewGuid();
+        var listing = Listing.CreateDraft(owner, ListingType.Found);
+        var photo = Photo.Create("drafts/bag.png", "image/png", 12);
+        DateOnly occurredOn = new(2026, 11, 20);
+        listing.ReplacePhoto(owner, listing.Revision, photo);
+        listing.UpdateDetails(owner, listing.Revision, "Bag", "Blue bag", "Library", occurredOn, DateTime.UtcNow);
+        listing.AddCategory(owner, listing.Revision, Category.Create("bag"));
+        listings.Add(listing);
+        var unitOfWork = new ListingsUnitOfWork(listings);
+        await unitOfWork.SaveChangesAsync(CancellationToken.None);
+
+        var inference = new EmbeddingDouble(listing.Id, block: !precomputeDraft);
+        await using MatchingHost host = new(broker, inference: inference);
+        host.Start();
+        if (precomputeDraft)
+        {
+            await using AsyncServiceScope scope = host.Services.CreateAsyncScope();
+            MatchingDbContext db = scope.ServiceProvider.GetRequiredService<MatchingDbContext>();
+            db.Add(new PhotoAnalysisWork
+            {
+                Id = Guid.NewGuid(),
+                ListingId = listing.Id,
+                PhotoId = photo.Id,
+                PhotoRevision = photo.Revision,
+                Kind = DraftAnalysisKind.Embedding
+            });
+            await db.SaveChangesAsync();
+            Assert.True(await scope.ServiceProvider.GetRequiredService<DraftAnalysisProcessor>().ProcessNextAsync(CancellationToken.None));
+        }
+
+        var outbox = new OutboxProcessor<ListingsDbContext>(listings, broker.Publisher,
+            Microsoft.Extensions.Options.Options.Create(new OutboxOptions()), TimeProvider.System,
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<OutboxProcessor<ListingsDbContext>>.Instance);
+        listing.Publish(owner, listing.Revision, DateTime.UtcNow);
+        await unitOfWork.SaveChangesAsync(CancellationToken.None);
+        Assert.Equal(ListingState.Open, listing.State);
+        Assert.Equal(1, await outbox.ProcessBatchAsync(CancellationToken.None));
+        try
+        {
+            await host.WaitForHandledAsync(listing.Id, 1);
+            if (!precomputeDraft)
+            {
+                await inference.Started.Task.WaitAsync(_wait);
+                Assert.False(inference.Release.Task.IsCompleted);
+                Assert.True((await ReadAsync(listing.Id)).Eligible);
+            }
+        }
+        finally
+        {
+            inference.Release.TrySetResult();
+        }
+
+        await WaitForEmbeddingAsync(listing.Id, photo.Id);
+        listing.UpdateDetails(owner, listing.Revision, "Blue bag", "Blue bag", "Library", occurredOn, DateTime.UtcNow);
+        await unitOfWork.SaveChangesAsync(CancellationToken.None);
+        Assert.Equal(1, await outbox.ProcessBatchAsync(CancellationToken.None));
+        await host.WaitForHandledAsync(listing.Id, 2);
+
+        await using AsyncServiceScope resultScope = host.Services.CreateAsyncScope();
+        MatchingDbContext results = resultScope.ServiceProvider.GetRequiredService<MatchingDbContext>();
+        Assert.Single(await results.ImageEmbeddings.Where(row => row.ListingId == listing.Id).ToListAsync());
+        Assert.Equal(precomputeDraft ? 0 : 1,
+            await results.EmbeddingPreparationTasks.CountAsync(row => row.ListingId == listing.Id));
+        Assert.Equal(1, inference.Calls);
+        Assert.Equal($"/internal/listings/{listing.Id:D}/photos/{photo.Id:D}/revisions/{photo.Revision}",
+            Assert.Single(inference.PhotoReads));
+        Assert.Equal(0, inference.QwenCalls);
+    }
+
+    [Fact]
+    public async Task PublicationWaitsForInFlightDraftInferenceAndReusesItsVector()
+    {
+        ListingSearchSnapshot published = Snapshot(sequence: 1, eligible: true);
+        var inference = new EmbeddingDouble(published.ListingId, block: true);
+        await using MatchingHost host = new(broker, inference: inference);
+        host.Start();
+        await using AsyncServiceScope scope = host.Services.CreateAsyncScope();
+        MatchingDbContext db = scope.ServiceProvider.GetRequiredService<MatchingDbContext>();
+        db.Add(new PhotoAnalysisWork
+        {
+            Id = Guid.NewGuid(),
+            ListingId = published.ListingId,
+            PhotoId = published.CurrentPhotoId!.Value,
+            PhotoRevision = published.CurrentPhotoRevision!.Value,
+            Kind = DraftAnalysisKind.Embedding
+        });
+        await db.SaveChangesAsync();
+        Task<bool> draft = scope.ServiceProvider.GetRequiredService<DraftAnalysisProcessor>().ProcessNextAsync(CancellationToken.None);
+        try
+        {
+            await inference.Started.Task.WaitAsync(_wait);
+            await broker.Publisher.PublishAsync(Envelope(published), CancellationToken.None);
+            await host.WaitForHandledAsync(published.ListingId, 1);
+            using var timeout = new CancellationTokenSource(_wait);
+            while (!await db.EmbeddingPreparationTasks.AnyAsync(item => item.ListingId == published.ListingId &&
+                       item.State == EmbeddingPreparationState.Pending && item.LastError == "matching.embedding_target_busy" &&
+                       item.AttemptCount == 0, timeout.Token))
+            {
+                await Task.Delay(50, timeout.Token);
+            }
+        }
+        finally
+        {
+            inference.Release.TrySetResult();
+        }
+
+        Assert.True(await draft.WaitAsync(_wait));
+        await db.EmbeddingPreparationTasks.Where(item => item.ListingId == published.ListingId)
+            .ExecuteUpdateAsync(update => update.SetProperty(item => item.NextAttemptAtUtc, DateTime.UtcNow.AddSeconds(-1)));
+        using var completion = new CancellationTokenSource(_wait);
+        while (!await db.EmbeddingPreparationTasks.AnyAsync(item => item.ListingId == published.ListingId &&
+                   item.State == EmbeddingPreparationState.Ready, completion.Token))
+        {
+            await Task.Delay(50, completion.Token);
+        }
+
+        Assert.Equal(1, inference.Calls);
+        Assert.Single(inference.PhotoReads);
+        Assert.Equal(0, inference.QwenCalls);
+    }
+
+    [Fact]
+    public async Task AWorkerFinishingAfterPhotoReplacementCannotStoreTheOldVector()
+    {
+        ListingSearchSnapshot original = Snapshot(sequence: 1, eligible: true);
+        var inference = new EmbeddingDouble(original.ListingId, block: true);
+        await using MatchingHost host = new(broker, inference: inference);
+        host.Start();
+        await broker.Publisher.PublishAsync(Envelope(original), CancellationToken.None);
+        await host.WaitForHandledAsync(original.ListingId, 1);
+        await inference.Started.Task.WaitAsync(_wait);
+        ListingSearchSnapshot replacement = original with
+        {
+            ChangeSequence = 2,
+            SourceRevision = original.SourceRevision + 1,
+            CurrentPhotoId = Guid.NewGuid()
+        };
+
+        try
+        {
+            await broker.Publisher.PublishAsync(Envelope(replacement), CancellationToken.None);
+            await host.WaitForHandledAsync(original.ListingId, 2);
+            Assert.Equal(replacement.CurrentPhotoId, (await ReadAsync(original.ListingId)).CurrentPhotoId);
+        }
+        finally
+        {
+            inference.Release.TrySetResult();
+        }
+
+        await WaitForEmbeddingAsync(original.ListingId, replacement.CurrentPhotoId!.Value);
+        await using AsyncServiceScope scope = host.Services.CreateAsyncScope();
+        MatchingDbContext db = scope.ServiceProvider.GetRequiredService<MatchingDbContext>();
+        Assert.False(await db.ImageEmbeddings.AnyAsync(item => item.ListingId == original.ListingId && item.PhotoId == original.CurrentPhotoId));
+        Assert.Equal(EmbeddingPreparationState.Obsolete, (await db.EmbeddingPreparationTasks.SingleAsync(
+            item => item.ListingId == original.ListingId && item.PhotoId == original.CurrentPhotoId)).State);
+        Assert.Equal(0, inference.QwenCalls);
+    }
+
+    private async Task WaitForEmbeddingAsync(Guid listingId, Guid photoId)
+    {
+        using var timeout = new CancellationTokenSource(_wait);
+        await using MatchingDbContext db = new(new DbContextOptionsBuilder<MatchingDbContext>()
+            .UseNpgsql(broker.Database.GetConnectionString()).Options);
+        while (!await db.ImageEmbeddings.AnyAsync(item => item.ListingId == listingId && item.PhotoId == photoId, timeout.Token))
+        {
+            await Task.Delay(50, timeout.Token);
+        }
+    }
 
     [Fact]
     public async Task PublishedSnapshotIsProjectedOnceAndADuplicateDeliveryChangesNothing()
@@ -170,7 +362,7 @@ public sealed class ListingSnapshotConsumerTests(ListingSnapshotBroker broker) :
     }
 
     /// <summary>The Development API host with only the snapshot consumer enabled and its log events captured.</summary>
-    private sealed class MatchingHost(ListingSnapshotBroker broker, IInterceptor? interceptor = null) : WebApplicationFactory<Program>
+    private sealed class MatchingHost(ListingSnapshotBroker broker, IInterceptor? interceptor = null, EmbeddingDouble? inference = null) : WebApplicationFactory<Program>
     {
         private readonly CapturedLogs _logs = new();
 
@@ -215,6 +407,12 @@ public sealed class ListingSnapshotConsumerTests(ListingSnapshotBroker broker) :
             builder.ConfigureLogging(logging => logging.AddProvider(_logs));
             builder.ConfigureTestServices(services =>
             {
+                if (inference is not null)
+                {
+                    services.AddHttpClient(nameof(ListingsPhotoClient)).ConfigurePrimaryHttpMessageHandler(() => new PublishedPhotoHandler(inference));
+                    services.AddSingleton<IImageEmbeddingGenerator>(inference);
+                    services.AddSingleton<IPhotoAnalyzer>(inference);
+                }
                 if (interceptor is not null)
                 {
                     services.RemoveAll<DbContextOptions<MatchingDbContext>>();
@@ -232,6 +430,58 @@ public sealed class ListingSnapshotConsumerTests(ListingSnapshotBroker broker) :
                 Assert.True(DateTime.UtcNow < deadline, "Timed out waiting for " + description + ".");
                 await Task.Delay(50);
             }
+        }
+    }
+
+    private sealed class PublishedPhotoHandler(EmbeddingDouble inference) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            Assert.Equal("test-only-photo-key", Assert.Single(request.Headers.GetValues("X-Listings-Photo-Key")));
+            string path = request.RequestUri!.AbsolutePath;
+            if (!path.StartsWith($"/internal/listings/{inference.ListingId:D}/", StringComparison.Ordinal))
+            {
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
+            }
+
+            inference.PhotoReads.Enqueue(path);
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent("image", null, "image/png")
+            });
+        }
+    }
+
+    private sealed class EmbeddingDouble(Guid listingId, bool block) : IImageEmbeddingGenerator, IPhotoAnalyzer
+    {
+        private int _calls;
+        private int _qwenCalls;
+
+        public Guid ListingId
+        {
+            get;
+        } = listingId;
+        public int Calls => Volatile.Read(ref _calls);
+        public int QwenCalls => Volatile.Read(ref _qwenCalls);
+        public ConcurrentQueue<string> PhotoReads { get; } = new();
+        public TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public async Task<GeneratedEmbedding> GenerateAsync(PhotoContent photo, CancellationToken cancellationToken)
+        {
+            if (Interlocked.Increment(ref _calls) == 1 && block)
+            {
+                Started.TrySetResult();
+                await Release.Task.WaitAsync(cancellationToken);
+            }
+
+            return new GeneratedEmbedding(MatchingOptions.Dinov3Version, [1f, 0f]);
+        }
+
+        public Task<PhotoAnalysis> AnalyzeAsync(PhotoContent photo, CancellationToken cancellationToken)
+        {
+            Interlocked.Increment(ref _qwenCalls);
+            throw new InvalidOperationException("Published embedding work must never invoke Qwen.");
         }
     }
 

@@ -9,11 +9,14 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using NSubstitute;
 using SmartLost.BuildingBlocks.Application.Outbox;
+using SmartLost.BuildingBlocks.Application.Transactions;
 using SmartLost.BuildingBlocks.Core.Results;
 using SmartLost.BuildingBlocks.Messaging.RabbitMq;
 using SmartLost.Contracts.Listings;
 using SmartLost.MatchingService.Application.Commands.ApplyListingSnapshot;
 using SmartLost.MatchingService.Application.Contracts;
+using SmartLost.MatchingService.Application.Interfaces;
+using SmartLost.MatchingService.Application.Services;
 using SmartLost.MatchingService.Domain.Entities;
 using SmartLost.MatchingService.Infrastructure;
 using SmartLost.MatchingService.Infrastructure.Projection;
@@ -27,7 +30,7 @@ public sealed class ListingSnapshotProjectionTests
     public async Task HandlerAppliesOnlyNewerSequencesAndNormalizesTheProjection()
     {
         FakeListings listings = new();
-        ApplyListingSnapshotCommandHandler handler = new(listings);
+        ApplyListingSnapshotCommandHandler handler = CreateHandler(listings);
         ListingSearchSnapshot published = Snapshot(sequence: 1, categories: [" Bag "], colour: "Blue");
         Assert.Equal(ListingSnapshotOutcome.Applied, await Apply(handler, published));
         SearchListing created = Assert.Single(listings.Items);
@@ -56,7 +59,7 @@ public sealed class ListingSnapshotProjectionTests
     public async Task InvalidDescriptiveValuesAdvanceTheCheckpointAsIneligible()
     {
         FakeListings listings = new();
-        ApplyListingSnapshotCommandHandler handler = new(listings);
+        ApplyListingSnapshotCommandHandler handler = CreateHandler(listings);
         ListingSearchSnapshot eligible = Snapshot(sequence: 1);
         await Apply(handler, eligible);
         ListingSearchSnapshot tooLong = eligible with
@@ -163,6 +166,14 @@ public sealed class ListingSnapshotProjectionTests
         services.AddSingleton(Substitute.For<ISender>());
         services.AddInfrastructure(configuration);
         return services.BuildServiceProvider();
+    }
+
+    private static ApplyListingSnapshotCommandHandler CreateHandler(FakeListings listings)
+    {
+        IUnitOfWork unitOfWork = Substitute.For<IUnitOfWork>();
+        unitOfWork.BeginTransactionAsync(Arg.Any<CancellationToken>()).Returns(Substitute.For<ITransaction>());
+        return new ApplyListingSnapshotCommandHandler(listings, unitOfWork, Substitute.For<IPublishedEmbeddingWork>(),
+            new MatchingOptions(), TimeProvider.System);
     }
 
     private static async Task<ListingSnapshotOutcome> Apply(ApplyListingSnapshotCommandHandler handler, ListingSearchSnapshot snapshot)

@@ -33,10 +33,8 @@ objects. Runtime layers do not reference Modeling.
 
 Rules that are not yet implemented:
 
-- application of snapshot `ChangeSequence` checkpoints
 - revision-specific pair rejections
 - category synonym normalization (D01)
-- automatic processing of the older search-projection EmbeddingPreparationTasks (draft work uses the separate PhotoAnalyses worker)
 
 The ranking weights and threshold in `RankingPolicy.Baseline` are an uncalibrated
 baseline, not validated values.
@@ -151,20 +149,37 @@ section). `ListingSnapshotInbox` checks the envelope type and version and sends
 `ApplyListingSnapshotCommand`. The handler builds `SearchListing` and calls
 `ISearchListingRepository.UpsertIfNewerAsync`, a single `INSERT ... ON CONFLICT DO UPDATE ... WHERE`
 statement that replaces the row only when the stored `ChangeSequence` is older. The delivery is
-acknowledged after that statement commits.
+acknowledged after the projection and any required preparation task commit together.
 
 | Outcome | Meaning |
 | --- | --- |
 | Applied | Newer sequence; the projection was created or replaced |
-| Stale | Equal or older sequence (duplicate, late or backfill snapshot); nothing changed |
+| Stale | Equal or older sequence; retain the stored projection and check it for missing embedding work |
 | Suppressed | Newer sequence with values the projection rejects, such as a colour above 50 characters; stored as ineligible at that sequence so older snapshots stay blocked |
 
 Messages with another type or version, malformed JSON, empty listing/owner IDs, an undefined
 type, or revision/sequence below 1 are rejected without requeue. A database or broker error
 leaves the delivery unacknowledged for redelivery. Kubernetes enables the consumer and its
-binding; Compose has no broker, so it is off there. Snapshots do not yet create embedding
-preparation tasks. The standalone
-[AI experiments](../../../AIModels/README.md) remain a separate solution, and there are
+binding; Compose has no broker, so it is off there.
+
+### Automatic published-photo embeddings
+
+When `ListingSnapshots:ConsumerEnabled=true`, Matching also runs the publication embedding
+worker. An eligible snapshot with a current photo schedules one durable task when its exact
+listing, photo revision, model and preprocessing target lacks a vector. Publication completes
+before inference. Title edits and duplicate snapshots reuse compatible vectors or pending work.
+
+The worker reads the exact revision through the authenticated Listings photo client
+(`ListingsPhotos:BaseUrl` / `ListingsPhotos:ApiKey`) and calls the embedding generator, without
+running photo labeling. A PostgreSQL advisory lock coordinates the draft and publication
+workers for that target. Busy inference and competing work defer without spending a retry.
+Other failures follow the bounded preparation-task retry policy. At completion, the worker
+locks and rechecks the projection before storing a vector. Ineligible or replaced targets
+become obsolete. Real HTTP inference uses the `onnx:` model namespace, separate from
+synthetic embeddings. Apply the `AddPublicationEmbeddingWork` migration before rollout.
+Resend existing listings with the Listings snapshot backfill to enqueue older eligible photos.
+
+The standalone [AI experiments](../../../AIModels/README.md) remain a separate solution, and there are
 no project references to them.
 
 ## Local development

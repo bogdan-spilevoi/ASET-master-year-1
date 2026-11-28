@@ -8,7 +8,8 @@ the same digest-pinned `pgvector/pgvector:0.8.7-pg16-trixie` image as Compose an
 
 The API runs in Development because its current endpoints are development-only. Tests
 replace the photo reader with static mock bytes and use the existing mock AI adapter.
-No real Listings, AI or external receiver is contacted.
+Photo HTTP and AI calls use test doubles. The publication cases use the real Listings
+domain and Outbox with a separate database.
 
 - Two HTTP requests are synchronized after reading the same Pending task. PostgreSQL
   xmin permits one claim; the loser receives HTTP 409 `matching.concurrent_update`.
@@ -30,14 +31,14 @@ No real Listings, AI or external receiver is contacted.
     case-differing text. After a clean stop, the pinned pgvector image opens the same volume.
     Before the upgrade, amcheck reports `XX002` index corruption on
     `IX_ImageEmbeddings_PhotoId_ModelVersion_PreprocessingVersion`. After `MigrateAsync`,
-    only `EnablePgvector` was pending, every B-tree index passes `bt_index_check`, and
+    the pending migrations apply, every B-tree index passes `bt_index_check`, and
     `ImageEmbeddingRepository` returns the original vector unchanged. Its cosine distance to
     `[0.8, 0.6, …]` is 0.04 and the other model version is excluded. The volume is deleted
     afterward.
   - **Pinned images.** `docker-compose.yml` and the Matching Kubernetes StatefulSet use the
     tested image reference.
 - `ListingSnapshotConsumerTests` share one pgvector database and one `rabbitmq:4.4.0-management`
-  broker. They run the Development API host with only the snapshot consumer enabled, publish
+  broker. They run the Development API host with the snapshot consumer and publication worker enabled, publish
   with the Listings Outbox publisher and read outcomes from consumer log events:
   - A published snapshot is projected with normalized values. Its duplicate is Stale and
     leaves the row's `xmin` unchanged.
@@ -48,6 +49,9 @@ No real Listings, AI or external receiver is contacted.
     consumer reconnects and the redelivery applies it once.
   - Malformed and sequence-0 messages are rejected. A colour above 50 characters at sequence 2
     is Suppressed (ineligible), and the older eligible snapshot is then Stale.
+  - Publishing with or without a draft vector completes independently of inference. A title edit
+    reuses the vector. Draft and published work share one DINOv3 call when they overlap, and a late
+    worker cannot store the replaced photo's vector. The Qwen test double throws if called.
 - `PhotoAnalysisRedisCacheTests` starts a disposable `redis:8.8.4-alpine` container and two
   API instances with shared fake photo reader/analyzer. No database is needed. The second
   instance returns the first instance's nested labels from Redis without calling the
