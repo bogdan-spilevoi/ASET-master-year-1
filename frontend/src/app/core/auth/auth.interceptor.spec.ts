@@ -58,6 +58,20 @@ describe('coordinated session refresh', () => {
 
   afterEach(() => http.verify());
 
+  it('requests a verification link with the signed-in identity', () => {
+    session.signIn(tokens(1));
+    const profile = TestBed.createComponent(Profile).componentInstance;
+    profile.verifyEmail();
+    profile.verifyEmail();
+    const request = http.expectOne('/api/auth/me/verification-email');
+    expect(request.request.method).toBe('POST');
+    expect(request.request.headers.get('Authorization')).toBe('Bearer access-1');
+    expect(request.request.body).toBeNull();
+    request.flush(null);
+    expect(profile.verificationHint()).toContain('Check your inbox');
+    expect(profile.requestingEmail()).toBe(false);
+  });
+
   it('lets a guard and simultaneous requests share one rotation, then uses the new credentials', async () => {
     session.signIn(tokens(1, true));
     const navigation = guard();

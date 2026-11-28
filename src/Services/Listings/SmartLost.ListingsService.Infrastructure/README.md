@@ -13,7 +13,7 @@ The MapCoordinates migration adds nullable latitude and longitude columns with a
 
 The public photo read joins the photo payload to its listing and applies the Open-state filter in the same SQL query. Both the preview and full image use this check.
 
-The owner list filters by author ID before applying optional state, type and closure reason, counting and paging. Its read model uses the existing Listings table. Draft photo reads join the payload to a listing filtered by author and Draft state. Deleting an owned draft uses the existing cascade relationships for its photo, payload and category assignments.
+Public profile queries filter the Open listings by author ID before counting and paging. The owner list filters by author ID before applying optional state, type and closure reason, counting and paging. Its read model uses the existing Listings table. Draft photo reads join the payload to a listing filtered by author and Draft state. Deleting an owned draft uses the existing cascade relationships for its photo, payload and category assignments.
 
 ## Database ownership and mapping
 

@@ -97,9 +97,11 @@ still describes the filtered Open records. Invalid enum/GUID text is rejected by
 binding; semantic errors go through the FluentValidation pipeline. Shared Result adapters
 produce ProblemDetails for 400/404; unexpected errors use the shared generic 500 handler.
 
+Use `GET /api/listings?authorId={id}` for a public author profile. The response uses the board’s standard pagination and visibility rules.
+
 Summaries contain ID/type/title/location/occurrence/publication date, categories and
-optional photo metadata. Details also include description, colour, traits and content
-revision. Photo metadata contains only ID/format/byte size/revision. No private BlobKey,
+optional photo metadata. Details also include the author ID, description, colour, traits and content
+revision. The report page uses the author ID to fetch the public byline from Auth. Photo metadata contains only ID/format/byte size/revision. No private BlobKey,
 image URL or file bytes are included in the JSON. Anonymous clients can request `GET /api/listings/{id}/photo` for the original JPEG/PNG, or add `?preview=true` for a JPEG scaled proportionally to at most 480 pixels per side. Both variants return 404 for missing payloads, Draft or Closed listings. Returning metadata does not imply an uploaded image.
 
 ## Local setup

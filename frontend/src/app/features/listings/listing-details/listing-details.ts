@@ -6,15 +6,18 @@ import { ListingPhoto } from '../listing-photo/listing-photo';
 import { ListingsApi } from '../data-access/listings-api';
 import { apiError } from '../../../shared/api-error';
 
+import { ListingAuthor } from '../listing-author/listing-author';
 import { LocationMap } from '../../../shared/location-map/location-map';
 
 @Component({
-  imports: [LocationMap, RouterLink, AsyncPipe, ListingPhoto],
+  imports: [ListingAuthor, LocationMap, RouterLink, AsyncPipe, ListingPhoto],
   template: `
     <article class="form-page"><a routerLink="/">← Item board</a>
       @if (result | async; as state) {
         @if (state.item; as item) { <p class="tag" [class.found]="item.type === 'Found'">{{ item.type }}</p>
-          <h1>{{ item.title }}</h1><p>{{ item.location ? item.location + " · " : "" }}{{ item.occurredOn }}</p>
+          <h1>{{ item.title }}</h1>
+          <sl-listing-author [authorId]="item.authorId" />
+          <p>{{ item.location ? item.location + " · " : "" }}{{ item.occurredOn }}</p>
           @if (item.photo) { <sl-listing-photo [listingId]="item.id" [title]="item.title" /> }
           <p>{{ item.description }}</p>
           @if (item.latitude != null && item.longitude != null) {

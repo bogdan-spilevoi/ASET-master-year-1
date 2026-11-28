@@ -8,7 +8,8 @@ export const authInterceptor: HttpInterceptorFn = (request, next) => {
   const path = request.url.split('?')[0];
   const protectedRead = path === '/api/auth/me' || path === '/api/listings/mine' ||
     /^\/api\/listings\/drafts(?:\/|$)/.test(path) || /^\/api\/listings\/[^/]+\/suggestions$/.test(path);
-  const protectedWrite = request.method !== 'GET' && /^\/api\/(?:listings|match-decisions)(?:\/|$)/.test(path);
+  const protectedWrite = (request.method === 'POST' && path === '/api/auth/me/verification-email') ||
+    request.method !== 'GET' && /^\/api\/(?:listings|match-decisions)(?:\/|$)/.test(path);
   if (!protectedRead && !protectedWrite) return next(request);
 
   const session = inject(SessionService);

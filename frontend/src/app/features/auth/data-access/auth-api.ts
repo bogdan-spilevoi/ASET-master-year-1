@@ -6,8 +6,16 @@ import { Session } from '../../../core/auth/session.service';
 export class AuthApi {
   private readonly http = inject(HttpClient);
 
+  author(id: string) {
+    return this.http.get<{ userName: string; emailConfirmed: boolean }>('/api/auth/authors/' + encodeURIComponent(id));
+  }
+
+  requestVerificationEmail() {
+    return this.http.post<void>('/api/auth/me/verification-email', null);
+  }
+
   profile() {
-    return this.http.get<{ userName: string; email: string }>('/api/auth/me');
+    return this.http.get<{ userName: string; email: string; emailConfirmed: boolean }>('/api/auth/me');
   }
 
   refresh(refreshToken: string) {

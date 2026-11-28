@@ -32,6 +32,13 @@ sequenceDiagram
     Browser->>API: 4. Open a report and request its full photo
     API->>DB: 5. Check visibility again and read payload
     API-->>Browser: 6. Original JPEG or PNG, or 404
+    Browser->>API: 7. GET open report details
+    API-->>Browser: 8. Return report including authorId
+    Browser->>Auth: 9. Look up public author by ID
+    Auth-->>Browser: 10. Username and email confirmation flag, or 404
+    Browser->>API: 11. Open public profile and GET listings by authorId and page
+    API->>DB: 12. Filter by Open state and author before count and pagination
+    API-->>Browser: 13. Public page of report summaries
 ```
 
 ## My listings

@@ -1,0 +1,35 @@
+.profile-identity {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .5rem .75rem;
+  margin: 1.25rem 0 1.5rem;
+  padding-bottom: 1.25rem;
+  border-bottom: 1px solid #d3ded4;
+}
+
+.profile-identity h1 {
+  min-width: 0;
+  font-size: clamp(2rem, 4vw, 2.75rem);
+}
+
+.profile-identity sl-verified-email-badge { margin: 0; }
+
+.reports {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 16rem), 1fr));
+  --preview-object-fit: contain;
+}
+
+.reports .card {
+  min-width: 0;
+  max-width: 22rem;
+  padding: 1rem;
+  overflow-wrap: anywhere;
+}
+
+.reports h3 { margin: .65rem 0 .2rem; }
+.reports time { font-size: .875rem; }
+
+@media (max-width: 32rem) {
+  .reports .card { max-width: none; }
+}

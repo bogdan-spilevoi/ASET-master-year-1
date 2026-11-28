@@ -103,7 +103,7 @@ flowchart LR
 
 Link-preview/email scanners opening `GET /api/auth/confirm-email?token=...` only receive a safe
 HTML confirmation page (`Referrer-Policy: no-referrer`, `X-Frame-Options: DENY`, `Content-Security-Policy`)
-whose button triggers `POST /api/auth/confirm-email` via `fetch`. Confirmation links carry the raw
+with inline styles and the SmartLost mark. Selecting the confirmation button triggers `POST /api/auth/confirm-email` via `fetch`. Confirmation links carry the raw
 32-byte Base64Url token, while EmailConfirmationTokens stores its SHA-256 hex digest with `ExpiresAtUtc`
 and single-use `UsedAtUtc`. Confirming marks `EmailConfirmationToken.UsedAtUtc` and
 `UserAccount.EmailConfirmed` / `EmailConfirmedAtUtc` atomically via `AuthDbContext.SaveChangesAsync`
@@ -126,13 +126,35 @@ flowchart LR
     Middleware -->|"1.1 Validate JWT and allow endpoint"| API
     API -->|"1.2 Dispatch query"| Pipeline
     Pipeline -->|"1.3 Require authenticated ICurrentUser"| Query
-    Query -->|"1.4 Read identity claims"| User
-    API -->|"1.5 Return CurrentUserResponse"| Client
+    Query -->|"1.4 Read user ID from validated identity"| User
+    Query -->|"1.5 Read current account and confirmation flag"| DB["Auth PostgreSQL"]
+    API -->|"1.6 Return private profile"| Client
+    Browser["Public report page"] -->|"2. GET /api/auth/authors/{id}"| API
+    API -->|"2.1 Dispatch GetPublicAuthorQuery"| Author["Public author handler"]
+    Author -->|"2.2 Read account by author ID"| DB
+    API -->|"2.3 Return username and confirmation flag, or 404"| Browser
 ```
 
 The HTTP attribute rejects unauthenticated requests before the action executes. The Application
 attribute separately protects direct MediatR dispatches; register, login and refresh requests
 have no Application authorization attribute and remain public.
+
+## Request a verification email from Profile
+
+```mermaid
+sequenceDiagram
+    actor Owner
+    participant Auth as Auth API
+    participant DB as Auth PostgreSQL
+    participant Worker as Auth email worker
+    Owner->>Auth: 1. POST /api/auth/me/verification-email with bearer token
+    Auth->>DB: 2. Lock the authenticated account and check confirmation and latest token
+    opt Unconfirmed and no token issued in the past minute
+        Auth->>DB: 3. Commit a new token hash and encrypted outbox request together
+        Worker->>DB: 4. Read the committed request for normal SMTP delivery and retries
+    end
+    Auth-->>Owner: 5. Return 204
+```
 
 ## Profile sign-out
 
@@ -242,11 +264,13 @@ flowchart LR
     IdentityWorker -->|"3.2 Claim profile events from the same Outbox"| AuthDb
     IdentityWorker -->|"3.3 Publish to smartlost.events with exact identity routing keys"| Rabbit
     Dev -.->|"4. ./k8s.sh ui mailpit -> kubectl port-forward (:8025)"| Mailpit
+    Dev -->|"4.1 Open email link and submit confirmation on localhost:4200"| Web["smartlost-web Nginx"]
+    Web -->|"4.2 Forward GET and POST /api/auth/confirm-email"| K8sApi
 ```
 
 In the local Kubernetes Kind overlay (`deploy/kubernetes/overlays/local`), `auth-service` mounts
 the `auth-settings` ConfigMap (`EmailConfirmation:ConfirmationBaseUrl` pointing to
-`http://localhost:5080/api/auth/confirm-email`) at `/app/appsettings.json` without connecting to
+`http://localhost:4200/api/auth/confirm-email`) at `/app/appsettings.json` without connecting to
 SMTP directly. `auth-outbox-worker` runs as a dedicated read-only rootfs non-root Deployment
 mounting `auth-settings` (`Worker:Mode=Email`, `Smtp:Host=mailpit`, `OutboxDelivery:PollInterval=00:00:02`)
 at `/app/outboxsettings.json` and `ConnectionStrings__AuthDatabase` from the `auth-credentials`

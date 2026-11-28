@@ -10,6 +10,11 @@ public sealed record GetListingsRequest
         get; init;
     }
 
+    public Guid? AuthorId
+    {
+        get; init;
+    }
+
     public Guid? CategoryId
     {
         get; init;

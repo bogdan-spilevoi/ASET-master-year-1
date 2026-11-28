@@ -13,6 +13,10 @@ export class ListingsApi {
     });
   }
 
+  byAuthor(authorId: string, pageIndex: number) {
+    return this.http.get<ListingPage>('/api/listings', { params: { authorId, pageIndex, pageSize: 12 } });
+  }
+
   mine(filters: { state?: OwnedListing['state']; type?: ListingType; closureReason?: 'Recovered' | 'Withdrawn' }, pageIndex: number) {
     return this.http.get<ListingPage<OwnedListing>>('/api/listings/mine', {
       params: { ...filters, pageIndex, pageSize: 12 }

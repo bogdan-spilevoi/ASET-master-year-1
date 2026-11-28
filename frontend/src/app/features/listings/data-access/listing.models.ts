@@ -24,13 +24,14 @@ export interface Listing {
 }
 
 export interface ListingDetails extends Listing {
+  authorId: string;
   revision: number;
   description: string;
   traits: string[];
   colour: string | null;
 }
 
-export interface DraftDetails extends Omit<ListingDetails, 'occurredOn'> {
+export interface DraftDetails extends Omit<ListingDetails, 'occurredOn' | 'authorId'> {
   draftCategoryName: string | null;
   draftBroadClass: string | null;
   occurredOn: string | null;

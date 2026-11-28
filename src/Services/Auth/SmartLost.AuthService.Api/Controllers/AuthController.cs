@@ -9,8 +9,10 @@ using SmartLost.AuthService.Application.Commands.Login;
 using SmartLost.AuthService.Application.Commands.Logout;
 using SmartLost.AuthService.Application.Commands.Refresh;
 using SmartLost.AuthService.Application.Commands.Register;
+using SmartLost.AuthService.Application.Commands.RequestVerificationEmail;
 using SmartLost.AuthService.Application.Contracts;
 using SmartLost.AuthService.Application.Queries.GetCurrentUser;
+using SmartLost.AuthService.Application.Queries.GetPublicAuthor;
 using SmartLost.BuildingBlocks.AspNetCore.Results;
 using SmartLost.BuildingBlocks.Core.Results;
 
@@ -63,6 +65,15 @@ public sealed class AuthController(ISender sender, IMapper mapper) : ControllerB
         return this.ToActionResult(result);
     }
 
+    [Authorize]
+    [HttpPost("me/verification-email")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    public async Task<IActionResult> RequestVerificationEmail(CancellationToken cancellationToken)
+    {
+        return this.ToActionResult(await sender.Send(new RequestVerificationEmailCommand(), cancellationToken));
+    }
+
     [HttpGet("confirm-email")]
     [Produces("text/html")]
     [ProducesResponseType(typeof(string), StatusCodes.Status200OK, "text/html")]
@@ -99,6 +110,14 @@ public sealed class AuthController(ISender sender, IMapper mapper) : ControllerB
         return this.ToActionResult(result);
     }
 
+    [HttpGet("authors/{id:guid}")]
+    [ProducesResponseType<PublicAuthorDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> GetPublicAuthor(Guid id, CancellationToken cancellationToken)
+    {
+        return this.ToActionResult(await sender.Send(new GetPublicAuthorQuery(id), cancellationToken));
+    }
+
     [Authorize]
     [HttpGet("me")]
     [ProducesResponseType<CurrentUserResponse>(StatusCodes.Status200OK)]
@@ -115,7 +134,8 @@ public sealed class AuthController(ISender sender, IMapper mapper) : ControllerB
             result.Value.UserId,
             result.Value.UserName,
             result.Value.Email,
-            true));
+            true,
+            result.Value.EmailConfirmed));
     }
 
 }

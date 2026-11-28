@@ -19,9 +19,14 @@ public sealed class ListingsReadStore(ListingsDbContext context) : IListingsRead
     }
 
     public async Task<PageSlice<ListingSummaryDto>> GetOpenListingsAsync(ListingType? type, Guid? categoryId,
-        int pageIndex, int pageSize, CancellationToken cancellationToken, double? latitude = null, double? longitude = null, int? radiusMeters = null)
+        int pageIndex, int pageSize, CancellationToken cancellationToken, double? latitude = null, double? longitude = null, int? radiusMeters = null, Guid? authorId = null)
     {
         IQueryable<Listing> query = context.Listings.AsNoTracking().Where(listing => listing.State == ListingState.Open);
+        if (authorId.HasValue)
+        {
+            query = query.Where(listing => listing.AuthorId == authorId.Value);
+        }
+
         if (type.HasValue)
         {
             query = query.Where(listing => listing.Type == type.Value);
@@ -102,7 +107,7 @@ public sealed class ListingsReadStore(ListingsDbContext context) : IListingsRead
                 listing.Location, listing.OccurredOn, listing.Colour, listing.Traits, listing.Revision, listing.PublishedAt,
                 listing.Categories.OrderBy(assignment => assignment.Category.NormalizedName).ThenBy(assignment => assignment.CategoryId)
                     .Select(assignment => new CategoryDto(assignment.CategoryId, assignment.Category.NormalizedName, assignment.Category.BroadClass)).ToList(),
-                listing.Photo == null ? null : new PhotoDto(listing.Photo.Id, listing.Photo.Format, listing.Photo.ByteSize, listing.Photo.Revision), listing.Latitude, listing.Longitude))
+                listing.Photo == null ? null : new PhotoDto(listing.Photo.Id, listing.Photo.Format, listing.Photo.ByteSize, listing.Photo.Revision), listing.Latitude, listing.Longitude, listing.AuthorId))
             .SingleOrDefaultAsync(cancellationToken);
     }
 }

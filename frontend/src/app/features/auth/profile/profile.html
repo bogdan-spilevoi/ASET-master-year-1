@@ -8,8 +8,13 @@
     @if (info.user; as user) {
       <dl>
         <div><dt>Username</dt><dd>{{ user.userName }}</dd></div>
-        <div><dt>Email</dt><dd>{{ user.email }}</dd></div>
+        <div><dt>Email</dt><dd>{{ user.email }} @if (user.emailConfirmed) { <sl-verified-email-badge /> }
+          @else { <button type="button" (click)="verifyEmail()" [disabled]="requestingEmail()">{{ requestingEmail() ? 'Requesting…' : 'Verify email' }}</button> }</dd></div>
       </dl>
+      @if (!user.emailConfirmed) {
+        @if (verificationHint()) { <p role="status">{{ verificationHint() }}</p> }
+        @if (verificationError()) { <p role="alert">{{ verificationError() }}</p> }
+      }
     } @else { <p role="alert">{{ info.error }}</p> }
   } @else { <p role="status">Loading profile…</p> }
 </section>

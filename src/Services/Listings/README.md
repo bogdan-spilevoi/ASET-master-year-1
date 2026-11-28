@@ -4,6 +4,8 @@ Listings owns the lost/found domain model, confirmed categories, photo metadata,
 match decisions, recoveries and the credibility ledger. Credibility is a module within
 Listings for the semester MVP.
 
+Public report details include the stored author ID. The web client resolves the current username and email confirmation status through Auth. The public profile reads `GET /api/listings?authorId={id}` for that author’s Open reports. The filter applies before counting and pagination.
+
 ## Report locations
 
 Draft PATCH accepts numeric WGS84 `latitude` and `longitude` together. Omitting both preserves the pin. Drafts can be saved without a pin. Public API publication requires a pin and accepts an empty landmark (`location`). Existing published text-only reports remain readable. For example, `GET /api/listings?latitude=44.435&longitude=26.05&radiusMeters=500` returns nearby open reports. Supply all three parameters with a radius of 1–50000 metres. Reports without coordinates appear in the unfiltered board and are omitted from radius searches.

@@ -11,7 +11,7 @@ PatchDraftCommand can stage a normalized item type and optional broad class on t
 | Query | Handler | Read-store port |
 | --- | --- | --- |
 | [GetCategoriesQuery](Queries/GetCategories/GetCategoriesQuery.cs) | GetCategoriesQueryHandler | GetCategoriesAsync |
-| [GetListingsQuery](Queries/GetListings/GetListingsQuery.cs) | GetListingsQueryHandler | GetOpenListingsAsync (optional type, category and radius) |
+| [GetListingsQuery](Queries/GetListings/GetListingsQuery.cs) | GetListingsQueryHandler | GetOpenListingsAsync (optional author ID, type, category and radius) |
 | [GetListingPhotoQuery](Queries/GetListingPhoto/GetListingPhotoQuery.cs) | GetListingPhotoQueryHandler | GetOpenListingPhotoAsync (Open reports with stored bytes) |
 | [GetDraftPhotoQuery](Queries/GetDraftPhoto/GetDraftPhotoQuery.cs) | GetDraftPhotoQueryHandler | ReadOwnedDraftPhotoAsync |
 | [GetMyListingsQuery](Queries/GetMyListings/GetMyListingsQuery.cs) | GetMyListingsQueryHandler | GetOwnedListingsAsync (authenticated user ID, optional filters and pagination) |

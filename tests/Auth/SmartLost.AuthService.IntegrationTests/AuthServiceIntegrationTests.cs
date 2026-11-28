@@ -58,6 +58,24 @@ public sealed class AuthServiceIntegrationTests : IClassFixture<AuthServiceFacto
     }
 
     [Fact]
+    public async Task ConcurrentVerificationRequestsQueueOneAdditionalEmail()
+    {
+        AuthResponse owner = await RegisterAsync();
+        _client.DefaultRequestHeaders.Authorization = new("Bearer", owner.AccessToken);
+        using IServiceScope scope = _factory.Services.CreateScope();
+        AuthDbContext db = scope.ServiceProvider.GetRequiredService<AuthDbContext>();
+        DateTime earlier = DateTime.UtcNow.AddMinutes(-2);
+        await db.EmailConfirmationTokens.ExecuteUpdateAsync(update => update.SetProperty(token => token.CreatedAtUtc, earlier));
+        Task<HttpResponseMessage> first = _client.PostAsync("/api/auth/me/verification-email", null);
+        Task<HttpResponseMessage> second = _client.PostAsync("/api/auth/me/verification-email", null);
+        using HttpResponseMessage firstResponse = await first;
+        using HttpResponseMessage secondResponse = await second;
+        Assert.Equal(HttpStatusCode.NoContent, firstResponse.StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, secondResponse.StatusCode);
+        Assert.Equal(2, await db.OutboxMessages.CountAsync(message => message.Type == AuthOutboxMessageTypes.ConfirmationEmailRequested));
+    }
+
+    [Fact]
     public async Task RegistrationPipelineRollsBackFlushedUserSessionTokenAndOutboxOnFailure()
     {
         using WebApplicationFactory<Program> failingFactory = _factory.WithWebHostBuilder(builder =>

@@ -303,7 +303,7 @@ password `change-me-dev-db-password`, SMTP port `1025`, `noreply@smartlost.local
 (`localhost` / `http://localhost:5048/api/auth/confirm-email` vs `auth-db`, `mailpit` /
 `http://localhost:8080/api/auth/confirm-email`). In local Kubernetes, the `auth-settings`
 ConfigMap sets `Worker:Mode=Email`, `OutboxDelivery:PollInterval=00:00:02`, `Smtp:Host=mailpit`
-and `ConfirmationBaseUrl=http://localhost:5080/api/auth/confirm-email`,
+and `ConfirmationBaseUrl=http://localhost:4200/api/auth/confirm-email`,
 while `Jwt__SigningKey` and `ConnectionStrings__AuthDatabase` come from the `auth-credentials` Secret.
 The password in `docker-compose.yml` is for this development stack only. If changing it,
 keep both local connection strings and the database configuration consistent; keep real
@@ -427,7 +427,9 @@ Deployment remains inactive; no workflow currently applies migrations.
 | `POST` | `/api/auth/refresh` | Rotates a refresh token and returns a new access/refresh pair |
 | `GET` | `/api/auth/confirm-email?token=...` | Renders a safe HTML confirmation page whose button submits `POST /api/auth/confirm-email` (never consumes the token on `GET`) |
 | `POST` | `/api/auth/confirm-email` | Confirms an email address from a `{ "token": "..." }` JSON payload and consumes the single-use token |
-| `GET` | `/api/auth/me` | Returns the current bearer-token identity |
+| `GET` | `/api/auth/me` | Returns the current account and email confirmation status |
+| `POST` | `/api/auth/me/verification-email` | Requests an email confirmation link for the authenticated account |
+| `GET` | `/api/auth/authors/{id}` | Public username and email confirmation status |
 
 Login accepts `{ "email": "user@example.com", "password": "your-password" }`; the previous
 `userNameOrEmail` field is no longer accepted as a login identifier. Email is required, must
@@ -474,13 +476,12 @@ are supported, so the current JWT validation configuration is preserved.
 
 The adapter does not validate JWTs or query users. Signature, issuer, audience and lifetime
 checks remain in `Program.cs`. Restricted endpoints must use authorization; current
-register/login/refresh routes remain public. No current Auth handler consumes this new
-abstraction yet. See [the BuildingBlocks identity guide](BUILDING_BLOCKS.md#current-user-identity)
+register/login/refresh routes remain public. The current-user handler uses the authenticated ID to read the latest profile from Auth storage. See [the BuildingBlocks identity guide](BUILDING_BLOCKS.md#current-user-identity)
 for properties, null behavior and the required-user-ID method.
 
 ## Profile logout
 
-The Angular profile reads the JWT identity from `GET /api/auth/me`. To sign out, post `{ "refreshToken": "<refresh-token>" }` to `/api/auth/logout`. Possession of that token authorizes revocation even after access-token expiry. Auth hashes it, looks up its session through token history, and sets the session revocation timestamp with a conditional update. A retry or an unknown well-formed token returns 204. Malformed input returns 400. Other login sessions remain active. Previously issued access JWTs expire according to their signed lifetime.
+The Angular profile reads the current account from `GET /api/auth/me`. To sign out, post `{ "refreshToken": "<refresh-token>" }` to `/api/auth/logout`. Possession of that token authorizes revocation even after access-token expiry. Auth hashes it, looks up its session through token history, and sets the session revocation timestamp with a conditional update. A retry or an unknown well-formed token returns 204. Malformed input returns 400. Other login sessions remain active. Previously issued access JWTs expire according to their signed lifetime.
 
 ## Refresh tokens
 

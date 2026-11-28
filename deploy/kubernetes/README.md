@@ -289,6 +289,8 @@ SMTP on port `1025` inside the cluster, and Web UI on port `8025` via temporary 
 kubectl -n smartlost port-forward service/mailpit 8025:8025
 ```
 
+Keep `./k8s.sh ui web` running to open the confirmation links from Mailpit. They use the browser-facing web port (4200). Nginx forwards both the confirmation page and its form submission to Auth. For an older local email pointing to 5080, the same path and token work on 4200 until the token expires.
+
 ## Migrate, then start the API
 
 First prepare the [Matching database](#matching-api-and-postgresql) and [Redis credentials and Deployment](#redis-query-cache) as described below.

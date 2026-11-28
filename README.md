@@ -579,7 +579,7 @@ PostgreSQL 16 and Mailpit (`v1.34.0`), plus three Listings API replicas, one Out
 worker, PostgreSQL 16 and RabbitMQ 4.4. Each database and RabbitMQ StatefulSet has its own
 1 GiB PVC; Mailpit runs in-memory with a read-only rootfs and non-root UID/GID `65532`.
 ConfigMaps/Secrets supply configuration (including `auth-settings` with `mailpit:1025`,
-`http://localhost:5080/api/auth/confirm-email` and `Worker:Mode=Email`, plus `auth-credentials`
+`http://localhost:4200/api/auth/confirm-email` and `Worker:Mode=Email`, plus `auth-credentials`
 with `Jwt__SigningKey` and the separate `auth-email-protection` Secret for API and email worker);
 explicit `auth-migrate` and `listings-migrate` EF bundle Jobs run before the applications.
 Both Auth and Listings API/worker Dockerfiles build separate images (`runtime` and opt-in
@@ -707,7 +707,9 @@ See [Matching tables and migration commands](src/Services/Matching/README.md#dat
 | `POST` | `/api/auth/refresh` | Rotates a refresh token and returns a new access/refresh pair |
 | `GET` | `/api/auth/confirm-email?token=...` | Renders a safe HTML confirmation page whose button submits `POST /api/auth/confirm-email` (never consumes the token on `GET`) |
 | `POST` | `/api/auth/confirm-email` | Confirms an email address from a `{ "token": "..." }` JSON payload and consumes the single-use token |
-| `GET` | `/api/auth/me` | Returns the bearer token's current identity |
+| `GET` | `/api/auth/me` | Returns the authenticated profile and current email confirmation status |
+| `POST` | `/api/auth/me/verification-email` | Requests a confirmation link for the authenticated account. Repeats within one minute reuse the recent email. |
+| `GET` | `/api/auth/authors/{id}` | Returns the public username and email confirmation flag for a report byline |
 
 Login accepts `{ "email": "user@example.com", "password": "your-password" }`.
 Email matching trims whitespace and ignores casing.
@@ -749,7 +751,7 @@ Listings exposes draft uploads and public reads.
 | GET | `/api/listings/drafts/{listingId}/analysis` | Owner reads per-operation status, suggestions and embedding metadata. [Test from Swagger](src/Services/Listings/SmartLost.ListingsService.Api/README.md#analyze-the-uploaded-draft) |
 | GET | `/api/categories` | Active category IDs, normalized names and optional broad classes, ordered by name |
 | GET | `/api/listings/mine` | Lists the JWT owner’s reports across all states. Optional `state`, `type`, `closureReason`, `pageIndex` and `pageSize`. |
-| GET | `/api/listings` | Open listings with optional type, category and radius filters (latitude, longitude and radiusMeters together), and zero-based pagination |
+| GET | `/api/listings` | Open listings with optional authorId (public profile), type, category and radius filters (latitude, longitude and radiusMeters together), and zero-based pagination |
 | GET | `/api/listings/{id}/photo` | Public photo of an Open report. Use `?preview=true` for a JPEG thumbnail with a maximum edge of 480 pixels. |
 | GET | `/api/listings/drafts/{id}/photo` | Returns the uploaded image to the draft owner. |
 | DELETE | `/api/listings/drafts/{id}` | Deletes an owned draft and its uploaded photo. Returns 204. |
@@ -760,7 +762,7 @@ Listings exposes draft uploads and public reads.
 | POST | `/api/listings/{lostId}/match-decisions` | Lost owner accepts or rejects a manually identified Found listing at the reviewed revisions. |
 | POST | `/api/match-decisions/{id}/cancel-acceptance` or `/api/match-decisions/{id}/confirm-recovery` | Release the reservation or record the recovery and one finder award. [Swagger walkthrough](src/Services/Listings/SmartLost.ListingsService.Api/README.md#publish-and-recover-from-swagger) |
 | GET | `/api/listings/{id}/suggestions` | Authenticated placeholder, responds 501. |
-| GET | `/api/listings/{id:guid}` | Open listing details and safe optional photo metadata; hidden/missing records return 404 |
+| GET | `/api/listings/{id:guid}` | Open listing details, author ID and safe optional photo metadata; hidden/missing records return 404 |
 
 `pageIndex` defaults to 0 and `pageSize` to 10 (1..100); optional `type=Lost`/`Found`
 and `categoryId=<guid>` combine with AND. Validation failures return 400. The list and detail JSON contain photo metadata. Image bytes are available from the separate photo route. Public GETs require no JWT. Matching can read an exact uploaded revision through a separate internal listener. GET /api/categories

@@ -4,4 +4,5 @@ public sealed record CurrentUserResponse(
     Guid? UserId,
     string? UserName,
     string? Email,
-    bool IsAuthenticated);
+    bool IsAuthenticated,
+    bool EmailConfirmed);

@@ -12,7 +12,7 @@ import { Component, computed, input, signal } from '@angular/core';
     :host { display: block; }
     img { display: block; width: 100%; height: auto; max-height: 75vh; object-fit: contain;
           border-radius: 8px; background: #f2f5f0; margin-bottom: 1rem; }
-    img.preview { aspect-ratio: 4 / 3; max-height: 14rem; object-fit: cover; }
+    img.preview { aspect-ratio: 4 / 3; max-height: 14rem; object-fit: var(--preview-object-fit, cover); }
   `
 })
 export class ListingPhoto {

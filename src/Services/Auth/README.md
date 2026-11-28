@@ -10,6 +10,10 @@ token; submitting its button calls `POST /api/auth/confirm-email`. A separate wo
 `Publish` mode sends profile creation and identity changes to RabbitMQ. The alternative
 `Batch` mode delivers those same profile events over HTTP. Use one profile transport per database.
 
+The confirmation form uses the SmartLost wordmark, form card and status colours on both desktop and mobile.
+
+The private profile reads the current email confirmation flag from Auth storage. The public author lookup at `GET /api/auth/authors/{id}` exposes only the username and confirmation flag. An unknown ID returns 404. The private profile can request another confirmation link via `POST /api/auth/me/verification-email`. Auth returns 204 for verified accounts, recently queued emails and successful requests. The email worker uses the same outbox delivery as registration. In local Kubernetes, keep `./k8s.sh ui web` running so recipients can open the confirmation page on port 4200.
+
 The API registers the shared Profiling → ExceptionToResult → Authorization → Validation
 → Caching → Transaction pipeline. Only attributed requests enforce Application authorization; no Auth
 request is cacheable, so identity and token responses are evaluated per request.

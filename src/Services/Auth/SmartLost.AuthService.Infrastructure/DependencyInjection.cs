@@ -30,12 +30,14 @@ public static class DependencyInjection
                 "Jwt:SigningKey must contain at least 32 UTF-8 bytes.")
             .ValidateOnStart();
         AddEmailConfirmation(services, configuration);
+        services.AddScoped<IUserProfileReader, UserProfileReader>();
         services.AddScoped<IUserAccountRepository, UserAccountRepository>();
         services.AddScoped<IUnitOfWork, AuthUnitOfWork>();
         services.AddScoped<IPasswordHasher<UserAccount>, PasswordHasher<UserAccount>>();
         services.AddScoped<IPasswordService, PasswordService>();
         services.AddSingleton<ITokenService, TokenService>();
         services.AddScoped<IAuthenticationSessionService, AuthenticationSessionService>();
+        services.AddScoped<IVerificationEmailRequester, VerificationEmailRequester>();
         services.AddScoped<IEmailConfirmationService, EmailConfirmationService>();
         return services;
     }
