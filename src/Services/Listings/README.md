@@ -4,6 +4,10 @@ Listings owns the lost/found domain model, confirmed categories, photo metadata,
 match decisions, recoveries and the credibility ledger. Credibility is a module within
 Listings for the semester MVP.
 
+## Report locations
+
+Draft PATCH accepts numeric WGS84 `latitude` and `longitude` together. Omitting both preserves the pin. Drafts can be saved without a pin. Public API publication requires a pin and accepts an empty landmark (`location`). Existing published text-only reports remain readable. For example, `GET /api/listings?latitude=44.435&longitude=26.05&radiusMeters=500` returns nearby open reports. Supply all three parameters with a radius of 1–50000 metres. Reports without coordinates appear in the unfiltered board and are omitted from radius searches.
+
 ## Current state
 
 The authenticated owner list includes drafts, open and closed reports. The [API guide](SmartLost.ListingsService.Api/README.md#my-listings) describes its filters.
@@ -62,7 +66,7 @@ values and existing JSON representation are unchanged; no database migration is 
 Only Listings accesses its database; private photo payloads live in its PostgreSQL database. Auth user IDs and Matching
 identifiers are logical references, without cross-service physical foreign keys.
 Listings checks ownership, reviewed revisions, active reservations and consumed Found eligibility.
-Withdrawal invalidates outstanding decisions. The unit of work saves domain changes and Outbox
+Owners can edit published details or withdraw an Open report from their profile. A changed revision or withdrawal invalidates unconfirmed decisions and preserves confirmed recoveries. The unit of work saves domain changes and Outbox
 notifications together. Matching receives explicit draft analysis requests. The suggestions
 route is a 501 placeholder until candidate comparison is implemented.
 

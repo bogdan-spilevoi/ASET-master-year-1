@@ -15,6 +15,19 @@ public sealed record GetListingsRequest
         get; init;
     }
 
+    public double? Latitude
+    {
+        get; init;
+    }
+    public double? Longitude
+    {
+        get; init;
+    }
+    public int? RadiusMeters
+    {
+        get; init;
+    }
+
     public int PageIndex
     {
         get; init;

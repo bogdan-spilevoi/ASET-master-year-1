@@ -6,6 +6,7 @@ using SmartLost.BuildingBlocks.Core.Pagination;
 using SmartLost.BuildingBlocks.Core.Results;
 using SmartLost.ListingsService.Api.Contracts;
 using SmartLost.ListingsService.Application.Commands.DeleteDraft;
+using SmartLost.ListingsService.Application.Commands.EditOpenListing;
 using SmartLost.ListingsService.Application.Commands.PatchDraft;
 using SmartLost.ListingsService.Application.Commands.PublishDraft;
 using SmartLost.ListingsService.Application.Commands.WithdrawListing;
@@ -65,6 +66,17 @@ public sealed class ListingLifecycleController(ISender sender) : ControllerBase
     public async Task<IActionResult> Publish(Guid id, ListingRevisionRequest body, CancellationToken token)
     {
         return this.ToActionResult(await sender.Send(new PublishDraftCommand(id, body.ExpectedRevision), token));
+    }
+
+    [HttpPut("{id:guid}")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> EditOpen(Guid id, EditOpenListingDto edit, CancellationToken token)
+    {
+        return this.ToActionResult(await sender.Send(new EditOpenListingCommand(id, edit), token));
     }
 
     [HttpPost("{id:guid}/withdraw")]

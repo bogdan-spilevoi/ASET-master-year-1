@@ -1,9 +1,13 @@
 # Listings Domain
 
+Published detail edits update the review revision and change sequence once per change. An identical editor submission preserves existing decisions.
+
 The runtime business model is compiled here, independently of NMF and EF Core.
 Application references this project; Domain references BuildingBlocks.Core and the
 framework-free [Listings contracts](../../../Contracts/SmartLost.Contracts.Listings/README.md).
 NMF remains the separate modeling/XMI representation of the same Ecore structure.
+
+A draft can acquire or move a WGS84 pin with a revision-checked patch. Both coordinates must be supplied together. The optional landmark stays independent of the pin.
 
 ## Structure and boundaries
 

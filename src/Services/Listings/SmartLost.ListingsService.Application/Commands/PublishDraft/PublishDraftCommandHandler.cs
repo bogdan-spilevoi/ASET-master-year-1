@@ -13,6 +13,11 @@ public sealed class PublishDraftCommandHandler(IListingLifecycleStore store, ICa
     {
         Guid authorId = user.GetRequiredUserId();
         Listing draft = await store.GetOwnedDraftAsync(request.ListingId, authorId, cancellationToken);
+        if (draft.Latitude is null)
+        {
+            return Result.Failure(SmartLost.ListingsService.Domain.Errors.ListingErrors.InvalidPin);
+        }
+
         Category? category = draft.DraftCategoryName is null ? null :
             await catalog.ResolveAsync(draft.DraftCategoryName, draft.DraftBroadClass, cancellationToken);
         draft.Publish(authorId, request.ExpectedRevision, clock.GetUtcNow().UtcDateTime, category);

@@ -2,7 +2,9 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Migrations;
 using SmartLost.BuildingBlocks.Application.Transactions;
+using SmartLost.BuildingBlocks.Core.Pagination;
 using SmartLost.Contracts.Listings;
+using SmartLost.ListingsService.Application.Dtos;
 using SmartLost.ListingsService.Domain.Entities;
 using SmartLost.ListingsService.Domain.Enums;
 using SmartLost.ListingsService.Infrastructure.Persistence;
@@ -27,7 +29,7 @@ public sealed class ListingsMigrationIntegrationTests
             .UseNpgsql(database.GetConnectionString()).Options;
         await using ListingsDbContext context = new(options);
         await context.Database.MigrateAsync(timeout.Token);
-        Assert.Equal(4, (await context.Database.GetAppliedMigrationsAsync(timeout.Token)).Count());
+        Assert.Equal(5, (await context.Database.GetAppliedMigrationsAsync(timeout.Token)).Count());
         Assert.Empty(await context.Database.GetPendingMigrationsAsync(timeout.Token));
         Assert.False(context.Database.HasPendingModelChanges());
         DateTime now = new(2026, 11, 4, 12, 0, 0, DateTimeKind.Utc);
@@ -35,6 +37,9 @@ public sealed class ListingsMigrationIntegrationTests
         Listing found = CreateListing(ListingType.Found, now, lost.Categories.Single().Category);
         context.Listings.AddRange(lost, found);
         await context.SaveChangesAsync(timeout.Token);
+        PageSlice<ListingSummaryDto> nearby = await new ListingsReadStore(context).GetOpenListingsAsync(null, null, 0, 1, timeout.Token, 0, -179.999, 250);
+        Assert.Equal(lost.Id, Assert.Single(nearby.Items).Id);
+        Assert.Equal(1, nearby.TotalCount);
         context.ChangeTracker.Clear();
         lost = await context.Listings.Include(value => value.Photo).Include(value => value.Categories)
             .ThenInclude(value => value.Category).SingleAsync(value => value.Type == ListingType.Lost, timeout.Token);
@@ -90,7 +95,7 @@ public sealed class ListingsMigrationIntegrationTests
         await context.GetService<IMigrator>().MigrateAsync(Migration.InitialDatabase, timeout.Token);
         Assert.Empty(await context.Database.GetAppliedMigrationsAsync(timeout.Token));
         await context.Database.MigrateAsync(timeout.Token);
-        Assert.Equal(4, (await context.Database.GetAppliedMigrationsAsync(timeout.Token)).Count());
+        Assert.Equal(5, (await context.Database.GetAppliedMigrationsAsync(timeout.Token)).Count());
         Assert.Empty(await context.Listings.ToListAsync(timeout.Token));
     }
 
@@ -136,6 +141,11 @@ public sealed class ListingsMigrationIntegrationTests
         var listing = Listing.CreateDraft(Guid.NewGuid(), type);
         listing.UpdateDetails(listing.AuthorId, listing.Revision, "Bag", "Blue bag", "Library", new DateOnly(2026, 11, 3), now,
             traits: ["large bag"]);
+        if (type == ListingType.Lost)
+        {
+            listing.PatchDraft(listing.AuthorId, listing.Revision, now, null, null, null, null, null, null, null,
+                latitude: 0, longitude: 179.999);
+        }
         listing.AddCategory(listing.AuthorId, listing.Revision, category ?? Category.Create("bag"));
         listing.ReplacePhoto(listing.AuthorId, listing.Revision, Photo.Create("private/photo", "image/png", 100));
         listing.Publish(listing.AuthorId, listing.Revision, now);

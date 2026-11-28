@@ -68,7 +68,7 @@ public sealed class MatchingRankingTests
         Assert.Equal(expected, withoutVisual.Relevance, 6);
         Assert.Null(withoutVisual.VisualSimilarity);
         Assert.Equal([MatchReason.SameCategory, MatchReason.CloseDates], withoutVisual.Reasons);
-        Assert.Equal("baseline-uncalibrated-v1", withoutVisual.RankingVersion);
+        Assert.Equal("baseline-uncalibrated-v2", withoutVisual.RankingVersion);
 
         MatchSuggestion withVisual = RelevanceScorer.Score(source, MatchingData.Listing(ListingType.Found), 0.9, RankingPolicy.Baseline);
         Assert.Contains(MatchReason.VisualSimilarity, withVisual.Reasons);
@@ -81,6 +81,20 @@ public sealed class MatchingRankingTests
             DateWeight = 0,
             ColourWeight = 0
         }).Relevance);
+    }
+
+    [Fact]
+    public void GeographicEvidenceDecreasesWithDistanceAcrossTheDateLine()
+    {
+        static SearchListing Pinned(ListingType type, double longitude) =>
+            SearchListing.Create(Guid.NewGuid(), 1, 1, type, Guid.NewGuid(), null, ["bag"], null, [],
+                MatchingData.Day, string.Empty, true, latitude: 0, longitude: longitude);
+        SearchListing source = Pinned(ListingType.Lost, 179.999);
+        double ScoreAt(double longitude) =>
+            RelevanceScorer.Score(source, Pinned(ListingType.Found, longitude), null, RankingPolicy.Baseline).Relevance;
+        Assert.True(ScoreAt(179.999) > ScoreAt(-179.999));
+        Assert.True(ScoreAt(-179.999) > ScoreAt(-179.98));
+        Assert.True(ScoreAt(-179.98) > 0);
     }
 
     [Fact]

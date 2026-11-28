@@ -21,3 +21,5 @@ The project is listed in the root, Listings and Matching solutions. See the
 and [Matching](../../Services/Matching/README.md) for build and data ownership.
 
 DraftPhotoTarget identifies one immutable Listings photo revision. DraftAnalysisRequest is the version-1 Outbox payload. DraftAnalysisDto carries independent operation states, embedding metadata and optional PhotoAnalysis suggestions shared by the service APIs.
+
+`GeoCoordinates` defines WGS84 point validation and the spherical distance convention shared by Listings and Matching. Distances use metres.

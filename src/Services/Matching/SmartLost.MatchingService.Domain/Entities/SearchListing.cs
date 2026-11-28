@@ -76,6 +76,16 @@ public sealed class SearchListing : AggregateRoot<Guid>
         get; private set;
     }
 
+    public double? Latitude
+    {
+        get; private set;
+    }
+
+    public double? Longitude
+    {
+        get; private set;
+    }
+
     public string Location { get; private set; } = string.Empty;
 
     /// <summary>Projected Open, unreserved, unconsumed and unrecovered state supplied by Listings.</summary>
@@ -97,14 +107,22 @@ public sealed class SearchListing : AggregateRoot<Guid>
         DateOnly occurredOn,
         string location,
         bool eligible,
-        string? broadClass = null)
+        string? broadClass = null, double? latitude = null, double? longitude = null)
     {
         Guard.Against(listingId == Guid.Empty, MatchingErrors.ListingIdRequired);
         Guard.Against(sourceRevision < 1, MatchingErrors.InvalidSourceRevision);
         Guard.Against(changeSequence < 0, MatchingErrors.InvalidChangeSequence);
         Guard.Against(!Enum.IsDefined(type), MatchingErrors.InvalidListingType);
         Guard.Against(authorId == Guid.Empty, MatchingErrors.AuthorIdRequired);
-        Guard.NotNullOrWhiteSpace(location, MatchingErrors.LocationRequired, MaximumLocationLength);
+        if (latitude.HasValue || longitude.HasValue)
+        {
+            Guard.Against(!GeoCoordinates.IsValid(latitude, longitude), MatchingErrors.InvalidCoordinates);
+            Guard.Against(location?.Trim().Length > MaximumLocationLength, MatchingErrors.LocationRequired);
+        }
+        else
+        {
+            Guard.NotNullOrWhiteSpace(location, MatchingErrors.LocationRequired, MaximumLocationLength);
+        }
         Guard.Against(colour is not null && (string.IsNullOrWhiteSpace(colour) || colour.Trim().Length > MaximumColourLength),
             MatchingErrors.InvalidColour);
 
@@ -124,7 +142,9 @@ public sealed class SearchListing : AggregateRoot<Guid>
             Colour = colour?.Trim().ToLowerInvariant(),
             Traits = NormalizeKeys(traits, MatchingErrors.InvalidTrait),
             OccurredOn = occurredOn,
-            Location = location.Trim(),
+            Location = location?.Trim() ?? string.Empty,
+            Latitude = latitude,
+            Longitude = longitude,
             Eligible = eligible
         };
     }

@@ -16,12 +16,15 @@ export interface Listing {
   type: ListingType;
   title: string;
   location: string;
+  latitude: number | null;
+  longitude: number | null;
   occurredOn: string;
   categories: Category[];
   photo: ListingPhoto | null;
 }
 
 export interface ListingDetails extends Listing {
+  revision: number;
   description: string;
   traits: string[];
   colour: string | null;
@@ -30,11 +33,11 @@ export interface ListingDetails extends Listing {
 export interface DraftDetails extends Omit<ListingDetails, 'occurredOn'> {
   draftCategoryName: string | null;
   draftBroadClass: string | null;
-  revision: number;
   occurredOn: string | null;
 }
 
 export interface OwnedListing {
+  revision: number;
   id: string;
   title: string;
   location: string;

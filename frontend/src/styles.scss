@@ -45,3 +45,5 @@ textarea { min-height: 88px; }
 .pager { margin-top: 24px; }
 :focus-visible { outline: 3px solid #29785d; outline-offset: 3px; }
 @media(max-width: 560px) { nav, main { width: calc(100% - 24px); } nav { gap: 8px; } .nav-actions { gap: 6px; } .nav-actions .button { padding: 8px; } .user { display: none; } .brand { font-size: 21px; gap: 6px; } main { padding-top: 24px; } }
+
+.campus-pin { background: #0858a3; border: 3px solid white; border-radius: 50%; box-shadow: 0 0 0 2px #16354a; }

@@ -1,0 +1,27 @@
+<section class="form-page"><a routerLink="/profile">← Profile</a>
+  <h1>Edit published report</h1>
+  @if (listing(); as item) {
+    <form #form="ngForm" (ngSubmit)="form.valid && save()">
+      <p class="tag" [class.found]="item.type === 'Found'">{{ item.type }}</p>
+      @if (item.photo) { <sl-listing-photo [listingId]="item.id" [title]="item.title" /> }
+      <fieldset [disabled]="busy()" style="border:0;margin:0;padding:0;display:grid;gap:1rem">
+      <label>Title<input name="title" [(ngModel)]="item.title" required></label>
+      <label>Description<textarea name="description" [(ngModel)]="item.description" required></textarea></label>
+      <label>Date lost or found<input type="date" name="occurredOn" [(ngModel)]="item.occurredOn" required></label>
+      <strong>{{ item.type === 'Lost' ? 'Where was it last seen?' : 'Where was it found?' }}</strong>
+      <sl-location-map [(point)]="point" label="Reported location" />
+      <label>Landmark or room<input name="landmark" [(ngModel)]="item.location" [required]="!point()" /></label>
+      <label>Categories<select multiple name="categories" [(ngModel)]="categoryIds" required>
+        @for (category of categories; track category.id) { <option [value]="category.id">{{ category.name }}</option> }
+      </select></label>
+      <label>Colour<input name="colour" [(ngModel)]="item.colour"></label>
+      <label>Traits (one per line)<textarea name="traits" [(ngModel)]="traits"></textarea></label>
+      </fieldset>
+      <small>Changing this report invalidates its unconfirmed matches.</small>
+      <button class="primary" [disabled]="form.invalid || busy() || stale()">Save changes</button>
+    </form>
+  } @else if (busy()) { <p role="status">Loading report…</p> }
+  @if (error()) { <p role="alert">{{ error() }}</p>
+    @if (stale() || !listing()) { <button type="button" [disabled]="busy()" (click)="load()">Reload report</button> }
+  }
+</section>

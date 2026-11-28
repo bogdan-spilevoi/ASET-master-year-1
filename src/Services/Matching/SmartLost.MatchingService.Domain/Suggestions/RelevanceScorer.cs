@@ -17,10 +17,20 @@ public static class RelevanceScorer
         List<(MatchReason Reason, double Score, double Weight)> components =
         [
             (MatchReason.SameCategory, Jaccard(source.CategoryKeys, candidate.CategoryKeys), policy.CategoryWeight),
-            (MatchReason.SameArea, string.Equals(source.Location, candidate.Location, StringComparison.OrdinalIgnoreCase) ? 1 : 0,
-                policy.LocationWeight),
             (MatchReason.CloseDates, DateProximity(source.OccurredOn, candidate.OccurredOn, policy.DateWindowDays), policy.DateWeight)
         ];
+        if (source.Latitude is double lat && source.Longitude is double lon &&
+            candidate.Latitude is double otherLat && candidate.Longitude is double otherLon)
+        {
+            double distance = SmartLost.Contracts.Listings.GeoCoordinates.DistanceMeters(lat, lon, otherLat, otherLon);
+            components.Add((MatchReason.SameArea, Math.Max(0, 1 - (distance / policy.LocationWindowMeters)), policy.LocationWeight));
+        }
+        else if (source.Location.Length > 0 && candidate.Location.Length > 0)
+        {
+            components.Add((MatchReason.SameArea, string.Equals(source.Location, candidate.Location, StringComparison.OrdinalIgnoreCase) ? 1 : 0,
+                policy.LocationWeight));
+        }
+
         if (source.Colour is not null && candidate.Colour is not null)
         {
             components.Add((MatchReason.SimilarColour, string.Equals(source.Colour, candidate.Colour, StringComparison.Ordinal) ? 1 : 0,

@@ -154,9 +154,15 @@ namespace SmartLost.ListingsService.Infrastructure.Persistence.Migrations
                     b.Property<string>("DraftCategoryName")
                         .HasColumnType("text");
 
+                    b.Property<double?>("Latitude")
+                        .HasColumnType("double precision");
+
                     b.Property<string>("Location")
                         .IsRequired()
                         .HasColumnType("text");
+
+                    b.Property<double?>("Longitude")
+                        .HasColumnType("double precision");
 
                     b.Property<DateOnly>("OccurredOn")
                         .HasColumnType("date");
@@ -188,7 +194,10 @@ namespace SmartLost.ListingsService.Infrastructure.Persistence.Migrations
 
                     b.HasIndex("State", "Type");
 
-                    b.ToTable("Listings", (string)null);
+                    b.ToTable("Listings", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_Listings_Coordinates", "(\"Latitude\" IS NULL AND \"Longitude\" IS NULL) OR (\"Latitude\" IS NOT NULL AND \"Longitude\" IS NOT NULL AND \"Latitude\" BETWEEN -90 AND 90 AND \"Longitude\" BETWEEN -180 AND 180)");
+                        });
                 });
 
             modelBuilder.Entity("SmartLost.ListingsService.Domain.Entities.ListingCategory", b =>

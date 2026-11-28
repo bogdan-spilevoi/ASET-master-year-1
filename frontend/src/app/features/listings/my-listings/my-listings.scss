@@ -1,7 +1,7 @@
 h2, h3 { margin: 0; }
 .tools { gap: 12px; }
 .card h3 { margin: 16px 0 8px; overflow-wrap: anywhere; }
-.draft-card { position: relative; padding-right: 4rem; }
+.manageable { position: relative; padding-right: 4rem; }
 .draft-link::after { content: ''; position: absolute; inset: 0; border-radius: 14px; }
 .draft-link:focus-visible::after { outline: 3px solid #29785d; }
 .delete-draft {
@@ -10,3 +10,9 @@ h2, h3 { margin: 0; }
   color: #a52c28; border-color: transparent;
 }
 .delete-draft:hover:enabled { background: #fae9e7; }
+
+dialog { width: min(28rem, 90vw); border: 1px solid #d9dcd7; border-radius: 14px; padding: 1.5rem; color: inherit; }
+dialog::backdrop { background: rgb(15 30 24 / 54%); }
+dialog p { overflow-wrap: anywhere; }
+.actions { display: flex; justify-content: flex-end; gap: .6rem; }
+.danger { background: #a52c28; color: white; border-color: #a52c28; }

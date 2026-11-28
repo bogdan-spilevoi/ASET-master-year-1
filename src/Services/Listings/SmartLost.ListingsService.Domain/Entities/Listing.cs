@@ -26,6 +26,16 @@ public partial class Listing : AggregateRoot<Guid>
 
     public string Description { get; private set; } = string.Empty;
 
+    public double? Latitude
+    {
+        get; private set;
+    }
+
+    public double? Longitude
+    {
+        get; private set;
+    }
+
     public string Location { get; private set; } = string.Empty;
 
     public DateOnly OccurredOn
@@ -84,20 +94,38 @@ public partial class Listing : AggregateRoot<Guid>
     }
 
     public void UpdateDetails(Guid actorId, int expectedRevision, string title, string description,
-        string location, DateOnly occurredOn, DateTime changedAtUtc, string? colour = null, IEnumerable<string>? traits = null)
+        string location, DateOnly occurredOn, DateTime changedAtUtc, string? colour = null, IEnumerable<string>? traits = null,
+        IReadOnlyList<Category>? categories = null, double? latitude = null, double? longitude = null)
     {
         EnsureEditable(actorId, expectedRevision);
         string newTitle = ListingRules.Text(title);
         string newDescription = ListingRules.Text(description);
-        string newLocation = ListingRules.Text(location);
+        Guard.Against((latitude.HasValue || longitude.HasValue) && !GeoCoordinates.IsValid(latitude, longitude), ListingErrors.InvalidPin);
+        double? newLatitude = latitude ?? Latitude;
+        double? newLongitude = longitude ?? Longitude;
+        string newLocation = newLatitude.HasValue ? location.Trim() : ListingRules.Text(location);
+        Guard.Against(categories is { Count: 0 }, ListingErrors.CategoriesRequired);
         ListingRules.Utc(changedAtUtc);
         Guard.Against(occurredOn == default || occurredOn > DateOnly.FromDateTime(changedAtUtc), ListingErrors.InvalidDate);
         string[] newTraits = traits?.Select(ListingRules.Text).Distinct(StringComparer.Ordinal).ToArray() ?? [];
+        string? newColour = string.IsNullOrWhiteSpace(colour) ? null : colour.Trim();
+        if (categories is not null && Title == newTitle && Description == newDescription && Location == newLocation &&
+            Latitude == newLatitude && Longitude == newLongitude && OccurredOn == occurredOn && Colour == newColour &&
+            _traits.SequenceEqual(newTraits) && _categories.Select(c => c.CategoryId).ToHashSet().SetEquals(categories.Select(c => c.Id)))
+        {
+            return;
+        }
+        if (categories is not null)
+        {
+            ReplaceCategories(categories);
+        }
+        Latitude = newLatitude;
+        Longitude = newLongitude;
         Title = newTitle;
         Description = newDescription;
         Location = newLocation;
         OccurredOn = occurredOn;
-        Colour = string.IsNullOrWhiteSpace(colour) ? null : colour.Trim();
+        Colour = newColour;
         _traits.Clear();
         foreach (string trait in newTraits)
         {
@@ -109,12 +137,13 @@ public partial class Listing : AggregateRoot<Guid>
 
     public void PatchDraft(Guid actorId, int expectedRevision, DateTime changedAtUtc, string? title, string? description,
         string? location, DateOnly? occurredOn, string? colour, IReadOnlyList<string>? traits, IReadOnlyList<Category>? categories,
-        string? categoryName = null, string? broadClass = null)
+        string? categoryName = null, string? broadClass = null, double? latitude = null, double? longitude = null)
     {
         EnsureEditable(actorId, expectedRevision);
         Guard.Against(State != ListingState.Draft, ListingErrors.InvalidState);
         Guard.Against(title is null && description is null && location is null && occurredOn is null &&
-            colour is null && traits is null && categories is null && categoryName is null, ListingErrors.InvalidPatch);
+            colour is null && traits is null && categories is null && categoryName is null && latitude is null && longitude is null, ListingErrors.InvalidPatch);
+        Guard.Against((latitude.HasValue || longitude.HasValue) && !GeoCoordinates.IsValid(latitude, longitude), ListingErrors.InvalidPin);
         ListingRules.Utc(changedAtUtc);
         Guard.Against(occurredOn.HasValue && (occurredOn == default(DateOnly) || occurredOn > DateOnly.FromDateTime(changedAtUtc)),
             ListingErrors.InvalidDate);
@@ -133,6 +162,8 @@ public partial class Listing : AggregateRoot<Guid>
         }
         Title = title?.Trim() ?? Title;
         Description = description?.Trim() ?? Description;
+        Latitude = latitude ?? Latitude;
+        Longitude = longitude ?? Longitude;
         Location = location?.Trim() ?? Location;
         OccurredOn = occurredOn ?? OccurredOn;
         if (colour is not null)
@@ -146,18 +177,23 @@ public partial class Listing : AggregateRoot<Guid>
         }
         if (categories is not null)
         {
-            var wanted = categories.Select(c => c.Id).ToHashSet();
-            foreach (ListingCategory assignment in _categories.Where(c => !wanted.Contains(c.CategoryId)).ToArray())
-            {
-                _categories.Remove(assignment);
-                assignment.Detach();
-            }
-            foreach (Category category in categories.Where(c => _categories.All(a => a.CategoryId != c.Id)))
-            {
-                _categories.Add(ListingCategory.Create(this, category));
-            }
+            ReplaceCategories(categories);
         }
         ContentChanged();
+    }
+
+    private void ReplaceCategories(IReadOnlyList<Category> categories)
+    {
+        var wanted = categories.Select(c => c.Id).ToHashSet();
+        foreach (ListingCategory assignment in _categories.Where(c => !wanted.Contains(c.CategoryId)).ToArray())
+        {
+            _categories.Remove(assignment);
+            assignment.Detach();
+        }
+        foreach (Category category in categories.Where(c => _categories.All(a => a.CategoryId != c.Id)))
+        {
+            _categories.Add(ListingCategory.Create(this, category));
+        }
     }
 
     public void AddCategory(Guid actorId, int expectedRevision, Category category)
@@ -280,7 +316,10 @@ public partial class Listing : AggregateRoot<Guid>
         Guard.Against(!Enum.IsDefined(Type), ListingErrors.InvalidType);
         _ = ListingRules.Text(Title);
         _ = ListingRules.Text(Description);
-        _ = ListingRules.Text(Location);
+        if (Latitude is null)
+        {
+            _ = ListingRules.Text(Location);
+        }
         Guard.Against(OccurredOn == default || OccurredOn > DateOnly.FromDateTime(publishedAtUtc), ListingErrors.InvalidDate);
         Guard.Against((Categories.Count == 0 || DraftCategoryName is not null) && resolvedCategory is null, ListingErrors.CategoriesRequired);
         HashSet<Guid> categoryIds = resolvedCategory is null ? [] : [resolvedCategory.Id];

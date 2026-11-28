@@ -7,9 +7,9 @@ import { Category, DraftDetails, ListingDetails, ListingPage, ListingType, Owned
 export class ListingsApi {
   private readonly http = inject(HttpClient);
 
-  feed(type: ListingType | '', pageIndex: number, categoryId: string) {
+  feed(type: ListingType | '', pageIndex: number, categoryId: string, area: { latitude: number; longitude: number; radiusMeters: number } | null = null) {
     return this.http.get<ListingPage>('/api/listings', {
-      params: { pageIndex, pageSize: 12, ...(type && { type }), ...(categoryId && { categoryId }) }
+      params: { ...area, pageIndex, pageSize: 12, ...(type && { type }), ...(categoryId && { categoryId }) }
     });
   }
 
@@ -35,19 +35,27 @@ export class ListingsApi {
     return this.http.get('/api/listings/drafts/' + encodeURIComponent(id) + '/photo', { responseType: 'blob' });
   }
 
+  editOpen(id: string, fields: Pick<ListingDetails, 'title' | 'description' | 'location' | 'latitude' | 'longitude' | 'colour' | 'traits' | 'occurredOn'> & { categoryIds: string[]; expectedRevision: number }) {
+    return this.http.put<void>('/api/listings/' + encodeURIComponent(id), fields);
+  }
+
+  withdraw(id: string, expectedRevision: number) {
+    return this.http.post<void>('/api/listings/' + encodeURIComponent(id) + '/withdraw', { expectedRevision });
+  }
+
   deleteDraft(id: string) {
     return this.http.delete<void>('/api/listings/drafts/' + encodeURIComponent(id));
   }
 
   requestAnalysis(id: string, kind: AnalysisKind) {
-    return this.http.post<unknown>('/api/listings/drafts/' + encodeURIComponent(id) + '/' + kind, null);
+    return this.http.post<unknown>('/api/listings/drafts/' + encodeURIComponent(id) + '/' + kind, null, { timeout: 15_000 });
   }
 
   analysis(id: string) {
-    return this.http.get<DraftAnalysis>('/api/listings/drafts/' + encodeURIComponent(id) + '/analysis');
+    return this.http.get<DraftAnalysis>('/api/listings/drafts/' + encodeURIComponent(id) + '/analysis', { timeout: 15_000 });
   }
 
-  updateDraft(id: string, expectedRevision: number, fields: { title: string; description: string; location: string; occurredOn: string | null; categoryName?: string; broadClass?: string; traits: string[] }) {
+  updateDraft(id: string, expectedRevision: number, fields: { title: string; description: string; location: string; latitude?: number; longitude?: number; occurredOn: string | null; categoryName?: string; broadClass?: string; traits: string[] }) {
     return this.http.patch<{ revision: number }>('/api/listings/drafts/' + encodeURIComponent(id), { expectedRevision, ...fields });
   }
 

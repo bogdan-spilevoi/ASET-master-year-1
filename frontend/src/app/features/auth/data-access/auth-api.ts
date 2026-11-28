@@ -10,6 +10,10 @@ export class AuthApi {
     return this.http.get<{ userName: string; email: string }>('/api/auth/me');
   }
 
+  refresh(refreshToken: string) {
+    return this.http.post<Session>('/api/auth/refresh', { refreshToken });
+  }
+
   logout(refreshToken: string) {
     return this.http.post<void>('/api/auth/logout', { refreshToken });
   }

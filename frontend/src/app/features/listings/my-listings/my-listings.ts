@@ -1,5 +1,6 @@
+import { HttpErrorResponse } from '@angular/common/http';
 import { AsyncPipe } from '@angular/common';
-import { Component, DestroyRef, inject, signal } from '@angular/core';
+import { ChangeDetectorRef, Component, DestroyRef, ElementRef, inject, signal, viewChild } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { RouterLink } from '@angular/router';
 import { BehaviorSubject, catchError, finalize, map, of, startWith, switchMap } from 'rxjs';
@@ -26,6 +27,9 @@ type Filter = keyof typeof filters;
 export class MyListings {
   private readonly api = inject(ListingsApi);
   private readonly destroyRef = inject(DestroyRef);
+  private readonly changeDetector = inject(ChangeDetectorRef);
+  readonly confirmation = viewChild.required<ElementRef<HTMLDialogElement>>('confirmation');
+  readonly removal = signal<{ item: OwnedListing; itemsOnPage: number } | null>(null);
   readonly deletingId = signal<string | null>(null);
   readonly deleteError = signal('');
   readonly labels = Object.keys(filters) as Filter[];
@@ -44,22 +48,38 @@ export class MyListings {
     if (filter) this.show(filter);
   }
   show(filter: Filter, index = 0) { this.request.next({ filter, index }); }
-  deleteDraft(item: OwnedListing, itemsOnPage: number) {
-    if (item.state !== 'Draft' || this.deletingId() || !window.confirm('Delete “' + (item.title || 'Untitled draft') + '” and its photo?')) return;
+  askToRemove(item: OwnedListing, itemsOnPage: number) {
+    if (item.state === 'Closed' || this.deletingId()) return;
+    this.deleteError.set('');
+    this.removal.set({ item, itemsOnPage });
+    this.changeDetector.detectChanges();
+    this.confirmation().nativeElement.showModal();
+  }
+
+  confirmRemoval() {
+    const target = this.removal();
+    if (!target || this.deletingId()) return;
+    const { item, itemsOnPage } = target;
     const pageAtDelete = this.request.value;
     this.deletingId.set(item.id);
     this.deleteError.set('');
-    this.api.deleteDraft(item.id).pipe(
-      takeUntilDestroyed(this.destroyRef), finalize(() => this.deletingId.set(null))
-    ).subscribe({
+    const removal = item.state === 'Draft' ? this.api.deleteDraft(item.id) : this.api.withdraw(item.id, item.revision);
+    removal.pipe(takeUntilDestroyed(this.destroyRef), finalize(() => this.deletingId.set(null))).subscribe({
       next: () => {
-        if (this.request.value === pageAtDelete && itemsOnPage === 1 && pageAtDelete.index > 0) {
+        this.confirmation().nativeElement.close();
+        if (this.request.value === pageAtDelete && itemsOnPage === 1 && pageAtDelete.index > 0 &&
+            (item.state === 'Draft' || pageAtDelete.filter === 'Open')) {
           this.show(pageAtDelete.filter, pageAtDelete.index - 1);
         } else {
           this.retry();
         }
       },
-      error: e => this.deleteError.set(apiError(e))
+      error: e => {
+        this.confirmation().nativeElement.close();
+        this.deleteError.set(e instanceof HttpErrorResponse && e.status === 409
+          ? 'The report changed. Review the refreshed listing before removing it.' : apiError(e));
+        this.retry();
+      }
     });
   }
 

@@ -19,6 +19,8 @@ public static class MatchingErrors
     public static readonly Error InvalidListingType = new(
         "matching.invalid_listing_type", "The listing type must be Lost or Found.", ErrorKind.Validation, "Type");
 
+    public static readonly Error InvalidCoordinates = new("matching.invalid_coordinates", "Supply a valid latitude and longitude together.", ErrorKind.Validation);
+
     public static readonly Error LocationRequired = new(
         "matching.location_required", "A nonblank location of at most 200 characters is required.", ErrorKind.Validation, "Location");
 

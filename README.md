@@ -744,17 +744,18 @@ Listings exposes draft uploads and public reads.
 
 | Method | Route | Description |
 | --- | --- | --- |
-| POST | `/api/listings/drafts` | The web editor automatically requests traits and an embedding after creation, shows the uploaded photo, unlocks editing once both results are ready and saves user-selected traits on publication. Bearer JWT and multipart `type` + `photo`. Creates a private draft and returns its listing and photo references. [Swagger steps](src/Services/Listings/SmartLost.ListingsService.Api/README.md#upload-a-draft-from-swagger) |
+| POST | `/api/listings/drafts` | The web editor automatically requests traits and an embedding after creation, shows the uploaded photo, allows editing and saving during analysis, and enables publication once both results are ready or an AI error or timeout occurs. Bearer JWT and multipart `type` + `photo`. Creates a private draft and returns its listing and photo references. [Swagger steps](src/Services/Listings/SmartLost.ListingsService.Api/README.md#upload-a-draft-from-swagger) |
 | POST | `/api/listings/drafts/{listingId}/traits` or `/embedding` under the same draft | Owner requests Qwen traits or a DINO embedding for the current photo. Returns 202. |
 | GET | `/api/listings/drafts/{listingId}/analysis` | Owner reads per-operation status, suggestions and embedding metadata. [Test from Swagger](src/Services/Listings/SmartLost.ListingsService.Api/README.md#analyze-the-uploaded-draft) |
 | GET | `/api/categories` | Active category IDs, normalized names and optional broad classes, ordered by name |
 | GET | `/api/listings/mine` | Lists the JWT owner’s reports across all states. Optional `state`, `type`, `closureReason`, `pageIndex` and `pageSize`. |
-| GET | `/api/listings` | Open listings, optional type/category filters and zero-based pagination |
+| GET | `/api/listings` | Open listings with optional type, category and radius filters (latitude, longitude and radiusMeters together), and zero-based pagination |
 | GET | `/api/listings/{id}/photo` | Public photo of an Open report. Use `?preview=true` for a JPEG thumbnail with a maximum edge of 480 pixels. |
 | GET | `/api/listings/drafts/{id}/photo` | Returns the uploaded image to the draft owner. |
 | DELETE | `/api/listings/drafts/{id}` | Deletes an owned draft and its uploaded photo. Returns 204. |
 | GET / PATCH | `/api/listings/drafts/{id}` | Owner reads or partially edits a private draft, including confirmed traits and categories. |
 | POST | `/api/listings/drafts/{id}/publish` | Owner publishes the reviewed revision and creates or reuses its category atomically. [Category review in pgAdmin](src/Services/Listings/SmartLost.ListingsService.Infrastructure/README.md#category-review) |
+| PUT | `/api/listings/{id}` | Owner updates an Open report at its current revision. Changed details invalidate unconfirmed matches. |
 | POST | `/api/listings/{id}/withdraw` | Owner closes an Open listing without a recovery award. |
 | POST | `/api/listings/{lostId}/match-decisions` | Lost owner accepts or rejects a manually identified Found listing at the reviewed revisions. |
 | POST | `/api/match-decisions/{id}/cancel-acceptance` or `/api/match-decisions/{id}/confirm-recovery` | Release the reservation or record the recovery and one finder award. [Swagger walkthrough](src/Services/Listings/SmartLost.ListingsService.Api/README.md#publish-and-recover-from-swagger) |
@@ -790,6 +791,8 @@ See the [Matching README](src/Services/Matching/README.md#test-endpoints-develop
 [test requests](src/Services/Matching/SmartLost.MatchingService.Api/MatchingService.Api.http).
 
 ## Quality and CI
+
+GitHub Actions runs frontend lint and behavior tests on the selected revision in the Linux security and container job. Run `docker build --target checks frontend` locally, or run `npm ci`, `npm run lint` and `npm test` in `frontend/` with Node 24. The [web guide](frontend/README.md) describes session refresh and test coverage.
 
 Container validation also builds the Angular production bundle from the npm lockfile and scans the resulting Nginx image.
 

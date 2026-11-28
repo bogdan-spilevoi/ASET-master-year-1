@@ -9,7 +9,7 @@
           "builder": "@angular/build:application",
           "options": {
             "browser": "src/main.ts", "index": "src/index.html", "tsConfig": "tsconfig.app.json",
-            "outputPath": "dist/smartlost-web", "styles": ["src/styles.scss"],
+            "outputPath": "dist/smartlost-web", "styles": ["node_modules/leaflet/dist/leaflet.css", "src/styles.scss"], "allowedCommonJsDependencies": ["leaflet"],
             "assets": [{ "glob": "**/*", "input": "public" }]
           },
           "configurations": {
@@ -17,6 +17,10 @@
             "development": { "optimization": false, "sourceMap": true }
           },
           "defaultConfiguration": "production"
+        },
+        "test": {
+          "builder": "@angular/build:unit-test",
+          "options": { "tsConfig": "tsconfig.spec.json" }
         },
         "serve": {
           "builder": "@angular/build:dev-server",

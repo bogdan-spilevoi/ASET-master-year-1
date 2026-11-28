@@ -1,11 +1,15 @@
 # Listings Infrastructure and migrations
 
+The Open editor loads the owner’s Open listing and category assignments in the transaction. Profile summaries include the revision used to confirm a withdrawal.
+
 This project implements Listings-owned EF Core persistence: [ListingsDbContext](Persistence/ListingsDbContext.cs),
 [entity configurations](Persistence/Configurations/), the [design-time factory](Persistence/ListingsDbContextFactory.cs),
 [migrations and model snapshot](Persistence/Migrations/) and opt-in DI registration.
 EF Core/tooling is pinned to **10.0.12**, Npgsql EF provider to **10.0.3**.
 Domain remains independent of EF and NMF. The API now composes Application read queries
 with the EF [ListingsReadStore](Persistence/ListingsReadStore.cs).
+
+The MapCoordinates migration adds nullable latitude and longitude columns with a paired bounds constraint. The public radius filter compares spherical distances in SQL before count and pagination. Existing text-only locations retain null coordinates.
 
 The public photo read joins the photo payload to its listing and applies the Open-state filter in the same SQL query. Both the preview and full image use this check.
 

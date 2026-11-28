@@ -1,3 +1,4 @@
+using System.Reflection;
 using System.Text;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
@@ -55,6 +56,10 @@ public sealed class MatchingInfrastructureTests
         Assert.True(Assert.Single(category.UpOperations.OfType<AddColumnOperation>()).IsNullable);
         Assert.Equal("BroadClass", Assert.Single(category.DownOperations.OfType<DropColumnOperation>()).Name);
         Assert.NotNull(category.TargetModel.FindEntityType(typeof(SearchListing).FullName!)?.FindProperty(nameof(SearchListing.BroadClass)));
+        KeyValuePair<string, TypeInfo> coordinates = assembly.Migrations.Single(item => item.Key.EndsWith("_MapCoordinates", StringComparison.Ordinal));
+        Migration pins = assembly.CreateMigration(coordinates.Value, context.Database.ProviderName!);
+        Assert.Equal(2, pins.DownOperations.OfType<DropColumnOperation>().Count());
+        Assert.NotNull(pins.TargetModel.FindEntityType(typeof(SearchListing).FullName!)?.FindProperty(nameof(SearchListing.Latitude)));
         string script = context.GetService<IMigrator>().GenerateScript(options: MigrationsSqlGenerationOptions.Idempotent);
         Assert.Contains("CREATE UNIQUE INDEX \"UX_ImageEmbeddings_Target\"", script, StringComparison.Ordinal);
         Assert.Contains("CK_SearchListings_CurrentPhoto", script, StringComparison.Ordinal);

@@ -7,6 +7,18 @@ Modeling is a separate NMF representation; runtime projects do not reference it.
 
 
 
+## Public location search
+
+```mermaid
+sequenceDiagram
+    actor Browser
+    participant API as Listings API
+    participant DB as Listings PostgreSQL
+    Browser->>API: 1. GET open listings with latitude, longitude and radiusMeters
+    API->>DB: 2. Filter by spherical distance, then count and page
+    API-->>Browser: 3. Matching page or 400 for an incomplete or invalid area
+```
+
 ## Public report photos
 
 ```mermaid
@@ -34,7 +46,10 @@ sequenceDiagram
     Web->>API: 2. GET /api/listings/mine with JWT and paging
     API->>DB: 3. Count and page by authenticated author and optional filters
     DB-->>API: 4. Matching summaries and total
-    API-->>Web: 5. Return private page, or 401 for missing identity / 400 for invalid filters
+    API-->>Web: 5. Return private page with revisions, or 401 for missing identity / 400 for invalid filters
+    Web->>API: 6. PUT published details or POST withdrawal after confirmation
+    API->>DB: 7. Check Open state, owner and revision, commit changes and invalidate unconfirmed matches
+    API-->>Web: 8. Return 204 on success or 409 on a stale edit
 ```
 
 ## Draft publication and manual recovery
@@ -47,7 +62,7 @@ sequenceDiagram
     participant DB as Listings PostgreSQL
     Owner->>Web: 0.1 Angular submits listing requests with same-origin URLs
     Web->>API: 0.2 Forward public API path, body and bearer token
-    Owner->>API: 1. GET or PATCH private draft with JWT
+    Owner->>API: 1. GET or PATCH private draft with JWT, optional pin and landmark
     API->>DB: 2. Read owned draft or save partial edits at expected revision
     Owner->>API: 2.1 GET owned draft photo from the profile editor
     API->>DB: 2.2 Read bytes by draft ID, author and Draft state

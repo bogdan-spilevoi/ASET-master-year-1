@@ -1,7 +1,7 @@
 import { Component, computed, DestroyRef, inject, input, model, OnInit, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormControl, ReactiveFormsModule } from '@angular/forms';
-import { catchError, forkJoin, of, repeat, retry, Subscription, takeWhile } from 'rxjs';
+import { catchError, forkJoin, of, repeat, Subscription, takeUntil, takeWhile, tap, timer } from 'rxjs';
 import { apiError } from '../../../shared/api-error';
 import { AnalysisKind, DraftAnalysis } from '../data-access/draft-analysis.models';
 import { ListingsApi } from '../data-access/listings-api';
@@ -31,17 +31,22 @@ export class DraftAnalysisPanel implements OnInit {
   readonly submitting = signal(false);
   readonly requestErrors = signal<Partial<Record<AnalysisKind, string>>>({});
   readonly readError = signal('');
-  readonly phase = computed(() => {
-    const snapshot = this.snapshot();
-    if (snapshot?.traits.state === 'Ready' && snapshot.embedding.state === 'Ready') return 'ready';
-    const needsAttention = this.operations.some(({ kind }) => {
-      const state = snapshot?.[kind].state;
-      return state === 'Failed' || (this.requestErrors()[kind] && (!state || state === 'NotRequested'));
-    });
-    return this.readError() || needsAttention ? 'blocked' : 'analyzing';
-  });
+  readonly analysisPending = computed(() => !this.readError() &&
+    this.operations.some(({ kind }) => this.isWaiting(kind, this.snapshot())));
+  readonly hasAnalysisError = computed(() => !!this.readError() ||
+    this.operations.some(({ kind }) => !!this.requestErrors()[kind] || this.snapshot()?.[kind].state === 'Failed'));
+  readonly canPublish = computed(() => !this.analysisPending() || this.hasAnalysisError());
+
+  private isWaiting(kind: AnalysisKind, result: DraftAnalysis | null) {
+    const state = result?.[kind].state;
+    if (!state || state === 'NotRequested') return !this.requestErrors()[kind];
+    return state === 'Pending' || state === 'Processing';
+  }
+
   readonly choices = computed(() => {
     const unique = new Map(this.savedTraits().map(value => [value.toLowerCase(), value]));
+    // Keep an owner's spelling and checkbox selection when Qwen later suggests the same trait.
+    for (const value of this.selected()) unique.set(value.toLowerCase(), value);
     for (const item of this.snapshot()?.suggestions?.objects ?? []) {
       const values = [item.category, item.objectType, ...item.colors, item.material, item.shape,
         item.pattern, ...item.visibleText, ...item.distinctiveFeatures, ...item.tags];
@@ -49,9 +54,6 @@ export class DraftAnalysisPanel implements OnInit {
         const text = value?.trim();
         if (text && !unique.has(text.toLowerCase())) unique.set(text.toLowerCase(), text);
       }
-    }
-    for (const value of this.selected()) {
-      if (!unique.has(value.toLowerCase())) unique.set(value.toLowerCase(), value);
     }
     return [...unique.values()];
   });
@@ -91,12 +93,10 @@ export class DraftAnalysisPanel implements OnInit {
     this.readError.set('');
     // Wait between completed reads so a slow API never creates overlapping requests.
     this.polling = this.api.analysis(this.listingId()).pipe(
-      retry({ count: 2, delay: 3000 }),
       repeat({ delay: 3000 }),
-      takeWhile(result => this.operations.some(({ kind }) => {
-        const state = result[kind].state;
-        return state === 'Pending' || state === 'Processing' || (state === 'NotRequested' && !this.requestErrors()[kind]);
-      }), true),
+      takeWhile(result => this.operations.some(({ kind }) => this.isWaiting(kind, result)), true),
+      // Accepted work may outlive the editor (e.g. if a worker is offline).
+      takeUntil(timer(5 * 60_000).pipe(tap(() => this.readError.set('Timed out waiting for photo analysis.')))),
       takeUntilDestroyed(this.destroyRef)
     ).subscribe({
       next: result => {
@@ -113,7 +113,7 @@ export class DraftAnalysisPanel implements OnInit {
 
   addTrait() {
     const text = this.traitText.value.trim();
-    if (!text || this.disabled() || this.phase() !== 'ready') return;
+    if (!text || this.disabled()) return;
     const existing = this.choices().find(value => value.toLowerCase() === text.toLowerCase());
     this.toggle(existing ?? text, true);
     this.traitText.reset();

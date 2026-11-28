@@ -160,7 +160,7 @@ flowchart LR
     Tokens["TokenService"]
     DB[("Auth PostgreSQL via AuthDbContext")]
 
-    Client -->|"1. POST /api/auth/refresh"| API
+    Client -->|"1. POST /api/auth/refresh, shared by concurrent Angular requests in one tab"| API
     API -->|"1.1 Dispatch validated command"| Handler
     Handler -->|"1.2 RefreshAsync"| Session
     Session -->|"1.3 Hash supplied token; load history, session and user"| DB

@@ -9,8 +9,10 @@ import { ListingsApi } from '../data-access/listings-api';
 import { Category, ListingType } from '../data-access/listing.models';
 import { apiError } from '../../../shared/api-error';
 
+import { LocationMap, MapPoint } from '../../../shared/location-map/location-map';
+
 @Component({
-  imports: [FormsModule, RouterLink, DraftAnalysisPanel],
+  imports: [LocationMap, FormsModule, RouterLink, DraftAnalysisPanel],
   templateUrl: './listing-editor.html',
   styleUrl: './listing-editor.scss'
 })
@@ -19,7 +21,7 @@ export class ListingEditor {
   private readonly router = inject(Router);
   private readonly destroyRef = inject(DestroyRef);
   private readonly analysis = viewChild(DraftAnalysisPanel);
-  readonly analysisPhase = computed(() => this.analysis()?.phase() ?? 'analyzing');
+  readonly canPublish = computed(() => this.analysis()?.canPublish() ?? false);
   readonly existingId = inject(ActivatedRoute).snapshot.paramMap.get('id');
   readonly savedTraits = signal<string[]>([]);
   private originalCategory = '';
@@ -50,6 +52,7 @@ export class ListingEditor {
   title = '';
   description = '';
   location = '';
+  readonly point = signal<MapPoint | null>(null);
   occurredOn = '';
   chooseCategory(name: string) {
     if (!name) {
@@ -95,6 +98,7 @@ export class ListingEditor {
         this.title = details.title;
         this.description = details.description;
         this.location = details.location;
+        if (details.latitude != null && details.longitude != null) this.point.set({latitude: details.latitude, longitude: details.longitude});
         this.savedDate = details.occurredOn;
         this.occurredOn = details.occurredOn ?? '';
         this.originalCategory = details.categories[0]?.name ?? '';
@@ -130,7 +134,7 @@ export class ListingEditor {
 
   save(action: 'draft' | 'publish') {
     const draft = this.draft();
-    if (!draft || this.busy() || this.analysisPhase() !== 'ready') return;
+    if (!draft || this.busy() || (action === 'publish' && (!this.canPublish() || !this.point()))) return;
     if (this.savedDate && !this.occurredOn) {
       this.error.set('Choose a date to replace the saved date.');
       return;
@@ -139,7 +143,7 @@ export class ListingEditor {
     this.error.set('');
     const categoryName = this.categoryName().trim();
     const keepAssignments = this.originalCategory !== '' && categoryName === this.originalCategory && this.categoryOverride() === this.originalCategory && !this.groupOverride();
-    const fields = { title: this.title, description: this.description, location: this.location,
+    const fields = { title: this.title, description: this.description, location: this.location, ...this.point(),
       occurredOn: this.occurredOn || null,
       categoryName: keepAssignments ? undefined : categoryName,
       broadClass: keepAssignments || !categoryName ? undefined : this.broadClass().trim() || undefined,

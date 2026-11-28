@@ -51,17 +51,33 @@ public sealed class ListingLifecycleTests
             Assert.Equal(0, saved.GetProperty("categories").GetArrayLength());
             Assert.Equal(HttpStatusCode.BadRequest, (await client.PostAsJsonAsync(route + "/publish", new ListingRevisionRequest(savedRevision))).StatusCode);
             Assert.Equal(categoryId.HasValue ? 1 : 0, await db.Categories.CountAsync());
+            using HttpResponseMessage partialPin = await client.PatchAsJsonAsync(route, new
+            {
+                expectedRevision = savedRevision,
+                latitude = 44
+            });
+            Assert.Equal(HttpStatusCode.BadRequest, partialPin.StatusCode);
             using HttpResponseMessage details = await client.PatchAsJsonAsync(route, new
             {
                 expectedRevision = savedRevision,
                 title = "Found",
                 description = "Wireless",
-                location = "Campus",
+                latitude = 44.435,
+                longitude = 26.05,
                 occurredOn = "2025-01-01"
             });
             details.EnsureSuccessStatusCode();
-            int revision = (await details.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("revision").GetInt32();
+            JsonElement pinned = await details.Content.ReadFromJsonAsync<JsonElement>();
+            Assert.Equal(44.435, pinned.GetProperty("latitude").GetDouble());
+            Assert.Equal(26.05, pinned.GetProperty("longitude").GetDouble());
+            int revision = pinned.GetProperty("revision").GetInt32();
             Assert.Equal(HttpStatusCode.NoContent, (await client.PostAsJsonAsync(route + "/publish", new ListingRevisionRequest(revision))).StatusCode);
+            JsonElement publicDetails = await client.GetFromJsonAsync<JsonElement>($"/api/listings/{listing.Id}");
+            Assert.Equal(44.435, publicDetails.GetProperty("latitude").GetDouble());
+            JsonElement nearby = await client.GetFromJsonAsync<JsonElement>("/api/listings?latitude=44.435&longitude=26.051&radiusMeters=100");
+            Assert.Contains(nearby.GetProperty("items").EnumerateArray(), item => item.GetProperty("id").GetGuid() == listing.Id);
+            JsonElement outside = await client.GetFromJsonAsync<JsonElement>("/api/listings?latitude=44.435&longitude=26.051&radiusMeters=20");
+            Assert.Equal(0, outside.GetProperty("totalCount").GetInt32());
             CategoryDto category = Assert.Single((await client.GetFromJsonAsync<CategoryDto[]>("/api/categories"))!);
             Assert.Equal("electronics", category.BroadClass);
             categoryId ??= category.Id;
@@ -167,6 +183,8 @@ public sealed class ListingLifecycleTests
         {
             expectedRevision = next,
             description = "Canvas",
+            latitude = 44.435,
+            longitude = 26.05,
             location = "Campus",
             occurredOn = "2025-01-01",
             colour = "",
@@ -254,6 +272,59 @@ public sealed class ListingLifecycleTests
         Assert.Equal(recovery!.RecoveryId, award.RecoveryId);
         Assert.Equal(ListingState.Open, (await db.Listings.AsNoTracking().SingleAsync(l => l.Id == found.Id)).State);
         Assert.Equal(ClosureReason.Recovered, (await db.Listings.AsNoTracking().SingleAsync(l => l.Id == lost.Id)).ClosureReason);
+    }
+
+    [Fact]
+    public async Task OnlyOwnerCanEditOpenReportAtCurrentRevisionAndChangesInvalidateMatchesOnce()
+    {
+        using ListingsApiFactory factory = new(seed: false);
+        using HttpClient client = factory.CreateClient();
+        using ListingsDbContext db = factory.CreateDbContext();
+        var category = Category.Create("Keys");
+        var replacement = Category.Create("Accessories");
+        Listing lost = Open(ListingType.Lost, category);
+        Listing found = Open(ListingType.Found, category);
+        var decision = MatchDecision.CreateSuggested(lost, found);
+        decision.Accept(lost.AuthorId, DateTime.UtcNow);
+        db.AddRange(decision, replacement);
+        await db.SaveChangesAsync();
+        string route = $"/api/listings/{found.Id}";
+        EditOpenListingDto edit = new(found.Revision, found.Title, found.Description, found.OccurredOn,
+            [category.Id], [], Location: found.Location);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.PutAsJsonAsync(route, edit)).StatusCode);
+        SignIn(client, factory, lost.AuthorId);
+        Assert.Equal(HttpStatusCode.NotFound, (await client.PutAsJsonAsync(route, edit)).StatusCode);
+        SignIn(client, factory, found.AuthorId);
+        Assert.Equal(HttpStatusCode.NoContent, (await client.PutAsJsonAsync(route, edit)).StatusCode);
+        Assert.Equal(MatchDecisionState.Accepted, (await db.MatchDecisions.AsNoTracking().SingleAsync()).State);
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.PutAsJsonAsync(route, edit with
+        {
+            CategoryIds = []
+        })).StatusCode);
+        edit = edit with
+        {
+            Title = "Keys on ring",
+            CategoryIds = [replacement.Id],
+            Traits = ["silver"],
+            Latitude = 0,
+            Longitude = 2,
+            Location = ""
+        };
+        Assert.Equal(HttpStatusCode.NoContent, (await client.PutAsJsonAsync(route, edit)).StatusCode);
+        JsonElement details = await client.GetFromJsonAsync<JsonElement>(route);
+        Assert.Equal(edit.Title, details.GetProperty("title").GetString());
+        Assert.Equal(replacement.Id, Assert.Single(details.GetProperty("categories").EnumerateArray()).GetProperty("id").GetGuid());
+        Assert.Equal("silver", Assert.Single(details.GetProperty("traits").EnumerateArray()).GetString());
+        Assert.Equal(0, details.GetProperty("latitude").GetDouble());
+        Assert.Equal(edit.ExpectedRevision + 1, details.GetProperty("revision").GetInt32());
+        Assert.Equal(MatchDecisionState.Invalidated, (await db.MatchDecisions.AsNoTracking().SingleAsync()).State);
+        Assert.Equal(HttpStatusCode.Conflict, (await client.PutAsJsonAsync(route, edit)).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await client.PostAsJsonAsync(route + "/withdraw", new ListingRevisionRequest(edit.ExpectedRevision))).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await client.PostAsJsonAsync(route + "/withdraw", new ListingRevisionRequest(edit.ExpectedRevision + 1))).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await client.PutAsJsonAsync(route, edit)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync(route)).StatusCode);
+        JsonElement mine = await client.GetFromJsonAsync<JsonElement>("/api/listings/mine?closureReason=Withdrawn");
+        Assert.Equal(edit.ExpectedRevision + 1, Assert.Single(mine.GetProperty("items").EnumerateArray()).GetProperty("revision").GetInt32());
     }
 
     [Fact]

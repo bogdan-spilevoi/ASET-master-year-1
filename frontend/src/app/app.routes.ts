@@ -9,6 +9,7 @@ export const routes: Routes = [
   { path: 'listings/drafts/:id', canActivate: [authGuard], loadComponent: () => import('./features/listings/listing-editor/listing-editor').then(m => m.ListingEditor) },
   { path: 'profile', canActivate: [authGuard], loadComponent: () => import('./features/auth/profile/profile').then(m => m.Profile) },
   { path: 'listings/mine', pathMatch: 'full', redirectTo: 'profile' },
+  { path: 'listings/:id/edit', canActivate: [authGuard], loadComponent: () => import('./features/listings/open-listing-editor/open-listing-editor').then(m => m.OpenListingEditor) },
   { path: 'listings/:id', loadComponent: () => import('./features/listings/listing-details/listing-details').then(m => m.ListingDetails) },
   { path: '**', redirectTo: '' }
 ];

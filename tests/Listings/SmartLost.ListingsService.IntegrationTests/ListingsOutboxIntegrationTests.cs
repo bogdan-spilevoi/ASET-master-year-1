@@ -43,7 +43,7 @@ public sealed class ListingsOutboxIntegrationTests
         Guid canonical = await context.Categories.Where(c => c.NormalizedName == "legacy").Select(c => c.Id).SingleAsync(timeout.Token);
         Assert.Equal(canonical, await context.Set<ListingCategory>().Select(c => c.CategoryId).SingleAsync(timeout.Token));
         listing = await context.Listings.SingleAsync(row => row.Id == listing.Id, timeout.Token);
-        Assert.Equal(4, (await context.Database.GetAppliedMigrationsAsync(timeout.Token)).Count());
+        Assert.Equal(context.Database.GetMigrations(), await context.Database.GetAppliedMigrationsAsync(timeout.Token));
         DateTime now = new(2026, 11, 17, 12, 0, 0, DateTimeKind.Utc);
         listing.UpdateDetails(listing.AuthorId, listing.Revision, "Bag", "Blue bag", "Library", DateOnly.FromDateTime(now), now);
         listing.AddCategory(listing.AuthorId, listing.Revision, Category.Create("bag"));

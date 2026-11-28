@@ -16,6 +16,13 @@ public sealed class ListingLifecycleStore(ListingsDbContext db) : IListingLifecy
             ?? throw new DomainException(ListingErrors.NotFound);
     }
 
+    public async Task<Listing> GetOwnedOpenAsync(Guid id, Guid authorId, CancellationToken token)
+    {
+        return await db.Listings.Include(l => l.Categories)
+            .SingleOrDefaultAsync(l => l.Id == id && l.AuthorId == authorId && l.State == ListingState.Open, token)
+            ?? throw new DomainException(ListingErrors.NotFound);
+    }
+
     public async Task<Listing> GetOpenAsync(Guid id, CancellationToken token)
     {
         return await db.Listings.SingleOrDefaultAsync(l => l.Id == id && l.State == ListingState.Open, token)

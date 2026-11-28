@@ -26,11 +26,12 @@ export class Profile {
   logout() {
     const active = this.session.user();
     if (!active || this.pending()) return;
+    const loginId = this.session.loginId;
     this.logoutError.set('');
     this.pending.set(true);
     this.api.logout(active.refreshToken).subscribe({
       next: () => {
-        if (this.session.user() === active) {
+        if (this.session.loginId === loginId) {
           this.session.signOut();
           void this.router.navigateByUrl('/', { replaceUrl: true });
         }

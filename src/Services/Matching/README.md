@@ -11,6 +11,10 @@ permitted photo on every request before dispatching it. Profiling remains active
 Matching Domain uses `ListingType` from the shared [Listings contract](../../Contracts/SmartLost.Contracts.Listings/README.md);
 there is no runtime Listings-to-Matching synchronization yet.
 
+## Location evidence
+
+Search projections can store a WGS84 pin and an optional landmark. Baseline v2 decreases the location contribution linearly to zero over 1000 metres. With insufficient coordinates it compares available landmark text, or omits the component when either landmark is blank. The radius selected on the public Listings board is independent of this score. Published projection synchronization remains pending.
+
 ## Current state
 
 The [communication diagrams](COMMUNICATION.md) show the implemented flow and identify the optional inference client and the planned Listings integration. Update that document with service code,

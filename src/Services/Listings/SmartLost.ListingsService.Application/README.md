@@ -1,5 +1,7 @@
 # Listings Application — public read CQRS
 
+EditOpenListingCommand loads an owned Open report, resolves category IDs and invalidates unconfirmed decisions when the saved details advance its revision.
+
 Application depends on Domain and BuildingBlocks.Application. It has no EF Core or
 Infrastructure dependency. CreateDraftCommand uses the authenticated subject, constructs a Lost/Found draft and stages its photo through IDraftPhotoStore inside the transaction behavior. Only
 GetCategoriesQuery opts into the shared caching behavior (300-second absolute TTL). DeleteDraftCommand loads an owned draft and stages its removal in the command transaction.
@@ -9,7 +11,7 @@ PatchDraftCommand can stage a normalized item type and optional broad class on t
 | Query | Handler | Read-store port |
 | --- | --- | --- |
 | [GetCategoriesQuery](Queries/GetCategories/GetCategoriesQuery.cs) | GetCategoriesQueryHandler | GetCategoriesAsync |
-| [GetListingsQuery](Queries/GetListings/GetListingsQuery.cs) | GetListingsQueryHandler | GetOpenListingsAsync |
+| [GetListingsQuery](Queries/GetListings/GetListingsQuery.cs) | GetListingsQueryHandler | GetOpenListingsAsync (optional type, category and radius) |
 | [GetListingPhotoQuery](Queries/GetListingPhoto/GetListingPhotoQuery.cs) | GetListingPhotoQueryHandler | GetOpenListingPhotoAsync (Open reports with stored bytes) |
 | [GetDraftPhotoQuery](Queries/GetDraftPhoto/GetDraftPhotoQuery.cs) | GetDraftPhotoQueryHandler | ReadOwnedDraftPhotoAsync |
 | [GetMyListingsQuery](Queries/GetMyListings/GetMyListingsQuery.cs) | GetMyListingsQueryHandler | GetOwnedListingsAsync (authenticated user ID, optional filters and pagination) |

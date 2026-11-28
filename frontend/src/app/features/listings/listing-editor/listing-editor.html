@@ -14,15 +14,16 @@
       <button class="primary" [disabled]="busy() || !photo">Create draft</button>
     </form>
   } @else if (draft(); as currentDraft) {
-    @let phase = analysisPhase();
-    <form class="draft" #form="ngForm" (ngSubmit)="save('publish')">
+    <form #form="ngForm" (ngSubmit)="form.valid && save('publish')">
       @if (currentDraft.photoUrl) {
         <img class="photo" [src]="currentDraft.photoUrl" alt="Uploaded item photo">
       } @else { <p role="alert">This draft has no photo to analyze.</p> }
-      <fieldset class="fields" [disabled]="phase !== 'ready' || busy()" aria-label="Report details">
+      <fieldset class="fields" [disabled]="busy()" aria-label="Report details">
         <label>Title<input name="title" [(ngModel)]="title" required></label>
         <label>Description<textarea name="description" [(ngModel)]="description" required></textarea></label>
-        <label>Location<input name="location" [(ngModel)]="location" required></label>
+        <div><strong>{{ type === 'Lost' ? 'Where was it last seen?' : 'Where was it found?' }}</strong>
+          <sl-location-map [(point)]="point" [label]="type === 'Lost' ? 'Last seen location' : 'Found location'" /></div>
+        <label>Landmark or room (optional)<input name="location" [(ngModel)]="location" maxlength="200"></label>
         <label>Date lost or found<input type="date" name="occurredOn" [(ngModel)]="occurredOn" required></label>
         <label>Category
           <select name="category" [ngModel]="selectedCategory()" (ngModelChange)="chooseCategory($event)">
@@ -45,16 +46,8 @@
         <sl-draft-analysis [listingId]="currentDraft.listingId" [resume]="!!existingId" [savedTraits]="savedTraits()"
           [(selected)]="selectedTraits" [disabled]="busy()" />
       }
-      <button class="primary" [disabled]="phase !== 'ready' || busy() || form.invalid || !categoryName().trim()">Publish report</button>
-      <button type="button" [disabled]="phase !== 'ready' || busy()" (click)="save('draft')">Save draft and return to profile</button>
-      @if (currentDraft.photoUrl && phase === 'analyzing') {
-        <div class="analysis-overlay" role="status">
-          <div class="analysis-indicator">
-            <span>Analyzing photo</span>
-            <span class="spinner" aria-hidden="true"></span>
-          </div>
-        </div>
-      }
+      <button class="primary" [disabled]="!canPublish() || !point() || busy() || form.invalid || !categoryName().trim()">Publish report</button>
+      <button type="button" [disabled]="busy()" (click)="save('draft')">Save draft and return to profile</button>
     </form>
   }
   @if (error()) { <p role="alert">{{ error() }}</p> }

@@ -8,7 +8,8 @@ public sealed class ListingConfiguration : IEntityTypeConfiguration<Listing>
 {
     public void Configure(EntityTypeBuilder<Listing> builder)
     {
-        builder.ToTable("Listings");
+        builder.ToTable("Listings", table => table.HasCheckConstraint("CK_Listings_Coordinates",
+            """("Latitude" IS NULL AND "Longitude" IS NULL) OR ("Latitude" IS NOT NULL AND "Longitude" IS NOT NULL AND "Latitude" BETWEEN -90 AND 90 AND "Longitude" BETWEEN -180 AND 180)"""));
         builder.HasKey(listing => listing.Id);
         builder.Property(listing => listing.Id).ValueGeneratedNever();
         builder.Ignore(listing => listing.DomainEvents);

@@ -404,6 +404,9 @@ jobs:
         run: >-
           trivy fs --scanners vuln,misconfig --severity HIGH,CRITICAL --exit-code 1
           --skip-dirs .git --skip-dirs .tools --skip-dirs artifacts .
+      - name: Lint Angular and run behavior tests
+        if: hashFiles('source/frontend/package.json') != ''
+        run: docker build --target checks frontend
       - name: Build containers, scan images and generate SBOMs
         shell: pwsh
         run: |

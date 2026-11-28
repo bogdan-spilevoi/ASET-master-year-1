@@ -8,7 +8,7 @@ always filter to Open; callers cannot request Draft/Closed data through these en
 
 ## My listings
 
-`GET /api/listings/mine` requires a bearer token. It returns a zero-based page for the authenticated author. Each item includes its ID, title, location, optional occurrence date, type, state and optional closure reason. Filters can be combined.
+`GET /api/listings/mine` requires a bearer token. It returns a zero-based page for the authenticated author. Each item includes its ID, title, location, optional occurrence date, type, state, current revision and optional closure reason. Filters can be combined.
 
 | UI filter | Query string |
 | --- | --- |
@@ -59,6 +59,8 @@ Kind enables the pipeline and sets broker credentials, routing and internal serv
      "title": "Blue backpack",
      "description": "Canvas backpack with a front pocket",
      "location": "Campus library",
+     "latitude": 44.435,
+     "longitude": 26.05,
      "occurredOn": "2026-01-15",
      "colour": "blue",
      "traits": ["front pocket"],
@@ -68,12 +70,16 @@ Kind enables the pipeline and sets broker credentials, routing and internal serv
    ```
 
    The draft keeps the proposed name private until publication. Existing clients can send `categoryIds` from `GET /api/categories` instead of a name and broad class. Omitting both category inputs preserves the choice. Supply `[]` to clear a collection or an empty string to clear colour. Each successful patch returns the saved draft and its new revision. A stale revision returns 409.
-3. Send `POST /api/listings/drafts/{id}/publish` with `{"expectedRevision": 3}`, substituting the latest revision. Publication requires title, description, location, a valid occurrence date and a reviewed category. A previously unseen name is created on successful publication. A 204 makes the listing available on the public detail route. The AI host may be offline.
+3. Send `POST /api/listings/drafts/{id}/publish` with `{"expectedRevision": 3}`, substituting the latest revision. Publication requires title, description, a map pin, a valid occurrence date and a reviewed category. A previously unseen name is created on successful publication. A 204 makes the listing available on the public detail route. The AI host may be offline.
 4. For a manual match, publish an opposite-type listing using a second account. Read both public details for the current revisions. As the Lost owner, send `POST /api/listings/{lostId}/match-decisions` with `foundListingId`, `lostRevision`, `foundRevision` and `choice` ("Accept" or "Reject"). The response includes `decisionId`. A reservation conflict or stale revision returns 409. A rejected decision applies to that reviewed pair.
 5. With the same token, send `POST /api/match-decisions/{decisionId}/cancel-acceptance` to release a reservation, or `POST /api/match-decisions/{decisionId}/confirm-recovery` after the physical return. These operations take no body. Confirmation returns a recovery ID, closes Lost and credits the finder once. Found stays Open and becomes ineligible for another recovery.
 6. The owner of an Open listing can call `POST /api/listings/{id}/withdraw` with its expected revision. Withdrawal closes the listing and invalidates outstanding decisions without creating a recovery or award.
 
 `GET /api/listings/{id}/suggestions` requires a bearer token and returns **501 Not Implemented**. The manual decision endpoints accept the two listing IDs without requiring a generated suggestion.
+
+## Edit an open report
+
+Read the current details and revision with `GET /api/listings/{id}`. Send `PUT /api/listings/{id}` with the owner's bearer token, `expectedRevision`, `title`, `description`, `occurredOn`, `categoryIds` and `traits`. Include `colour`, `location` and the pin coordinates as applicable. At least one category is required. Existing text-only reports can keep their landmark. A save returns 204. A stale revision returns 409. Changed details invalidate unconfirmed decisions within the edit transaction. An identical save preserves the revision and matches.
 
 ## HTTP contract
 
@@ -84,7 +90,7 @@ Kind enables the pipeline and sets broker credentials, routing and internal serv
 | GET | `/api/listings/{id:guid}` | 200: listing details | 400: empty GUID; 404: malformed route GUID, missing, Draft or Closed |
 
 List query parameters: `type=Lost` or `Found`, optional `categoryId=<guid>`, zero-based
-`pageIndex=0` and `pageSize=10` (maximum 100). Type/category filters combine with AND.
+`pageIndex=0` and `pageSize=10` (maximum 100). Type, category and area filters combine with AND. For an area, supply `latitude`, `longitude` and `radiusMeters` together (1–50000 metres).
 Results order by PublishedAt descending, then Id for deterministic page boundaries.
 An unknown category or a page beyond the end returns an empty items array; totalCount
 still describes the filtered Open records. Invalid enum/GUID text is rejected by model

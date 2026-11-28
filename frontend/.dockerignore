@@ -8,3 +8,4 @@
 !src/
 !src/**
 !nginx.conf
+!eslint.config.mjs

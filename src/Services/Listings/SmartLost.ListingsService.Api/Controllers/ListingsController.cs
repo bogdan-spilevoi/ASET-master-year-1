@@ -21,7 +21,8 @@ public sealed class ListingsController(ISender sender) : ControllerBase
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status400BadRequest)]
     public async Task<IActionResult> Get([FromQuery] GetListingsRequest request, CancellationToken cancellationToken)
     {
-        var query = new GetListingsQuery(request.Type, request.CategoryId, request.PageIndex, request.PageSize);
+        var query = new GetListingsQuery(request.Type, request.CategoryId, request.PageIndex, request.PageSize,
+            request.Latitude, request.Longitude, request.RadiusMeters);
         return this.ToActionResult(await sender.Send(query, cancellationToken));
     }
 

@@ -58,6 +58,18 @@ public sealed class ListingsQueryFlowTests
         Assert.Empty(scope.ServiceProvider.GetRequiredService<ListingsDbContext>().ChangeTracker.Entries());
     }
 
+    [Theory]
+    [InlineData("latitude=0&longitude=0")]
+    [InlineData("latitude=91&longitude=0&radiusMeters=10")]
+    [InlineData("latitude=0&radiusMeters=100")]
+    [InlineData("latitude=0&longitude=0&radiusMeters=50001")]
+    public async Task AreaRequiresAValidPointAndRadius(string query)
+    {
+        using ListingsApiFactory factory = new();
+        using HttpClient client = factory.CreateClient();
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.GetAsync("/api/listings?" + query)).StatusCode);
+    }
+
     [Fact]
     public async Task CombinedFiltersPagingAndUnknownCategoriesBehaveConsistently()
     {

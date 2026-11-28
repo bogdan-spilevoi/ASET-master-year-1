@@ -12,7 +12,16 @@ export class SessionService {
   private readonly current = signal<Session | null>(null);
   readonly user = this.current.asReadonly();
 
-  signIn({ userName, accessToken, expiresAtUtc, refreshToken }: Session) {
+  // Identifies the local login across token rotations, including a second login as the same user.
+  private generation = 0;
+  get loginId() { return this.generation; }
+
+  signIn(session: Session) {
+    this.generation++;
+    this.rotate(session);
+  }
+
+  rotate({ userName, accessToken, expiresAtUtc, refreshToken }: Session) {
     this.current.set({ userName, accessToken, expiresAtUtc, refreshToken });
   }
 
@@ -23,6 +32,7 @@ export class SessionService {
   }
 
   signOut() {
+    this.generation++;
     this.current.set(null);
   }
 }

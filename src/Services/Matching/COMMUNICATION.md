@@ -84,7 +84,7 @@ flowchart LR
     Handler -->|"6. Suggestions: read source projection"| DB
     Handler -->|"6.1 Select candidates"| Selector
     Selector -->|"6.1.1 Read eligible opposite-type projections; prefer exact category, then broader class if none qualify"| DB
-    Handler -->|"6.2 Rank candidates"| Ranker
+    Handler -->|"6.2 Rank candidates using projected pin distance when available"| Ranker
     Ranker -->|"6.2.1 Read cached vectors only"| DB
     Selector -->|"6.3 Record duration and counts"| Profiler
     Ranker -->|"6.3 Record duration and counts"| Profiler

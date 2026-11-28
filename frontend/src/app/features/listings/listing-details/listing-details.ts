@@ -6,15 +6,20 @@ import { ListingPhoto } from '../listing-photo/listing-photo';
 import { ListingsApi } from '../data-access/listings-api';
 import { apiError } from '../../../shared/api-error';
 
+import { LocationMap } from '../../../shared/location-map/location-map';
+
 @Component({
-  imports: [RouterLink, AsyncPipe, ListingPhoto],
+  imports: [LocationMap, RouterLink, AsyncPipe, ListingPhoto],
   template: `
     <article class="form-page"><a routerLink="/">← Item board</a>
       @if (result | async; as state) {
         @if (state.item; as item) { <p class="tag" [class.found]="item.type === 'Found'">{{ item.type }}</p>
-          <h1>{{ item.title }}</h1><p>{{ item.location }} · {{ item.occurredOn }}</p>
+          <h1>{{ item.title }}</h1><p>{{ item.location ? item.location + " · " : "" }}{{ item.occurredOn }}</p>
           @if (item.photo) { <sl-listing-photo [listingId]="item.id" [title]="item.title" /> }
           <p>{{ item.description }}</p>
+          @if (item.latitude != null && item.longitude != null) {
+            <sl-location-map [readOnly]="true" [point]="{latitude: item.latitude, longitude: item.longitude}" label="Reported location" />
+          }
           @if (item.colour) { <p>Colour · {{ item.colour }}</p> }
           <div class="chips">@for (category of item.categories; track category.id) { <span>{{ category.name }}</span> }
             @for (trait of item.traits; track $index) { <span>{{ trait }}</span> }</div>

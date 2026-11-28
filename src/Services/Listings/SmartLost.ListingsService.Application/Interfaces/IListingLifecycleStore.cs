@@ -5,6 +5,7 @@ namespace SmartLost.ListingsService.Application.Interfaces;
 public interface IListingLifecycleStore
 {
     Task<Listing> GetOwnedDraftAsync(Guid id, Guid authorId, CancellationToken token);
+    Task<Listing> GetOwnedOpenAsync(Guid id, Guid authorId, CancellationToken token);
     Task<Listing> GetOpenAsync(Guid id, CancellationToken token);
     Task<List<Category>> GetCategoriesAsync(Guid[] ids, CancellationToken token);
     Task<List<MatchDecision>> GetUnconfirmedAsync(Guid listingId, CancellationToken token);
