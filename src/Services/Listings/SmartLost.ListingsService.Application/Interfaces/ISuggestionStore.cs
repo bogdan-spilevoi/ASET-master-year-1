@@ -8,6 +8,6 @@ public interface ISuggestionStore
 
     Task DismissAsync(SuggestionDismissal dismissal, CancellationToken token);
 
-    Task<PrivatePhotoDto?> ReadThumbnailSourceAsync(Guid ownerId, Guid listingId, Guid candidateId,
+    Task<bool> CanReadThumbnailAsync(Guid ownerId, Guid listingId, Guid candidateId,
         Guid photoId, int photoRevision, CancellationToken token);
 }

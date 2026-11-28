@@ -9,7 +9,7 @@ namespace SmartLost.BuildingBlocks.Infrastructure.Outbox;
 /// <summary>Continuously delivers bounded batches, including after idle periods and transient failures.</summary>
 public sealed class OutboxDeliveryService(
     IServiceScopeFactory scopeFactory, IOptions<OutboxDeliveryOptions> options,
-    TimeProvider timeProvider, ILogger<OutboxDeliveryService> logger) : BackgroundService
+    TimeProvider timeProvider, ILogger<OutboxDeliveryService> logger, IOptions<OutboxOptions>? processorOptions = null) : BackgroundService
 {
     private static readonly Action<ILogger, int, Exception?> _logBatch = LoggerMessage.Define<int>(
         LogLevel.Information, new EventId(1120, "OutboxPublished"),
@@ -21,6 +21,7 @@ public sealed class OutboxDeliveryService(
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         TimeSpan interval = options.Value.PollInterval;
+        int batchSize = processorOptions?.Value.BatchSize ?? new OutboxOptions().BatchSize;
         while (!stoppingToken.IsCancellationRequested)
         {
             try
@@ -30,6 +31,11 @@ public sealed class OutboxDeliveryService(
                 if (published > 0)
                 {
                     _logBatch(logger, published, null);
+                }
+
+                if (published == batchSize)
+                {
+                    continue;
                 }
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)

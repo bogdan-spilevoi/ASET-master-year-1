@@ -10,7 +10,8 @@ AnalyzePhotoContentQuery is cacheable; the outer AnalyzeListingPhotoQuery reads 
 permitted photo on every request before dispatching it. Profiling remains active.
 Matching Domain uses `ListingType` from the shared [Listings contract](../../Contracts/SmartLost.Contracts.Listings/README.md).
 Matching consumes published listing snapshots through RabbitMQ when the consumer is enabled.
-[Journey tests and measured search latency](../../../docs/MATCHING_VALIDATION.md)
+[Journey tests](../../../docs/MATCHING_VALIDATION.md) ·
+[Published suggestions performance](../../../docs/MATCHING_PERFORMANCE.md)
 
 ## Current state
 
@@ -399,7 +400,8 @@ connections continue using `matching-db:5432`; existing local settings must use 
 
 ## Owner-confirmed photo focus
 
-Apply the `AddPhotoFocus` migration before deploying Matching. The service stores
+Apply the `AddPhotoFocus` and `TrackFocusCapacityResponses` migrations before deploying Matching.
+Focus jobs defer HTTP 429 using Retry-After or bounded backoff without spending a failure attempt. The service stores
 localization and crop jobs in `PhotoFocusJobs` and keeps the selected and active crop
 IDs for each original revision in `PhotoFocusSelections`. The worker starts when the
 Listings service key is configured. Set `PhotoFocus:WorkerEnabled=false` to stop it.

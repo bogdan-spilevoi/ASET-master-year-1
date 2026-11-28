@@ -43,14 +43,11 @@ public sealed class SuggestionStore(ListingsDbContext db) : ISuggestionStore
             """, token);
     }
 
-    public Task<PrivatePhotoDto?> ReadThumbnailSourceAsync(Guid ownerId, Guid listingId, Guid candidateId,
+    public Task<bool> CanReadThumbnailAsync(Guid ownerId, Guid listingId, Guid candidateId,
         Guid photoId, int photoRevision, CancellationToken token)
     {
-        return (from pair in EligiblePairs(ownerId, listingId, [candidateId])
-                let photo = pair.Candidate.Photo!
-                join payload in db.Set<PhotoPayload>() on photo.Id equals payload.PhotoId
-                where photo.Id == photoId && photo.Revision == photoRevision
-                select new PrivatePhotoDto(photo.Format, payload.Bytes)).SingleOrDefaultAsync(token);
+        return EligiblePairs(ownerId, listingId, [candidateId]).TagWith("SuggestionThumbnailAccess")
+            .AnyAsync(pair => pair.Candidate.Photo!.Id == photoId && pair.Candidate.Photo.Revision == photoRevision, token);
     }
 
     private IQueryable<Listing> Owned(Guid ownerId, Guid listingId)

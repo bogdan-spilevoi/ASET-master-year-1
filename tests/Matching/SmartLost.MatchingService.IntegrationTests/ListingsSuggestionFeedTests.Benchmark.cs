@@ -1,9 +1,7 @@
-using System.Collections.Concurrent;
 using System.Data.Common;
 using System.Diagnostics;
 using System.Net.Http.Json;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.EntityFrameworkCore.Diagnostics;
 using Npgsql;
 using NpgsqlTypes;
 using SmartLost.ListingsService.Application.Dtos;
@@ -41,7 +39,64 @@ public sealed partial class ListingsSuggestionFeedTests
                 WHERE l."Id" > {BenchId(0, 1)} AND l."Id" <= {BenchId(Dismissals, 1)};
                 ANALYZE "SuggestionDismissals";
                 """);
-            await MeasureAsync(owner, metrics, candidates, "100-dismissals", null, Dismissals + 1, 11);
+            await MeasureAsync(owner, metrics, candidates, "100-dismissals", null, Dismissals + 1, 2);
+            if (candidates == 10_000)
+            {
+                await ExplainRankingAsync(owner, system, metrics);
+            }
+            Assert.Equal((0, 0, 0), (system.Models.DinoCalls, system.Models.LocalizationCalls, system.Models.LabelCalls));
+        }
+    }
+
+    [Fact]
+    public async Task FullyDismissedPoolIsCaughtUpAfterBoundedRefill()
+    {
+        var metrics = new SearchCommandTiming();
+        await using var system = new SuggestionHosts(metrics: metrics);
+        await system.StartAsync();
+        await SeedSearchBenchmarkAsync(system, 35);
+        await using ListingsDbContext listings = system.ListingsDb();
+        await listings.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO "SuggestionDismissals" ("OwnerId", "SourceListingId", "CandidateListingId", "SourcePhotoId",
+                "CandidatePhotoId", "SourcePhotoRevision", "CandidatePhotoRevision")
+            SELECT {BenchId(0, 3)}, {BenchId(0, 1)}, l."Id", {BenchId(0, 2)}, p."Id", 1, 1
+            FROM "Listings" l JOIN "Photos" p ON p."ListingId" = l."Id"
+            WHERE l."Id" <> {BenchId(0, 1)}
+            """);
+
+        using HttpClient owner = system.Client(BenchId(0, 3));
+        metrics.Commands.Clear();
+        long started = Stopwatch.GetTimestamp();
+        SuggestionFeedDto page = await ReadAsync(owner, BenchId(0, 1));
+        ReportCommands("caught-up 35", started, metrics);
+        Assert.Equal(SuggestionFeedState.CaughtUp, page.Status);
+        Assert.Empty(page.Items);
+        Assert.Null(page.NextCursor);
+        Assert.Equal(2, metrics.Commands.Count(command => command.Matching));
+        Assert.Equal(3, metrics.Commands.Count(command => !command.Matching));
+    }
+
+    private static async Task ExplainRankingAsync(HttpClient owner, SuggestionHosts system, SearchCommandTiming metrics)
+    {
+        await using MatchingDbContext db = system.MatchingDb();
+        var connection = (NpgsqlConnection)db.Database.GetDbConnection();
+        await connection.OpenAsync();
+        await using var plan = new NpgsqlCommand { Connection = connection };
+        metrics.NextMatchingCommand = command =>
+        {
+            plan.CommandText = "EXPLAIN (ANALYZE, BUFFERS) " + command.CommandText;
+            foreach (DbParameter parameter in command.Parameters)
+            {
+                plan.Parameters.Add((NpgsqlParameter)((ICloneable)parameter).Clone());
+            }
+        };
+
+        await ReadAsync(owner, BenchId(0, 1));
+        Assert.NotEmpty(plan.CommandText);
+        await using NpgsqlDataReader reader = await plan.ExecuteReaderAsync();
+        while (await reader.ReadAsync())
+        {
+            Console.WriteLine("PLAN " + reader.GetString(0));
         }
     }
 
@@ -60,7 +115,7 @@ public sealed partial class ListingsSuggestionFeedTests
             double elapsed = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
             Assert.Equal(10, page.Items.Count);
             Assert.Equal(Enumerable.Range(firstRank, 10).Select(index => BenchId(index, 1)), page.Items.Select(item => item.ListingId));
-            (bool Matching, double Milliseconds)[] commands = [.. metrics.Commands];
+            DatabaseCommandSample[] commands = [.. metrics.Commands];
             Assert.Equal(matchingQueries, commands.Count(command => command.Matching));
             Assert.Equal(matchingQueries + 1, commands.Count(command => !command.Matching));
             if (run >= Warmups)
@@ -71,7 +126,7 @@ public sealed partial class ListingsSuggestionFeedTests
         }
 
         Console.WriteLine(FormattableString.Invariant(
-            $"BENCH {candidates} {scenario} | e2e {Stats(results.Select(row => row.Total))} | db-total {Stats(results.Select(row => row.Matching + row.Listings))} | matching {Stats(results.Select(row => row.Matching))} | listings {Stats(results.Select(row => row.Listings))} | queries {matchingQueries}+{matchingQueries + 1}"));
+            $"BENCH {candidates} {scenario} | e2e {Stats(results.Select(row => row.Total))} | db-total {Stats(results.Select(row => row.Matching + row.Listings))} | matching {Stats(results.Select(row => row.Matching))} | listings {Stats(results.Select(row => row.Listings))} | queries {matchingQueries}+{matchingQueries + 1} | fixture IDs {BenchId(firstRank, 1):D}…{BenchId(firstRank + 9, 1):D}"));
     }
 
     private static string Stats(IEnumerable<double> values)
@@ -168,21 +223,6 @@ public sealed partial class ListingsSuggestionFeedTests
             vector[index] = (float)(vector[index] * scale);
         }
         return vector;
-    }
-
-    private sealed class SearchCommandTiming : DbCommandInterceptor
-    {
-        public ConcurrentQueue<(bool Matching, double Milliseconds)> Commands
-        {
-            get;
-        } = new();
-
-        public override ValueTask<DbDataReader> ReaderExecutedAsync(DbCommand command, CommandExecutedEventData eventData,
-            DbDataReader result, CancellationToken cancellationToken = default)
-        {
-            Commands.Enqueue((eventData.Context is MatchingDbContext, eventData.Duration.TotalMilliseconds));
-            return ValueTask.FromResult(result);
-        }
     }
 
     private sealed record SearchSample(double Total, double Matching, double Listings);

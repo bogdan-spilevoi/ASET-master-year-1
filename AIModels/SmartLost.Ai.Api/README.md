@@ -1,6 +1,8 @@
 # Laptop inference API
 
-One ASP.NET Core process listens on `http://127.0.0.1:5050`. It accepts one inference request at a time across both routes. Each request starts the corresponding Release CLI, reads its JSON output, waits for process exit and deletes the temporary image. Cancellation, server shutdown and a three-minute deadline terminate an active child before the slot is released. Run one API instance on the laptop.
+One ASP.NET Core process listens on `http://127.0.0.1:5050`. All three routes share one inference slot. Up to four more requests can wait for it in arrival order for up to 30 seconds each. The API starts reading an upload when its request acquires the slot. A client disconnect or server shutdown cancels a queued wait. Run one API instance on the laptop.
+
+For a valid upload the API starts the corresponding Release CLI, reads its JSON output, waits for process exit and deletes the temporary image. Cancellation, server shutdown and a three-minute deadline measured from admission terminate an active child before the slot is released.
 
 | POST route | Raw request body | Successful response |
 | --- | --- | --- |
@@ -8,7 +10,7 @@ One ASP.NET Core process listens on `http://127.0.0.1:5050`. It accepts one infe
 | `/photo-analysis` | JPEG or PNG | Qwen JSON containing `objects` and `uncertainties` |
 | `/photo-localization?hint=blue%20bag` | Upright JPEG or PNG | Up to three validated Qwen boxes, with integer edges from 0 to 1000 |
 
-Both routes require the `X-Api-Key` header and the matching `image/jpeg` or `image/png` content type. Uploads are limited to 10 MiB and 4 megapixels. A missing or incorrect key returns 401. A busy laptop returns 429 with `Retry-After: 10`. An unsuccessful model process returns 502.
+All routes require the `X-Api-Key` header and the matching `image/jpeg` or `image/png` content type. Uploads are limited to 10 MiB and 4 megapixels. A missing or incorrect key returns 401. If the queue is full or the 30-second wait expires, the API returns 429 with `Retry-After: 10`. An unsuccessful model process returns 502.
 
 ## Shared API key setup on macOS and Windows
 
@@ -110,7 +112,7 @@ Windows (PowerShell):
 **415 means the key was accepted.** A 401 means authentication failed. If the laptop and tunnel probes return 415 but Matching receives 401, repeat the Secret update with the same key and restart the Matching pods. For a real Windows inference test, use `Invoke-RestMethod` with `-InFile`:
 
 ```powershell
-$result = Invoke-RestMethod -Method Post -Uri "https://your-tunnel.example/embeddings" -Headers @{ "X-Api-Key" = $env:AiRuntime__ApiKey } -ContentType image/jpeg -InFile ".\test.jpg" -TimeoutSec 195
+$result = Invoke-RestMethod -Method Post -Uri "https://your-tunnel.example/embeddings" -Headers @{ "X-Api-Key" = $env:AiRuntime__ApiKey } -ContentType image/jpeg -InFile ".\test.jpg" -TimeoutSec 220
 $result.embedding.Count
 ```
 

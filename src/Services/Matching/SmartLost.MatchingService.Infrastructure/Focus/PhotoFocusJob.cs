@@ -42,6 +42,11 @@ public sealed class PhotoFocusJob
         get; set;
     }
 
+    public int BusyResponses
+    {
+        get; set;
+    }
+
     public Guid Lease
     {
         get; set;

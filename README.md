@@ -683,8 +683,9 @@ through its transactional commands.
 `SmartLost.MatchingService.Api` owns the separate `matchingservice` PostgreSQL database
 (connection string `MatchingDatabase`). It is reachable only from Matching. Its
 [checked-in migrations](src/Services/Matching/SmartLost.MatchingService.Infrastructure/Persistence/Migrations/)
-include `InitialCreate`, `AddDraftPhotoAnalyses`, `EnablePgvector` and
-`AddPublicationEmbeddingWork` and `AddPhotoFocus`. They create six tables:
+include `InitialCreate`, `AddDraftPhotoAnalyses`, `EnablePgvector`,
+`AddPublicationEmbeddingWork`, `AddPhotoFocus` and `TrackFocusCapacityResponses`.
+They define six tables:
 - `SearchListings`
 - `ImageEmbeddings`, with a `real[]` vector column
 - `EmbeddingPreparationTasks`
@@ -802,10 +803,10 @@ ranking with similarity scores and listing/photo revisions. Listings calls it fo
 owner's suggestions feed and rechecks the ranked results against its own database. [Internal request and response contract](src/Services/Matching/README.md#internal-visual-suggestions)
 
 Owners can use [the focus endpoints](src/Services/Listings/SmartLost.ListingsService.Api/README.md#focus-on-my-item)
-from drafts or suggestions. Apply Matching's `AddPhotoFocus` migration before rollout.
+from drafts or suggestions. Apply Matching's migrations through `TrackFocusCapacityResponses` before rollout.
 
 The laptop API accepts authenticated `POST /embeddings`, `POST /photo-analysis` and
-`POST /photo-localization` with a raw JPEG/PNG. Matching uses these routes when `AiRuntime:BaseUrl` is configured. Swagger is available at `http://localhost:8081/swagger` in Development
+`POST /photo-localization` with a raw JPEG/PNG. The routes share one inference slot and up to four requests can wait for it for up to 30 seconds. Matching uses these routes when `AiRuntime:BaseUrl` is configured. Swagger is available at `http://localhost:8081/swagger` in Development
 with Compose, or at `http://localhost:5083/swagger` while `./k8s.sh ui matching` forwards the local Kubernetes Service.
 Matching also exposes health endpoints in every environment:
 
@@ -960,6 +961,7 @@ change as code/configuration, using relative links and verified, secret-safe exa
 ## Further reading
 
 - [Matching journey verification, exact-search latency, real ONNX retrieval and Swagger walkthrough](docs/MATCHING_VALIDATION.md)
+- [Published suggestions performance](docs/MATCHING_PERFORMANCE.md)
 - [Attribute-driven query cache: implementation, flow, AOP explanation and observation commands](docs/QUERY_CACHING.md)
 - [Local Kubernetes Listings/Matching/PostgreSQL/Redis setup, migration Jobs and lifecycle](deploy/kubernetes/README.md)
 

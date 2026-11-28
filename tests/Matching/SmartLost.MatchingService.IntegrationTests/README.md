@@ -83,3 +83,7 @@ dotnet test tests/Matching/SmartLost.MatchingService.IntegrationTests/SmartLost.
 The existing GitHub Actions integration-project discovery runs this suite on Linux.
 See [service communication](../../../src/Services/Matching/COMMUNICATION.md) and
 [unit regressions](../SmartLost.MatchingService.UnitTests/README.md).
+
+The published-suggestions performance fixture counts reader, nonquery and scalar EF
+commands. See the [performance report](../../../docs/MATCHING_PERFORMANCE.md) for run
+commands, returned IDs and before/after measurements.

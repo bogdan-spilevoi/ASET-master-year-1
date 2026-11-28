@@ -4,7 +4,6 @@ using Microsoft.AspNetCore.Mvc;
 using SmartLost.BuildingBlocks.AspNetCore.Results;
 using SmartLost.BuildingBlocks.Core.Results;
 using SmartLost.ListingsService.Api.Contracts;
-using SmartLost.ListingsService.Api.Photos;
 using SmartLost.ListingsService.Application.Commands.DismissSuggestion;
 using SmartLost.ListingsService.Application.Dtos;
 using SmartLost.ListingsService.Application.Queries.GetListingSuggestions;
@@ -44,7 +43,6 @@ public sealed class ListingSuggestionsController(ISender sender) : ControllerBas
             return this.ToActionResult(result);
         }
 
-        byte[]? thumbnail = SuggestionThumbnail.Render(result.Value.Bytes);
-        return thumbnail is null ? NotFound() : File(thumbnail, "image/png");
+        return File(result.Value.Bytes, result.Value.MediaType);
     }
 }

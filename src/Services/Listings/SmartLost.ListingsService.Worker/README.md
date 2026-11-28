@@ -10,7 +10,7 @@ See [communication diagrams](../COMMUNICATION.md).
 | Mode | Behavior |
 | --- | --- |
 | Inspect | Shared no-tracking reader samples the oldest 20 pending rows every 10 seconds; logs metadata only. Never claims, acknowledges or changes attempts. Deferred/leased rows may appear repeatedly. |
-| Publish | Shared delivery host polls every 2 seconds using a fresh scope; processor leases due rows and sends up to 20 through the shared RabbitMQ publisher. |
+| Publish | The shared host opens a fresh scope immediately after a full confirmed batch and waits two seconds after idle or failure. The processor sends up to 20 messages through the shared RabbitMQ publisher. |
 | Backfill | Stages the current search snapshot of every published listing in the Outbox, logs the counts and exits; exit code 1 on failure. Publish delivers the rows. |
 
 Publish connects lazily and declares durable topic exchange `smartlost.events` and the
@@ -53,12 +53,11 @@ invent historical messages; use Backfill for listings published before this cont
 
 ## Snapshot backfill
 
-Backfill reads the IDs of all listings with `ChangeSequence > 0`, then loads them in batches of
-`SnapshotBackfill:BatchSize` (default 100, 1–1000) with one SQL statement per batch. Each
-listing's row, photo and categories therefore come from one database snapshot, labelled with the
-sequence that was read. Message IDs are derived from listing ID and change sequence, and rows are
-inserted with `ON CONFLICT DO NOTHING`, so a rerun stages rows only for listings that changed
-since. A lifecycle change that commits during the backfill gets its own newer snapshot, so the
+Backfill keyset-pages listings with `ChangeSequence > 0` by listing ID, up to
+`SnapshotBackfill:BatchSize` (default 100, 1–1000). Each batch reads the rows, photos and
+categories in one database statement and stages the mapped snapshots in one parameterized
+insert. Message IDs come from the listing ID and the sequence read. With
+`ON CONFLICT DO NOTHING`, a rerun stages rows only for listings that changed since. A lifecycle change that commits during the backfill gets its own newer snapshot, so the
 older backfill snapshot cannot overwrite it in Matching.
 
 ```sh

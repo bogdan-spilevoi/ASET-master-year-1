@@ -177,3 +177,6 @@ accuracy remain unverified.
    `box` measured from top left on the 0–1000 coordinate system. Poll focus
    status with `?operationId={operationId}`. When it is `Ready` and
    `activeCropId` matches, restart suggestions without the old cursor.
+
+The [published-suggestions performance report](MATCHING_PERFORMANCE.md) records the
+subsequent before/after ranking, thumbnails, backfill and Outbox measurements.

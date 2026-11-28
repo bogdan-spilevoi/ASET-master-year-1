@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Http.Headers;
 using System.Text;
 using SmartLost.Contracts.Listings;
 using SmartLost.MatchingService.Application.Contracts;
@@ -34,15 +35,30 @@ public sealed class AiLocalizationTests
         Assert.Equal(new FocusBox(100, 30, 900, 950), Assert.Single(proposals.Boxes));
     }
 
-    private sealed class RuntimeResponse(string body) : HttpMessageHandler
+    [Fact]
+    public async Task CapacityResponsePreservesRetryAfterHeader()
+    {
+        var delay = new RetryConditionHeaderValue(TimeSpan.FromSeconds(7));
+        using var http = new HttpClient(new RuntimeResponse(string.Empty, delay));
+        http.BaseAddress = new Uri("https://local-model.test");
+        var client = new AiRuntimeClient(http);
+        AiInferenceException error = await Assert.ThrowsAsync<AiInferenceException>(() =>
+            client.LocateAsync(new PhotoContent(new byte[] { 1 }, "image/jpeg"), "blue bag", CancellationToken.None));
+        Assert.Equal(HttpStatusCode.TooManyRequests, Assert.IsType<HttpRequestException>(error.InnerException).StatusCode);
+        Assert.Equal(delay, error.RetryAfter);
+    }
+
+    private sealed class RuntimeResponse(string body, RetryConditionHeaderValue? retryAfter = null) : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             Assert.Equal("/photo-localization?hint=blue%20bag", request.RequestUri!.PathAndQuery);
-            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            var response = new HttpResponseMessage(retryAfter is null ? HttpStatusCode.OK : HttpStatusCode.TooManyRequests)
             {
                 Content = new StringContent(body, Encoding.UTF8, "application/json")
-            });
+            };
+            response.Headers.RetryAfter = retryAfter;
+            return Task.FromResult(response);
         }
     }
 }

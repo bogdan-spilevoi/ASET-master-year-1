@@ -100,9 +100,9 @@ flowchart LR
     AnalysisCache -->|"8.4 Success: deserialized read-only labels, also on other replicas"| Handler
     AiDecorators -->|"7.3 Bounded call with AI timeout"| MockAi
     AiDecorators -->|"7.3.1 HTTP mode: POST image + API key via HTTPS tunnel"| Runtime["Laptop inference API"]
-    Runtime -->|"7.3.2 Run one CLI process; concurrent request receives 429"| Models["DinoVision or QwenVision"]
+    Runtime -->|"7.3.2 Run one CLI process at a time across all inference routes"| Models["DinoVision or QwenVision"]
     Models -->|"7.3.3 Vector/version or labels; failure becomes 502"| Runtime
-    Runtime -->|"7.3.4 JSON or unavailable/timeout"| AiDecorators
+    Runtime -->|"7.3.4 JSON, unavailable or timeout. Return 429 if four requests already wait or queue wait reaches 30s"| AiDecorators
     AiDecorators -->|"7.4 Record duration, timeout, cancellation or failure"| Profiler
     Handler -->|"7.5 Commit vector + Ready, or retry/exhausted Failed with sanitized code"| DB
     Profiler -->|"9. Warn on AI problems and slow AI calls"| Logs
@@ -248,7 +248,7 @@ sequenceDiagram
     A->>Q: 3. Validate page request and read source with ranked candidates
     Q->>DB: 4. Join current photo vectors, apply eligibility and date filters, order by distance and UUID
     DB-->>Q: 5. Source metadata, ranked revisions and full-precision distances
-    Q-->>A: 6. Pending, Unavailable or Ready page with similarity and optional next cursor
+    Q-->>A: 6. Return status, similarities and per-hit continuations for ready rows
     A-->>C: 7. Return the status and page
 ```
 
@@ -258,6 +258,7 @@ vector return Pending. Candidates awaiting vectors are omitted until a fresh sea
 read their ready embeddings. Exhausted current-photo work reports Failed when there is no
 compatible stored representation. Listings calls the route from its owner feed and rechecks each
 batch against its own state. Matching reads only its own database for this query.
+Each continuation carries the exact distance, listing ID and source representation.
 
 ## Local Kubernetes alternative
 
@@ -455,8 +456,12 @@ sequenceDiagram
     M->>DB: 3. Claim a due job with an expiring lease
     M->>L: 4. Get upright original for proposals or rendered crop for confirmation
     M->>AI: 5. Localize or embed, depending on the operation
-    M->>DB: 6. Retry failures, save proposals, or atomically activate a current crop
+    M->>DB: 6. Defer 429 by Retry-After or bounded backoff without spending an attempt
+    M->>DB: 6.1 Retry inference failures, save proposals, or atomically activate a current crop
     L->>M: 7. Request ranked page
     M->>DB: 8. Rank stored compatible full and active crop representations
     M-->>L: 9. Return ranks or conflict for an old source representation cursor
 ```
+
+Shared Outbox processor review. Matching consumes broker messages and does not host the
+shared Outbox publisher. The updated claim and drain behavior applies to Auth and Listings.

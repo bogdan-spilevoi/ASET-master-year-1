@@ -149,10 +149,11 @@ public sealed partial class ListingsSuggestionFeedTests
         Listing edited = Add(db, ListingType.Found, category, "Edited");
         Listing reservingLost = Add(db, ListingType.Lost, category, "Reserving lost listing");
         Listing recoveredLost = Add(db, ListingType.Lost, category, "Recovered lost listing");
-        Listing[] visible = [.. Enumerable.Range(1, 13).Select(i => Add(db, ListingType.Found, category, "Visible " + i))];
+        Listing[] visible = [.. Enumerable.Range(1, 14).Select(i => Add(db, ListingType.Found, category, "Visible " + i))];
+        Listing[] hidden = [.. Enumerable.Range(1, 8).Select(i => Add(db, ListingType.Found, category, "Hidden " + i))];
         await db.SaveChangesAsync();
         await system.ProjectAsync(source, [1f, 0f]);
-        foreach (Listing blocked in new[] { withdrawn, rejected, reserved, recovered, edited })
+        foreach (Listing blocked in new[] { withdrawn, rejected, reserved, recovered, edited }.Concat(hidden))
         {
             await system.ProjectAsync(blocked, [1f, 0f]);
         }
@@ -160,6 +161,11 @@ public sealed partial class ListingsSuggestionFeedTests
         foreach (Listing candidate in visible)
         {
             await system.ProjectAsync(candidate, [0f, 1f]);
+        }
+
+        foreach (Listing unavailable in hidden)
+        {
+            unavailable.Withdraw(unavailable.AuthorId, unavailable.Revision);
         }
 
         var rejection = MatchDecision.CreateSuggested(source, rejected);
@@ -171,6 +177,14 @@ public sealed partial class ListingsSuggestionFeedTests
         db.AddRange(rejection, reservation, confirmation, Recovery.Confirm(confirmation, recoveredLost.AuthorId, _now));
         edited.UpdateDetails(edited.AuthorId, edited.Revision, "New title", edited.Description, edited.Location, edited.OccurredOn, _now);
         await db.SaveChangesAsync();
+
+        using HttpClient owner = system.Client(source.AuthorId);
+        Listing ignored = visible.OrderBy(item => item.Id).ElementAt(4);
+        using HttpResponseMessage dismissal = await owner.PutAsJsonAsync(
+            $"{Feed(source.Id)}/{ignored.Id:D}/dismissal",
+            new DismissSuggestionRequest(source.Photo!.Id, source.Photo.Revision, ignored.Photo!.Id, ignored.Photo.Revision));
+        Assert.Equal(HttpStatusCode.NoContent, dismissal.StatusCode);
+        Guid[] ordered = [.. visible.Where(item => item.Id != ignored.Id).Select(item => item.Id).Order()];
 
         bool raced = false;
         system.AfterRanking = async () =>
@@ -185,14 +199,14 @@ public sealed partial class ListingsSuggestionFeedTests
             await db.SaveChangesAsync();
         };
 
-        using HttpClient owner = system.Client(source.AuthorId);
         SuggestionFeedDto first = await ReadAsync(owner, source.Id);
         Assert.True(raced);
         Assert.Equal(10, first.Items.Count);
         Assert.NotNull(first.NextCursor);
         SuggestionFeedDto second = await ReadAsync(owner, source.Id, first.NextCursor);
         Assert.Equal(3, second.Items.Count);
-        Assert.Equal(visible.Select(candidate => candidate.Id).Order(), first.Items.Concat(second.Items).Select(item => item.ListingId).Order());
+        Assert.Equal(ordered.Take(10), first.Items.Select(item => item.ListingId));
+        Assert.Equal(ordered.Skip(10), second.Items.Select(item => item.ListingId));
         Assert.Null(second.NextCursor);
 
         using HttpClient foundOwner = system.Client(rejected.AuthorId);
@@ -200,6 +214,7 @@ public sealed partial class ListingsSuggestionFeedTests
 
         SuggestedListingDto displayed = first.Items[0];
         Listing shown = visible.Single(candidate => candidate.Id == displayed.ListingId);
+        await AssertThumbnailAsync(owner, displayed);
         shown.Withdraw(shown.AuthorId, shown.Revision);
         await db.SaveChangesAsync();
         using HttpResponseMessage hiddenPhoto = await owner.GetAsync(displayed.ThumbnailUrl);
@@ -221,6 +236,7 @@ public sealed partial class ListingsSuggestionFeedTests
         using HttpClient owner = system.Client(source.AuthorId);
         SuggestionFeedDto first = await ReadAsync(owner, source.Id);
         SuggestedListingDto reviewed = Assert.Single(first.Items);
+        await AssertThumbnailAsync(owner, reviewed);
         await DismissPageAsync(owner, source.Id, first);
 
         foreach (Listing listing in new[] { source, candidate })
@@ -302,7 +318,8 @@ public sealed partial class ListingsSuggestionFeedTests
         db.Add(new PhotoPayload(photo.Id, encoded.ToArray()));
     }
 
-    private sealed class SuggestionHosts(bool brokered = false, DbCommandInterceptor? metrics = null) : IAsyncDisposable
+    private sealed class SuggestionHosts(bool brokered = false, DbCommandInterceptor? metrics = null,
+        TimeProvider? clock = null, int maximumAttempts = 1) : IAsyncDisposable
     {
         private const string Key = "test-only-listings-matching-service-key";
         private readonly string _jwtKey = Guid.NewGuid().ToString("N") + Guid.NewGuid().ToString("N");
@@ -349,7 +366,7 @@ public sealed partial class ListingsSuggestionFeedTests
             settings["ListingsPhotos:ApiKey"] = Key;
             settings["MockAdapters:Enabled"] = "true";
             settings["PhotoFocus:WorkerEnabled"] = brokered ? "true" : "false";
-            _matching = new MatchingHost(settings, Models, () => new PrivatePhotoTransport(_listings.Server), metrics);
+            _matching = new MatchingHost(settings, Models, () => new PrivatePhotoTransport(_listings.Server), metrics, clock, maximumAttempts);
             _listings = new ListingsHost(_listingsConnection, _jwtKey, () =>
                 new AfterResponseHandler(_matching.Server.CreateHandler(), () => AfterRanking?.Invoke() ?? Task.CompletedTask), metrics);
             await using (ListingsDbContext context = ListingsDb())
@@ -362,7 +379,12 @@ public sealed partial class ListingsSuggestionFeedTests
 
         public ListingsDbContext ListingsDb()
         {
-            return new ListingsDbContext(new DbContextOptionsBuilder<ListingsDbContext>().UseNpgsql(_listingsConnection).Options);
+            DbContextOptionsBuilder<ListingsDbContext> options = new DbContextOptionsBuilder<ListingsDbContext>().UseNpgsql(_listingsConnection);
+            if (metrics is not null)
+            {
+                options.AddInterceptors(metrics);
+            }
+            return new ListingsDbContext(options.Options);
         }
 
         public MatchingDbContext MatchingDb()
@@ -455,7 +477,7 @@ public sealed partial class ListingsSuggestionFeedTests
         }
 
         private sealed class MatchingHost(Dictionary<string, string?> settings, FocusModels models, Func<HttpMessageHandler> photos,
-            DbCommandInterceptor? metrics) : WebApplicationFactory<Program>
+            DbCommandInterceptor? metrics, TimeProvider? clock, int maximumAttempts) : WebApplicationFactory<Program>
         {
             protected override IHost CreateHost(IHostBuilder builder)
             {
@@ -473,11 +495,15 @@ public sealed partial class ListingsSuggestionFeedTests
                 {
                     services.AddSingleton(new MatchingOptions
                     {
-                        MaximumAttempts = 1
+                        MaximumAttempts = maximumAttempts
                     });
                     if (metrics is not null)
                     {
                         services.ConfigureDbContext<MatchingDbContext>(options => options.AddInterceptors(metrics));
+                    }
+                    if (clock is not null)
+                    {
+                        services.AddSingleton(clock);
                     }
                     services.AddSingleton<IPhotoLocalizer>(models);
                     services.AddSingleton<IImageEmbeddingGenerator>(models);

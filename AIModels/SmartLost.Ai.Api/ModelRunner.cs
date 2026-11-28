@@ -1,12 +1,12 @@
 using System.Diagnostics;
+using System.Threading.RateLimiting;
 using SkiaSharp;
 
 namespace SmartLost.Ai.Api;
 
 internal sealed class ModelRunner(IConfiguration configuration, IHostEnvironment environment,
-    IHostApplicationLifetime lifetime, ILogger<ModelRunner> logger)
+    IHostApplicationLifetime lifetime, ConcurrencyLimiter slots, ILogger<ModelRunner> logger)
 {
-    private readonly SemaphoreSlim _slot = new(1, 1);
     public string DinoPath => Resolve("Dino", "DINOv3-ViTL16-ONNX", "DinoVision");
     public string QwenPath => Resolve("Qwen", "Qwen3-VL-4B-Instruct-ONNX", "QwenVision");
 
@@ -25,14 +25,20 @@ internal sealed class ModelRunner(IConfiguration configuration, IHostEnvironment
         {
             return Results.StatusCode(StatusCodes.Status415UnsupportedMediaType);
         }
-        if (!await _slot.WaitAsync(0, context.RequestAborted))
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted, lifetime.ApplicationStopping);
+        using RateLimitLease? slot = await WaitForSlotAsync(deadline.Token);
+        if (lifetime.ApplicationStopping.IsCancellationRequested)
+        {
+            return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+        }
+        context.RequestAborted.ThrowIfCancellationRequested();
+        if (slot?.IsAcquired != true)
         {
             context.Response.Headers.RetryAfter = "10";
             return Results.StatusCode(StatusCodes.Status429TooManyRequests);
         }
 
         string temporary = Path.Combine(Path.GetTempPath(), $"{Guid.NewGuid():N}{extension}");
-        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted, lifetime.ApplicationStopping);
         deadline.CancelAfter(TimeSpan.FromMinutes(3));
         try
         {
@@ -60,6 +66,7 @@ internal sealed class ModelRunner(IConfiguration configuration, IHostEnvironment
                 start.ArgumentList.Add("--localize");
                 start.ArgumentList.Add(localizationHint);
             }
+            deadline.Token.ThrowIfCancellationRequested();
             using var process = Process.Start(start) ?? throw new InvalidOperationException("Cannot start inference.");
             try
             {
@@ -88,8 +95,21 @@ internal sealed class ModelRunner(IConfiguration configuration, IHostEnvironment
         }
         finally
         {
-            try { File.Delete(temporary); }
-            finally { _slot.Release(); }
+            File.Delete(temporary);
+        }
+    }
+
+    private async ValueTask<RateLimitLease?> WaitForSlotAsync(CancellationToken cancellationToken)
+    {
+        using var wait = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        wait.CancelAfter(TimeSpan.FromSeconds(30));
+        try
+        {
+            return await slots.AcquireAsync(1, wait.Token);
+        }
+        catch (OperationCanceledException) when (wait.IsCancellationRequested)
+        {
+            return null;
         }
     }
 

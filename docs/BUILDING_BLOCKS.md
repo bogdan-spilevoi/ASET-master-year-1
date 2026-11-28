@@ -450,3 +450,8 @@ request. Matching demo requests remain unmarked for authorization. No identity o
 suggestion result is cached.
 The shared registration defaults remain off. Auth enables transactions for register/login;
 Listings and Matching retain their existing persistence boundaries.
+
+The shared PostgreSQL Outbox processor claims one message at a time with
+`UPDATE … RETURNING`, then lease-checks the delivery outcome after acknowledgement.
+SQLite uses the portable claim path. The continuous host immediately opens a new scope
+after a full successful batch and waits on idle or failure.

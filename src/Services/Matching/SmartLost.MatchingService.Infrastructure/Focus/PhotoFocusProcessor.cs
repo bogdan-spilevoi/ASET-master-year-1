@@ -1,3 +1,5 @@
+using System.Net;
+using System.Net.Http.Headers;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
@@ -81,9 +83,26 @@ public sealed class PhotoFocusProcessor(MatchingDbContext db, ListingsPhotoClien
                 await ActivateAsync(job, checkedVector, token);
             }
         }
+        catch (Exception error) when (!token.IsCancellationRequested && error is
+            AiInferenceException { InnerException: HttpRequestException { StatusCode: HttpStatusCode.TooManyRequests } } or
+            HttpRequestException { StatusCode: HttpStatusCode.TooManyRequests })
+        {
+            DateTimeOffset receivedAt = clock.GetUtcNow();
+            RetryConditionHeaderValue? retryAfter = (error as AiInferenceException)?.RetryAfter;
+            TimeSpan? serverDelay = retryAfter?.Delta ?? (retryAfter?.Date - receivedAt);
+            job.BusyResponses = Math.Min(job.BusyResponses + 1, 6);
+            TimeSpan delay = serverDelay > TimeSpan.Zero ? serverDelay.Value :
+                TimeSpan.FromSeconds(Math.Min(1 << job.BusyResponses, 60));
+            job.Attempt--;
+            job.State = "Pending";
+            job.ErrorCode = "focus.capacity_busy";
+            job.DueAt = receivedAt.UtcDateTime + delay;
+            await db.SaveChangesAsync(token);
+        }
         catch (Exception error) when (!token.IsCancellationRequested && error is AiInferenceException or HttpRequestException or
             IOException or TimeoutException or OperationCanceledException or DomainException)
         {
+            job.BusyResponses = 0;
             job.State = job.Attempt >= options.MaximumAttempts ? "Failed" : "Pending";
             job.ErrorCode = "focus.inference_unavailable";
             job.DueAt = clock.GetUtcNow().UtcDateTime + options.RetryDelay;

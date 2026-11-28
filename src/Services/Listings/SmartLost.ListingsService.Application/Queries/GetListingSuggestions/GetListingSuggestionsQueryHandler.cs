@@ -14,6 +14,8 @@ public sealed class GetListingSuggestionsQueryHandler(ICurrentUser user, ISugges
     : IRequestHandler<GetListingSuggestionsQuery, Result<SuggestionFeedDto>>
 {
     private const int PageSize = 10;
+    private const int InitialBatchSize = 20;
+    private const int MaximumBatchSize = 100;
 
     public async Task<Result<SuggestionFeedDto>> Handle(GetListingSuggestionsQuery request, CancellationToken cancellationToken)
     {
@@ -39,15 +41,13 @@ public sealed class GetListingSuggestionsQueryHandler(ICurrentUser user, ISugges
 
         List<VisualSuggestion> ranked = [];
         List<SuggestedListingDto> items = [];
+        int batchSize = InitialBatchSize;
         do
         {
-            // Request only as many rows as can be displayed. The upstream cursor can then
-            // advance past the entire batch without skipping an eligible, undisplayed hit.
-            int remaining = PageSize - items.Count;
             VisualSuggestionsResponse batch;
             try
             {
-                batch = await matching.ReadAsync(request.ListingId, source.Revision, remaining, cursor, cancellationToken);
+                batch = await matching.ReadAsync(request.ListingId, source.Revision, batchSize, cursor, cancellationToken);
             }
             catch (HttpRequestException error) when (error.StatusCode == HttpStatusCode.BadRequest && request.Cursor is not null)
             {
@@ -63,7 +63,7 @@ public sealed class GetListingSuggestionsQueryHandler(ICurrentUser user, ISugges
                 return Result<SuggestionFeedDto>.Failure(ListingErrors.SuggestionsUnavailable);
             }
 
-            if (batch.ListingId != request.ListingId || batch.Suggestions.Count > remaining ||
+            if (batch.ListingId != request.ListingId || batch.Suggestions.Count > batchSize ||
                 (batch.NextCursor is string next && !cursors.Add(next)))
             {
                 return Result<SuggestionFeedDto>.Failure(ListingErrors.SuggestionsUnavailable);
@@ -101,8 +101,25 @@ public sealed class GetListingSuggestionsQueryHandler(ICurrentUser user, ISugges
             var candidates = snapshot.Candidates.ToDictionary(candidate => candidate.ListingId);
             ranked.RemoveAll(hit => !candidates.TryGetValue(hit.ListingId, out SuggestionCandidate? candidate) || candidate.Dismissed ||
                 candidate.Revision != hit.ListingRevision || candidate.Photo.Id != hit.PhotoId || candidate.Photo.Revision != hit.PhotoRevision);
-            items = [.. ranked.Select(hit => ToItem(request.ListingId, candidates[hit.ListingId], hit.Similarity))];
+            items = [.. ranked.Take(PageSize).Select(hit => ToItem(request.ListingId, candidates[hit.ListingId], hit.Similarity))];
             cursor = batch.NextCursor;
+            if (ranked.Count > PageSize)
+            {
+                // Matching generated this cursor from the last consumed hit's raw distance,
+                // including when the fetched batch is the final one.
+                cursor = ranked[PageSize - 1].Cursor;
+                if (string.IsNullOrEmpty(cursor))
+                {
+                    return Result<SuggestionFeedDto>.Failure(ListingErrors.SuggestionsUnavailable);
+                }
+            }
+            else if (cursor is not null && ranked.Count < PageSize)
+            {
+                int visibleInBatch = ranked.Count(hit => batchIds.Contains(hit.ListingId));
+                int remaining = PageSize - ranked.Count;
+                batchSize = visibleInBatch == 0 ? MaximumBatchSize :
+                    Math.Clamp(((remaining * batchSize) + visibleInBatch - 1) / visibleInBatch, InitialBatchSize, MaximumBatchSize);
+            }
         }
         while (items.Count < PageSize && cursor is not null);
 

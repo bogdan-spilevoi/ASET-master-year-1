@@ -61,7 +61,8 @@ Use the source owner's bearer token for `GET /api/listings/{id}/suggestions`. Th
 response includes `sourceRevision`, `sourcePhoto`, `items`, `nextCursor`, and
 `hasUnreviewed`. Each item includes the listing ID and revision, title, current photo metadata,
 similarity and a relative `thumbnailUrl`. Fetch the thumbnail with the same bearer
-token. A withdrawn listing or stale candidate photo reference returns 404.
+token. A withdrawn listing or stale candidate photo reference returns 404. Every request
+checks current access. Warm requests read the rendered thumbnail from a per-replica cache.
 
 Pages contain up to ten distinct results. Pass `nextCursor` unchanged to continue.
 Start with no cursor on a fresh visit to discover embeddings that became ready since

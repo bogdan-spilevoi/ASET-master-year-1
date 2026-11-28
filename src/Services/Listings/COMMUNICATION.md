@@ -35,21 +35,28 @@ sequenceDiagram
     participant L as Listings API
     participant DB as Listings PostgreSQL
     participant M as Matching internal visual search
+    participant T as Per-replica thumbnail cache
     Owner->>L: 1. GET suggestions with JWT and optional cursor
     L->>DB: 2. Check source ownership, availability and current photo
     loop While the page needs more results and the ranking has more rows
-        L->>M: 3. Request ranked IDs and revisions with the service key
-        M-->>L: 4. Return ranked batch and continuation
+        L->>M: 3. Request 20 to 100 ranked hits with the service key
+        M-->>L: 4. Return ranked batch and a continuation per hit
         L->>DB: 5. Recheck source and batch visibility, revisions, decisions and dismissals
     end
     L-->>Owner: 6. Return up to ten results and feed status
     Owner->>L: 7. Fetch a revision-specific thumbnail with JWT
-    L->>DB: 8. Recheck current photos and visibility before reading candidate bytes
+    L->>DB: 8. Recheck ownership, current photos and visibility
+    L->>T: 8.1 Look up original photo ID, revision and rendering version
+    opt Cold cache entry
+        L->>DB: 8.2 Read original payload once per key and replica
+        L->>T: 8.3 Store rendered thumbnail bytes
+    end
     Owner->>L: 9. PUT dismissal with the shown photo IDs and revisions
     L->>DB: 10. Verify pair and insert owner review idempotently
 ```
 
-The page reads current data on every request. Unauthorized owners cannot access the
+When a batch contains more visible hits than fit, the public cursor resumes after the
+tenth visible hit at its exact distance and ID. The page reads current data on every request. Unauthorized owners cannot access the
 feed or thumbnails. A stale thumbnail returns 404. Matching errors return 503 and
 stale continuations return 409. Browsing does not write review history.
 An eligible source with no ready representation returns Pending while work is outstanding
@@ -183,7 +190,7 @@ flowchart LR
     Pods -->|"9.1 Explicit fixture transaction; no schema migration"| Database
     Operator -->|"10. Start Publish host after migration and broker startup"| Inspector
     Config -->|"10.1 Connection/Rabbit Secrets + JSON as outboxsettings.json"| Inspector
-    Inspector -->|"10.2 Every 2 seconds: claim due rows, persist outcomes"| Database
+    Inspector -->|"10.2 Claim due rows and record outcomes; wait after idle or failure"| Database
     Inspector -->|"11. Persistent mandatory publish; wait for confirm"| Broker
     Broker -->|"11.1 Store durable notifications and draft-analysis requests"| BrokerStorage
     Redis["Shared redis:6379 Deployment; no PVC or host port"]
@@ -364,8 +371,8 @@ flowchart LR
     Broker["RabbitMQ topic exchange smartlost.events"]
     Queue[("Durable smartlost.listings.notifications queue / PVC")]
     SnapshotQueue[("Durable smartlost.matching.listing-snapshots queue")]
-    Worker -->|"1. Every 2 seconds create/dispose batch scope"| Processor
-    Processor -->|"2. Claim due rows with expiring leases; increment attempts"| DB
+    Worker -->|"1. Open a scope immediately after a full success or after the idle/failure interval"| Processor
+    Processor -->|"2. Select due IDs, then atomically claim one row and return its envelope and lease"| DB
     Processor -->|"3. Stable envelope ID and versioned payload"| Publisher
     Publisher -->|"3.1 Lazy durable topology; persistent mandatory publish"| Broker
     Broker -->|"3.2 Route listings.* (decision metadata)"| Queue
@@ -424,9 +431,9 @@ flowchart LR
     DB[("Listings PostgreSQL")]
     Publisher["Running Publish worker"]
     Operator -->|"1. Start a finite process"| Backfill
-    Backfill -->|"2. Read IDs of listings with ChangeSequence above 0"| DB
-    Backfill -->|"3. Per batch, one SELECT of listings + photo + categories"| DB
-    Backfill -->|"4. INSERT snapshot rows; ID from listing + sequence; ON CONFLICT DO NOTHING"| DB
+    Backfill -->|"2. Keyset page published listings by ID and positive change sequence"| DB
+    Backfill -->|"3. Each page SELECT includes photo and categories"| DB
+    Backfill -->|"4. One parameterized bulk INSERT per page; deterministic IDs; ON CONFLICT DO NOTHING"| DB
     Backfill -->|"5. Log counts, stop; exit code 1 on failure"| Operator
     Publisher -->|"6. Deliver the rows like any other snapshot"| DB
 ```

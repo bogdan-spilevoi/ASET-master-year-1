@@ -1,3 +1,4 @@
+using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
@@ -70,6 +71,11 @@ public sealed class AiRuntimeClient(HttpClient http) : IImageEmbeddingGenerator,
         try
         {
             using HttpResponseMessage response = await http.PostAsync(route, body, token);
+            if (response.StatusCode == HttpStatusCode.TooManyRequests)
+            {
+                throw new AiInferenceException("AI runtime is at capacity.",
+                    new HttpRequestException("AI runtime is at capacity.", null, response.StatusCode), response.Headers.RetryAfter);
+            }
             response.EnsureSuccessStatusCode();
             return await response.Content.ReadFromJsonAsync<T>(json, token)
                 ?? throw new AiInferenceException("Empty response from the AI runtime.");

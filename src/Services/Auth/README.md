@@ -81,3 +81,7 @@ coverage gate logic passed at 96.01% overall and 99.70% changed executable lines
 the branch's origin/main merge base. Repository Trivy and all six default container
 build/image scans passed. Test execution used macOS; container builds/scans and the
 PowerShell gates used Linux/arm64. Windows and GitHub-hosted runs were not executed locally.
+
+The PostgreSQL Outbox claim returns each envelope with its lease in one command. The
+continuous broker worker starts a fresh scope immediately after a full confirmed batch.
+See the [delivery diagram](COMMUNICATION.md).

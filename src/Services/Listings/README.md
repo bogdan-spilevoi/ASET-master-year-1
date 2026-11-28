@@ -145,3 +145,8 @@ Open-only SQL queries. See [flow, policy and AOP explanation](../../../docs/QUER
 Owners can request Qwen localization and confirm manual or proposed crops on draft
 and open listings. The original remains the display photo, and personal dismissals
 keep their original-photo scope. [Focus API and Swagger steps](SmartLost.ListingsService.Api/README.md#focus-on-my-item)
+
+The owner suggestions feed requests bounded ranking batches of 20–100, and returns up to
+ten results. Overfetched results remain reachable through the public cursor. The API
+rechecks thumbnail access on every request and caches rendered bytes per replica by
+original photo ID, photo revision and rendering version. See [local performance validation](../../../docs/MATCHING_PERFORMANCE.md).

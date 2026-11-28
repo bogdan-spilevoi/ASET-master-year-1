@@ -180,11 +180,11 @@ flowchart LR
     Context -->|"1.1 Map selected domain events and stage messages"| Mapper
     Mapper -->|"1.2 Add OutboxMessage to the same context"| Context
     Context -->|"1.3 Commit user change and outbox row atomically"| DB
-    Identity -->|"1.4 Poll and lease either profile event type"| DB
+    Identity -->|"1.4 Select due profile IDs and atomically claim each envelope with its lease"| DB
     Identity -->|"1.5 Publish persistent envelope with event type as routing key"| Rabbit
     Rabbit -->|"1.6 Confirm acceptance or return unroutable message"| Identity
     Identity -->|"1.7 Record success after confirmation or retry / dead-letter on failure"| DB
-    Worker -->|"2. Read pending rows and claim with expiring lease"| DB
+    Worker -->|"2. Select due IDs, then atomically claim each envelope with its expiring lease"| DB
     DB -->|"2.1 Claimed message envelope"| Worker
     Worker -->|"2.2 PublishAsync"| Publisher
     Publisher -.->|"2.3 POST envelope with service key and Idempotency-Key"| Receiver
@@ -193,7 +193,8 @@ flowchart LR
     Worker -->|"2.6 Set ProcessedOn, or retry / dead-letter state"| DB
 ```
 
-The API returns after commit. Kubernetes uses steps 1.4–1.7. Flow 2 is an alternative
+The API returns after commit. Kubernetes uses steps 1.4–1.7 and continues immediately after a full confirmed batch.
+Idle polls and batch failures wait for the configured interval. Flow 2 is an alternative
 HTTP transport for the same rows. Run one identity transport per Auth database.
 Only `auth.user.created` and `auth.user.identity_changed` are exported, containing
 `userId`, `userName` and `identityVersion`. Identity mutation exists in the domain;

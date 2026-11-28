@@ -43,15 +43,10 @@ public sealed class GetVisualSuggestionsQueryHandler(IVisualSuggestionSearch sea
 
         VisualSuggestion[] suggestions = status == VisualSuggestionStatus.Ready
             ? [.. page.Hits.Take(request.PageSize).Select(hit =>
-                new VisualSuggestion(hit.ListingId, hit.ListingRevision, hit.PhotoId, hit.PhotoRevision, 1d - hit.Distance))]
+                new VisualSuggestion(hit.ListingId, hit.ListingRevision, hit.PhotoId, hit.PhotoRevision, 1d - hit.Distance,
+                    new VisualSearchCursor(page.SourceEmbeddingId!.Value, request.ExpectedSourceRevision, hit.Distance, hit.ListingId).Encode()))]
             : [];
-        string? nextCursor = null;
-        if (status == VisualSuggestionStatus.Ready && page.Hits.Count > request.PageSize)
-        {
-            VisualSearchHit last = page.Hits[request.PageSize - 1];
-            nextCursor = new VisualSearchCursor(page.SourceEmbeddingId!.Value, request.ExpectedSourceRevision,
-                last.Distance, last.ListingId).Encode();
-        }
+        string? nextCursor = status == VisualSuggestionStatus.Ready && page.Hits.Count > request.PageSize ? suggestions[^1].Cursor : null;
 
         return Result<VisualSuggestionsResponse>.Success(new VisualSuggestionsResponse(status, request.ListingId,
             page.SourceRevision, page.SourcePhotoId, page.SourcePhotoRevision, suggestions, nextCursor));

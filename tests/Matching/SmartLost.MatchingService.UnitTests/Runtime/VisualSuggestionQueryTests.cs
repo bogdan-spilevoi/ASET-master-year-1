@@ -61,7 +61,7 @@ public sealed class VisualSuggestionQueryTests
 
         VisualSuggestionsResponse first = (await handler.Handle(new(_sourceId, 2, 1, null), CancellationToken.None)).Value;
 
-        Assert.Equal(new VisualSuggestion(returned.ListingId, 5, returned.PhotoId, 7, 1d - returned.Distance),
+        Assert.Equal(new VisualSuggestion(returned.ListingId, 5, returned.PhotoId, 7, 1d - returned.Distance, cursor.Encode()),
             Assert.Single(first.Suggestions));
         Assert.Equal(cursor.Encode(), first.NextCursor);
         VisualSuggestionsResponse next = (await handler.Handle(new(_sourceId, 2, 1, first.NextCursor), CancellationToken.None)).Value;

@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
+using System.Threading.RateLimiting;
 using SmartLost.Ai.Api;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -14,6 +15,12 @@ if (string.IsNullOrWhiteSpace(apiKey))
     throw new InvalidOperationException("Configure AiRuntime:ApiKey before starting the AI API.");
 }
 byte[] expectedKey = SHA256.HashData(Encoding.UTF8.GetBytes(apiKey));
+builder.Services.AddSingleton(_ => new ConcurrencyLimiter(new ConcurrencyLimiterOptions
+{
+    PermitLimit = 1,
+    QueueLimit = 4,
+    QueueProcessingOrder = QueueProcessingOrder.OldestFirst
+}));
 builder.Services.AddSingleton<ModelRunner>();
 var app = builder.Build();
 app.Use(async (context, next) =>

@@ -5,7 +5,9 @@ using Microsoft.IdentityModel.Tokens;
 using Microsoft.OpenApi;
 using SmartLost.BuildingBlocks.AspNetCore;
 using SmartLost.Contracts.Listings;
+using SmartLost.ListingsService.Api.Photos;
 using SmartLost.ListingsService.Application;
+using SmartLost.ListingsService.Application.Interfaces;
 using SmartLost.ListingsService.Infrastructure;
 using SmartLost.ListingsService.Infrastructure.Seeding;
 
@@ -68,6 +70,7 @@ public partial class Program
         builder.Services.AddBuildingBlocksApi();
         builder.Services.AddListingsApplication();
         builder.Services.AddListingsPersistence(builder.Configuration);
+        builder.Services.AddSingleton<ISuggestionThumbnailCache, SuggestionThumbnailCache>();
 
         configureBuilder?.Invoke(builder);
         return builder.Build();
