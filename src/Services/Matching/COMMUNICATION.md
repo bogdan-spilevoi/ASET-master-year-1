@@ -100,9 +100,9 @@ flowchart LR
     AnalysisCache -->|"8.4 Success: deserialized read-only labels, also on other replicas"| Handler
     AiDecorators -->|"7.3 Bounded call with AI timeout"| MockAi
     AiDecorators -->|"7.3.1 HTTP mode: POST image + API key via HTTPS tunnel"| Runtime["Laptop inference API"]
-    Runtime -->|"7.3.2 Run one CLI process at a time across all inference routes"| Models["DinoVision or QwenVision"]
+    Runtime -->|"7.3.2 Run two DINO slots and a shared Qwen slot for analysis and localization; DINO queue holds up to 16"| Models["DinoVision or QwenVision"]
     Models -->|"7.3.3 Vector/version or labels; failure becomes 502"| Runtime
-    Runtime -->|"7.3.4 JSON, unavailable or timeout. Return 429 if four requests already wait or queue wait reaches 30s"| AiDecorators
+    Runtime -->|"7.3.4 JSON, unavailable or timeout. Full DINO queue, 30s queue wait or busy Qwen returns 429 with Retry-After"| AiDecorators
     AiDecorators -->|"7.4 Record duration, timeout, cancellation or failure"| Profiler
     Handler -->|"7.5 Commit vector + Ready, or retry/exhausted Failed with sanitized code"| DB
     Profiler -->|"9. Warn on AI problems and slow AI calls"| Logs

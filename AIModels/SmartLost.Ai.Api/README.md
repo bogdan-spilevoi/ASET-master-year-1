@@ -1,8 +1,13 @@
 # Laptop inference API
 
-One ASP.NET Core process listens on `http://127.0.0.1:5050`. All three routes share one inference slot. Up to four more requests can wait for it in arrival order for up to 30 seconds each. The API starts reading an upload when its request acquires the slot. A client disconnect or server shutdown cancels a queued wait. Run one API instance on the laptop.
+One ASP.NET Core process listens on `http://127.0.0.1:5050`. It runs up to two DINO
+embedding requests and one Qwen request concurrently. The two Qwen routes share that slot.
+Up to 16 embedding requests can wait in arrival order for at most 30 seconds. Each request
+has a three-minute deadline that includes its wait. Run one API instance on the laptop.
 
-For a valid upload the API starts the corresponding Release CLI, reads its JSON output, waits for process exit and deletes the temporary image. Cancellation, server shutdown and a three-minute deadline measured from admission terminate an active child before the slot is released.
+The API reads an upload after admitting it, starts the corresponding Release CLI, returns
+its JSON and deletes the temporary image. Cancellation or shutdown cancels the wait or
+terminates the active child before releasing the slot.
 
 | POST route | Raw request body | Successful response |
 | --- | --- | --- |
@@ -10,7 +15,7 @@ For a valid upload the API starts the corresponding Release CLI, reads its JSON 
 | `/photo-analysis` | JPEG or PNG | Qwen JSON containing `objects` and `uncertainties` |
 | `/photo-localization?hint=blue%20bag` | Upright JPEG or PNG | Up to three validated Qwen boxes, with integer edges from 0 to 1000 |
 
-All routes require the `X-Api-Key` header and the matching `image/jpeg` or `image/png` content type. Uploads are limited to 10 MiB and 4 megapixels. A missing or incorrect key returns 401. If the queue is full or the 30-second wait expires, the API returns 429 with `Retry-After: 10`. An unsuccessful model process returns 502.
+All routes require the `X-Api-Key` header and the matching `image/jpeg` or `image/png` content type. Uploads are limited to 10 MiB and 4 megapixels. A missing or incorrect key returns 401. A full DINO queue, an expired DINO queue wait, or a busy Qwen slot returns 429 with `Retry-After: 10`. An unsuccessful model process returns 502.
 
 ## Shared API key setup on macOS and Windows
 

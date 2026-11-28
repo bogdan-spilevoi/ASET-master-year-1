@@ -1,6 +1,5 @@
 using System.Security.Cryptography;
 using System.Text;
-using System.Threading.RateLimiting;
 using SmartLost.Ai.Api;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -15,12 +14,6 @@ if (string.IsNullOrWhiteSpace(apiKey))
     throw new InvalidOperationException("Configure AiRuntime:ApiKey before starting the AI API.");
 }
 byte[] expectedKey = SHA256.HashData(Encoding.UTF8.GetBytes(apiKey));
-builder.Services.AddSingleton(_ => new ConcurrencyLimiter(new ConcurrencyLimiterOptions
-{
-    PermitLimit = 1,
-    QueueLimit = 4,
-    QueueProcessingOrder = QueueProcessingOrder.OldestFirst
-}));
 builder.Services.AddSingleton<ModelRunner>();
 var app = builder.Build();
 app.Use(async (context, next) =>
@@ -34,13 +27,13 @@ app.Use(async (context, next) =>
     await next(context);
 });
 
-app.MapPost("/embeddings", (HttpContext context, ModelRunner runner) => runner.RunAsync(context, runner.DinoPath));
-app.MapPost("/photo-analysis", (HttpContext context, ModelRunner runner) => runner.RunAsync(context, runner.QwenPath));
+app.MapPost("/embeddings", (HttpContext context, ModelRunner runner) => runner.RunDinoAsync(context));
+app.MapPost("/photo-analysis", (HttpContext context, ModelRunner runner) => runner.RunQwenAsync(context));
 app.MapPost("/photo-localization", (HttpContext context, ModelRunner runner) =>
 {
     string hint = context.Request.Query["hint"].ToString();
     return hint.Length <= 160
-        ? runner.RunAsync(context, runner.QwenPath, hint)
+        ? runner.RunQwenAsync(context, hint)
         : Task.FromResult<IResult>(Results.BadRequest("The object description must be at most 160 characters."));
 });
 app.Run();

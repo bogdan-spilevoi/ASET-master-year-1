@@ -807,7 +807,7 @@ Owners can use [the focus endpoints](src/Services/Listings/SmartLost.ListingsSer
 from drafts or suggestions. Apply Matching's migrations through `TrackFocusCapacityResponses` before rollout.
 
 The laptop API accepts authenticated `POST /embeddings`, `POST /photo-analysis` and
-`POST /photo-localization` with a raw JPEG/PNG. The routes share one inference slot and up to four requests can wait for it for up to 30 seconds. Matching uses these routes when `AiRuntime:BaseUrl` is configured. Swagger is available at `http://localhost:8081/swagger` in Development
+`POST /photo-localization` with a raw JPEG/PNG. The laptop runs up to two DINO requests and one Qwen request concurrently. Up to 16 DINO requests can wait for up to 30 seconds. Matching uses these routes when `AiRuntime:BaseUrl` is configured. Swagger is available at `http://localhost:8081/swagger` in Development
 with Compose, or at `http://localhost:5083/swagger` while `./k8s.sh ui matching` forwards the local Kubernetes Service.
 Matching also exposes health endpoints in every environment:
 
