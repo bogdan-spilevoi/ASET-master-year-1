@@ -71,6 +71,34 @@ namespace SmartLost.ListingsService.Infrastructure.Persistence.Migrations
                     b.ToTable("OutboxMessages", (string)null);
                 });
 
+            modelBuilder.Entity("SmartLost.ListingsService.Application.Dtos.SuggestionDismissal", b =>
+                {
+                    b.Property<Guid>("OwnerId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("SourceListingId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("CandidateListingId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("SourcePhotoId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("CandidatePhotoId")
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("CandidatePhotoRevision")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("SourcePhotoRevision")
+                        .HasColumnType("integer");
+
+                    b.HasKey("OwnerId", "SourceListingId", "CandidateListingId", "SourcePhotoId", "CandidatePhotoId");
+
+                    b.ToTable("SuggestionDismissals", (string)null);
+                });
+
             modelBuilder.Entity("SmartLost.ListingsService.Domain.Entities.Category", b =>
                 {
                     b.Property<Guid>("Id")

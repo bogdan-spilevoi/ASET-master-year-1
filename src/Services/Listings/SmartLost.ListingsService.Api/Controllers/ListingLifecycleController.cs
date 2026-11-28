@@ -44,12 +44,4 @@ public sealed class ListingLifecycleController(ISender sender) : ControllerBase
     {
         return this.ToActionResult(await sender.Send(new WithdrawListingCommand(id, body.ExpectedRevision), token));
     }
-
-    [HttpGet("{id:guid}/suggestions")]
-    [ProducesResponseType<ProblemDetails>(StatusCodes.Status501NotImplemented)]
-    public IActionResult Suggestions(Guid id)
-    {
-        return Problem(instance: $"/api/listings/{id:D}/suggestions", statusCode: StatusCodes.Status501NotImplemented,
-            detail: "Listing suggestions are not implemented.");
-    }
 }

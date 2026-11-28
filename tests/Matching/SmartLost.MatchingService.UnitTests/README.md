@@ -10,6 +10,9 @@ The suite covers the NMF model and the runtime Matching code. Runtime tests live
   tolerance), weighted relevance with missing evidence, thresholds and cached-vector ranking.
 - `MatchingHandlerTests`: suggestion statuses, embedding preparation success, obsolete
   and retry paths, and photo-analysis error mapping.
+- `VisualSuggestionQueryTests` and `VisualSuggestionSearchTests`: service authentication,
+  status and cursor handling, and the PostgreSQL parameter and result shape. The repository
+  test supplies a scalar-only result reader without opening a connection.
 - `PhotoAnalysisCachingTests`: real MediatR cache hits, photo-access rechecks, validation
   before reads, photo/version/content/media-type isolation, absolute expiration,
   correlation-ID reuse, retry after inference failures and immutable nested snapshots.

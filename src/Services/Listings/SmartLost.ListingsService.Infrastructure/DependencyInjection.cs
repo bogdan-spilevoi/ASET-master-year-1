@@ -19,17 +19,23 @@ public static class DependencyInjection
         services.AddListingsDatabase(configuration);
         services.AddBuildingBlocksQueryCache(configuration, "listings");
         services.AddScoped<IDraftAnalysisStore, DraftAnalysisStore>();
-        services.AddHttpClient<IMatchingAnalysisReader, Matching.MatchingAnalysisReader>(client =>
-        {
-            client.BaseAddress = new Uri(configuration["MatchingAnalysis:BaseUrl"] ?? "http://localhost:5049");
-            client.DefaultRequestHeaders.Add("X-Listings-Photo-Key", configuration["ListingsPhotos:ApiKey"]);
-            client.Timeout = TimeSpan.FromSeconds(5);
-        }).ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
+        services.AddHttpClient<IMatchingAnalysisReader, Matching.MatchingAnalysisReader>(client => ConfigureMatchingClient(client, configuration))
+            .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
+        services.AddHttpClient<IMatchingVisualReader, Matching.MatchingVisualReader>(client => ConfigureMatchingClient(client, configuration))
+            .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
         services.AddScoped<IListingLifecycleStore, ListingLifecycleStore>();
+        services.AddScoped<ISuggestionStore, SuggestionStore>();
         services.AddScoped<IDraftPhotoStore, DraftPhotoStore>();
         services.AddScoped<IListingsReadStore, ListingsReadStore>();
         services.AddScoped<ListingsDevelopmentSeeder>();
         return services;
+    }
+
+    private static void ConfigureMatchingClient(HttpClient client, IConfiguration configuration)
+    {
+        client.BaseAddress = new Uri(configuration["MatchingAnalysis:BaseUrl"] ?? "http://localhost:5049");
+        client.DefaultRequestHeaders.Add("X-Listings-Photo-Key", configuration["ListingsPhotos:ApiKey"]);
+        client.Timeout = TimeSpan.FromSeconds(5);
     }
 
     public static IServiceCollection AddListingsOutboxInspection(this IServiceCollection services, IConfiguration configuration)

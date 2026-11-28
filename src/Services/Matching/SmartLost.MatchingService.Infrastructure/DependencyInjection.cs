@@ -27,6 +27,7 @@ public static class DependencyInjection
 
         services.AddDbContext<MatchingDbContext>(options => options.UseNpgsql(connectionString));
         services.AddScoped<ISearchListingRepository, SearchListingRepository>();
+        services.AddScoped<IVisualSuggestionSearch, VisualSuggestionSearch>();
         services.AddScoped<IImageEmbeddingRepository, ImageEmbeddingRepository>();
         services.AddScoped<IEmbeddingPreparationTaskRepository, EmbeddingPreparationTaskRepository>();
         services.AddScoped<IUnitOfWork, MatchingUnitOfWork>();

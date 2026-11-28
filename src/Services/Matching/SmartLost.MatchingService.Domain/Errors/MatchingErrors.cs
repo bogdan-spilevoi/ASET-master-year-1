@@ -87,6 +87,12 @@ public static class MatchingErrors
         "matching.source_revision_newer", "Matching holds a newer source revision. Reload the listing before retrying.",
         ErrorKind.Conflict);
 
+    public static readonly Error InvalidVisualCursor = new(
+        "matching.invalid_visual_cursor", "The visual suggestions cursor is invalid.", ErrorKind.Validation, "Cursor");
+
+    public static readonly Error VisualCursorExpired = new(
+        "matching.visual_cursor_expired", "The source representation changed. Start the visual search again.", ErrorKind.Conflict);
+
     public static readonly Error InferenceUnavailable = new(
         "matching.inference_unavailable", "The local AI runtime could not complete the request.", ErrorKind.Failure);
 

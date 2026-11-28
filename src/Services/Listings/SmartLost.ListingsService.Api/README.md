@@ -55,7 +55,29 @@ Kind enables the pipeline and sets broker credentials, routing and internal serv
 5. With the same token, send `POST /api/match-decisions/{decisionId}/cancel-acceptance` to release a reservation, or `POST /api/match-decisions/{decisionId}/confirm-recovery` after the physical return. These operations take no body. Confirmation returns a recovery ID, closes Lost and credits the finder once. Found stays Open and becomes ineligible for another recovery.
 6. The owner of an Open listing can call `POST /api/listings/{id}/withdraw` with its expected revision. Withdrawal closes the listing and invalidates outstanding decisions without creating a recovery or award.
 
-`GET /api/listings/{id}/suggestions` requires a bearer token and returns **501 Not Implemented**. The manual decision endpoints accept the two listing IDs without requiring a generated suggestion.
+## Suggestions and Not my item
+
+Use the source owner's bearer token for `GET /api/listings/{id}/suggestions`. The
+response includes `sourceRevision`, `sourcePhoto`, `items`, `nextCursor`, and
+`hasUnreviewed`. Each item includes the listing ID and revision, title, current photo metadata,
+similarity and a relative `thumbnailUrl`. Fetch the thumbnail with the same bearer
+token. A withdrawn listing or stale candidate photo reference returns 404.
+
+Pages contain up to ten distinct results. Pass `nextCursor` unchanged to continue.
+Start with no cursor on a fresh visit to discover embeddings that became ready since
+the last visit. `Ready` indicates results to review, `CaughtUp` means a fresh search has
+no unreviewed results, and `EndOfResults` means a continuation has reached the end.
+`Pending` means the source projection or embedding is still being prepared.
+`Unavailable` means the source cannot participate.
+A stale cursor or source revision returns 409.
+
+To dismiss a result, send `PUT /api/listings/{id}/suggestions/{candidateId}/dismissal`
+with `sourcePhotoId`, `sourcePhotoRevision`, `candidatePhotoId`, and
+`candidatePhotoRevision` from the feed. A successful call or retry of the same
+current photo pair returns 204. The action applies to the owner and ordered pair.
+Crop refinements that retain the original photo identity preserve the dismissal.
+Replacing either original lets the owner review the pair again. Reading the feed
+leaves review history unchanged. Match decisions and recoveries use their own endpoints.
 
 ## HTTP contract
 

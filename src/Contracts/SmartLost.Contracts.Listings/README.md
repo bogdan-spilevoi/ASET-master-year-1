@@ -28,3 +28,8 @@ keys, colour, traits and location. Consumers must apply only a strictly newer se
 `BackfillMessageId` derives the stable message ID used by the Listings backfill.
 
 DraftPhotoTarget identifies one immutable Listings photo revision. DraftAnalysisRequest is the version-1 Outbox payload. DraftAnalysisDto carries independent operation states, embedding metadata and optional PhotoAnalysis suggestions shared by the service APIs.
+
+[VisualSuggestionsResponse](VisualSuggestionsResponse.cs) is the internal HTTP response from
+Matching. Ranked hits carry candidate listing and photo revisions and cosine similarity. The
+owner-facing Listings feed uses these revisions to check the authoritative listing and photo
+before displaying each hit.

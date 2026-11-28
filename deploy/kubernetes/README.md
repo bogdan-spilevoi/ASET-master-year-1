@@ -346,7 +346,11 @@ kubectl -n smartlost logs deployment/listings-outbox-worker --tail=50
 kubectl -n smartlost exec rabbitmq-0 -- rabbitmqctl list_queues -p smartlost name messages_ready messages_unacknowledged
 ```
 
-After `./k8s.sh migrate listings` applies AddListingMatchingAvailability, stage the search
+The owner suggestions feed requires the `AddSuggestionDismissals` migration from
+`./k8s.sh migrate listings`. It uses the existing private Matching service address and
+shared Listings photo-access Secret.
+
+After the same migration command applies AddListingMatchingAvailability, stage the search
 snapshots of listings published before this contract once (rerunning is safe; it stages only
 listings whose sequence changed). The command starts a second, finite process in the worker
 container, sharing its 256 MiB limit:

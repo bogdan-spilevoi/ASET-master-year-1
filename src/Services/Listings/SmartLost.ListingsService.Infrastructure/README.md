@@ -18,6 +18,10 @@ and derives it in SQL from existing decisions: listings in an Accepted decision 
 both listings of a Confirmed decision become Consumed. Its rollback drops the column. Auth user IDs are logical values: no
 Users table or cross-service foreign key is created.
 
+`AddSuggestionDismissals` stores owner reviews keyed by the ordered listing pair and their
+original photo IDs. It records the source and candidate photo revisions shown at dismissal.
+The records stay independent of match decisions and recoveries.
+
 - ListingCategory uses `(ListingId, CategoryId)` as its composite key.
 - Photo.ListingId, Recovery.MatchDecisionId and CredibilityEntry.RecoveryId are unique.
 - Listing owns Photo/assignments with cascade deletion; shared Categories and historical

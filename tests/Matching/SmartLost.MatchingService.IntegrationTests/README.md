@@ -52,6 +52,12 @@ domain and Outbox with a separate database.
   - Publishing with or without a draft vector completes independently of inference. A title edit
     reuses the vector. Draft and published work share one DINOv3 call when they overlap, and a late
     worker cannot store the replaced photo's vector. The Qwen test double throws if called.
+- `ListingsSuggestionFeedTests` calls both APIs with separate PostgreSQL databases and real
+  pgvector. It covers 20 dismissals across two pages, a lower ranked newcomer in both directions,
+  concurrent dismissal retries, authoritative filtering and refill, and stale thumbnails.
+- `VisualSuggestionTests` uses real pgvector and the Production API host to verify service-key
+  authentication, both Lost/Found date directions, compatible current photo vectors, cross-category
+  ranking, negative scores, full-precision pagination across ties, and distinct empty statuses.
 - `PhotoAnalysisRedisCacheTests` starts a disposable `redis:8.8.4-alpine` container and two
   API instances with shared fake photo reader/analyzer. No database is needed. The second
   instance returns the first instance's nested labels from Redis without calling the

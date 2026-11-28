@@ -27,8 +27,31 @@ sequenceDiagram
 ```
 
 Conflicting writes roll back. Retrying a completed confirmation returns its existing recovery.
-The authenticated suggestions route returns 501 locally. Publication and manual decisions
-do not initiate candidate searches or inference.
+## Owner suggestions and review
+
+```mermaid
+sequenceDiagram
+    actor Owner
+    participant L as Listings API
+    participant DB as Listings PostgreSQL
+    participant M as Matching internal visual search
+    Owner->>L: 1. GET suggestions with JWT and optional cursor
+    L->>DB: 2. Check source ownership, availability and current photo
+    loop While the page needs more results and the ranking has more rows
+        L->>M: 3. Request ranked IDs and revisions with the service key
+        M-->>L: 4. Return ranked batch and continuation
+        L->>DB: 5. Recheck source and batch visibility, revisions, decisions and dismissals
+    end
+    L-->>Owner: 6. Return up to ten results and feed status
+    Owner->>L: 7. Fetch a revision-specific thumbnail with JWT
+    L->>DB: 8. Recheck current photos and visibility before reading candidate bytes
+    Owner->>L: 9. PUT dismissal with the shown photo IDs and revisions
+    L->>DB: 10. Verify pair and insert owner review idempotently
+```
+
+The page reads current data on every request. Unauthorized owners cannot access the
+feed or thumbnails. A stale thumbnail returns 404. Matching errors return 503 and
+stale continuations return 409. Browsing does not write review history.
 
 ## On-demand analysis of private drafts
 

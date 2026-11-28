@@ -1,0 +1,58 @@
+using MediatR;
+using SmartLost.BuildingBlocks.Core.Results;
+using SmartLost.Contracts.Listings;
+using SmartLost.MatchingService.Application.Contracts;
+using SmartLost.MatchingService.Application.Interfaces;
+using SmartLost.MatchingService.Domain.Errors;
+
+namespace SmartLost.MatchingService.Application.Queries.GetVisualSuggestions;
+
+public sealed class GetVisualSuggestionsQueryHandler(IVisualSuggestionSearch search)
+    : IRequestHandler<GetVisualSuggestionsQuery, Result<VisualSuggestionsResponse>>
+{
+    public async Task<Result<VisualSuggestionsResponse>> Handle(GetVisualSuggestionsQuery request, CancellationToken cancellationToken)
+    {
+        VisualSearchCursor? cursor = null;
+        if (request.Cursor is not null && !VisualSearchCursor.TryDecode(request.Cursor, out cursor))
+        {
+            return Result<VisualSuggestionsResponse>.Failure(MatchingErrors.InvalidVisualCursor);
+        }
+
+        VisualSearchPage page = await search.SearchAsync(request.ListingId, request.ExpectedSourceRevision,
+            request.PageSize, cursor, cancellationToken);
+        if (page.SourceRevision > request.ExpectedSourceRevision)
+        {
+            return Result<VisualSuggestionsResponse>.Failure(MatchingErrors.SourceRevisionNewer);
+        }
+
+        if (cursor is not null && (page.SourceEmbeddingId != cursor.SourceEmbeddingId ||
+            request.ExpectedSourceRevision != cursor.SourceRevision || page.SourceRevision != cursor.SourceRevision || !page.Eligible))
+        {
+            return Result<VisualSuggestionsResponse>.Failure(MatchingErrors.VisualCursorExpired);
+        }
+
+        VisualSuggestionStatus status = page switch
+        {
+            { SourceRevision: null } => VisualSuggestionStatus.Pending,
+            _ when page.SourceRevision < request.ExpectedSourceRevision => VisualSuggestionStatus.Pending,
+            { Eligible: false } or { SourcePhotoId: null } => VisualSuggestionStatus.Unavailable,
+            { SourceEmbeddingId: null } => VisualSuggestionStatus.Pending,
+            _ => VisualSuggestionStatus.Ready
+        };
+
+        VisualSuggestion[] suggestions = status == VisualSuggestionStatus.Ready
+            ? [.. page.Hits.Take(request.PageSize).Select(hit =>
+                new VisualSuggestion(hit.ListingId, hit.ListingRevision, hit.PhotoId, hit.PhotoRevision, 1d - hit.Distance))]
+            : [];
+        string? nextCursor = null;
+        if (status == VisualSuggestionStatus.Ready && page.Hits.Count > request.PageSize)
+        {
+            VisualSearchHit last = page.Hits[request.PageSize - 1];
+            nextCursor = new VisualSearchCursor(page.SourceEmbeddingId!.Value, request.ExpectedSourceRevision,
+                last.Distance, last.ListingId).Encode();
+        }
+
+        return Result<VisualSuggestionsResponse>.Success(new VisualSuggestionsResponse(status, request.ListingId,
+            page.SourceRevision, page.SourcePhotoId, page.SourcePhotoRevision, suggestions, nextCursor));
+    }
+}

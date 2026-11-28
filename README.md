@@ -676,8 +676,9 @@ AddListingsOutbox adds the Outbox table. AddListingMatchingAvailability adds
 `Listings.MatchingAvailability` and derives Reserved/Consumed from existing Accepted/Confirmed
 decisions with hand-written SQL in the migration. Migrations do not backfill historical
 messages; run the worker's Backfill mode once after deploying this change. The worker supports
-Inspect, broker-confirmed RabbitMQ Publish and Backfill modes. Suggestion ranking remains future
-work. Listings commits draft publication, decisions and recovery through its transactional commands.
+Inspect, broker-confirmed RabbitMQ Publish and Backfill modes. AddSuggestionDismissals creates
+owner-scoped photo review records. Listings commits draft publication, decisions and recovery
+through its transactional commands.
 
 `SmartLost.MatchingService.Api` owns the separate `matchingservice` PostgreSQL database
 (connection string `MatchingDatabase`). It is reachable only from Matching. Its
@@ -768,7 +769,9 @@ Listings exposes draft uploads and public reads.
 | POST | `/api/listings/{id}/withdraw` | Owner closes an Open listing without a recovery award. |
 | POST | `/api/listings/{lostId}/match-decisions` | Lost owner accepts or rejects a manually identified Found listing at the reviewed revisions. |
 | POST | `/api/match-decisions/{id}/cancel-acceptance` or `/api/match-decisions/{id}/confirm-recovery` | Release the reservation or record the recovery and one finder award. [Swagger walkthrough](src/Services/Listings/SmartLost.ListingsService.Api/README.md#publish-and-recover-from-swagger) |
-| GET | `/api/listings/{id}/suggestions` | Authenticated placeholder, responds 501. |
+| GET | `/api/listings/{id}/suggestions` | Owner's ranked feed, up to 10 unreviewed results per page |
+| PUT | `/api/listings/{id}/suggestions/{candidateId}/dismissal` | Owner's idempotent “Not my item” action for the displayed photo pair |
+| GET | `/api/listings/{id}/suggestions/{candidateId}/thumbnail` | Owner's thumbnail read for a current, visible photo revision |
 | GET | `/api/listings/{id:guid}` | Open listing details and safe optional photo metadata; hidden/missing records return 404 |
 
 `pageIndex` defaults to 0 and `pageSize` to 10 (1..100); optional `type=Lost`/`Found`
@@ -785,9 +788,14 @@ Development and have no service authentication. They are not the final Listings-
 | `POST` | `/api/matching/demo/seed` | Deletes all Matching rows and seeds the fixed demo scenario |
 | `POST` | `/api/matching/demo/listings/{listingId}/embedding/process` | Processes the embedding task of a listing's current photo |
 | `POST` | `/api/matching/embedding-tasks/{taskId}/process` | Processes one embedding preparation task |
-| `POST` | `/api/matching/suggestions` | Ranked suggestion pool or Pending/Unavailable status |
+| `POST` | `/api/matching/suggestions` | Development hybrid-ranked suggestion pool or Pending/Unavailable status |
 | `POST` | `/api/matching/photo-analysis` | Qwen labels for a test photo (mock by default) |
 | `GET` | `/api/matching/demo/logs?count=10` | Last Matching log entries (in-memory, newest first) |
+
+Trusted services can call `GET /internal/matching/listings/{listingId}/visual-suggestions`
+with `X-Listings-Photo-Key` and an expected source revision. It returns a paginated pgvector
+ranking with similarity scores and listing/photo revisions. Listings calls it for the
+owner's suggestions feed and rechecks the ranked results against its own database. [Internal request and response contract](src/Services/Matching/README.md#internal-visual-suggestions)
 
 The laptop API accepts authenticated `POST /embeddings` and `POST /photo-analysis` with a raw JPEG/PNG. Matching uses these routes when `AiRuntime:BaseUrl` is configured. Swagger is available at `http://localhost:8081/swagger` in Development
 with Compose, or at `http://localhost:5083/swagger` while `./k8s.sh ui matching` forwards the local Kubernetes Service.

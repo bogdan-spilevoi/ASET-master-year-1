@@ -14,7 +14,8 @@ retains generated ModelElements, metamodel metadata and XMI samples.
 
 [Infrastructure](SmartLost.ListingsService.Infrastructure/README.md) now implements
 ListingsDbContext, entity configurations, a design-time factory, scoped DI registration
-and the InitialCreate, AddListingsOutbox, AddPhotoPayloads and AddListingMatchingAvailability migrations. [Root Compose](../../../docker-compose.yml) manages
+and the InitialCreate, AddListingsOutbox, AddPhotoPayloads, AddListingMatchingAvailability
+and AddSuggestionDismissals migrations. [Root Compose](../../../docker-compose.yml) manages
 its local PostgreSQL container alongside the Auth and Matching databases. The executable [API](SmartLost.ListingsService.Api/README.md)
 now exposes public category/listing/detail reads through [Application CQRS](SmartLost.ListingsService.Application/README.md).
 Its [Dockerfile](SmartLost.ListingsService.Api/Dockerfile) and the root Compose file
@@ -62,8 +63,9 @@ Withdrawal invalidates outstanding decisions. The unit of work saves domain chan
 Outbox messages together. Every change sequence of a published listing stages a version-1
 search snapshot for Matching's projection, including reservation, release, withdrawal and
 recovery of each affected listing; drafts stage none. Matching also receives explicit draft
-analysis requests. The suggestions
-route is a 501 placeholder until candidate comparison is implemented.
+analysis requests. The owner-only suggestions feed uses Matching for rank and Listings for
+visibility, current revisions and review history. Apply `AddSuggestionDismissals` before using
+the feed. [Listings API contract](SmartLost.ListingsService.Api/README.md#suggestions-and-not-my-item)
 
 ## Development
 

@@ -8,8 +8,8 @@ demo requests have no authorization attributes: their routes remain Development-
 and suggestion eligibility is reevaluated on every request. Only the input-only
 AnalyzePhotoContentQuery is cacheable; the outer AnalyzeListingPhotoQuery reads the
 permitted photo on every request before dispatching it. Profiling remains active.
-Matching Domain uses `ListingType` from the shared [Listings contract](../../Contracts/SmartLost.Contracts.Listings/README.md);
-there is no runtime Listings-to-Matching synchronization yet.
+Matching Domain uses `ListingType` from the shared [Listings contract](../../Contracts/SmartLost.Contracts.Listings/README.md).
+Matching consumes published listing snapshots through RabbitMQ when the consumer is enabled.
 
 ## Current state
 
@@ -33,7 +33,6 @@ objects. Runtime layers do not reference Modeling.
 
 Rules that are not yet implemented:
 
-- revision-specific pair rejections
 - category synonym normalization (D01)
 
 The ranking weights and threshold in `RankingPolicy.Baseline` are an uncalibrated
@@ -133,11 +132,37 @@ is `"Vector"::vector <=> @query::real[]::vector`. The migration also runs `REIND
 on the five Matching tables (including `__EFMigrationsHistory`): text indexes built by the
 former Alpine (musl) image are misordered under the Debian (glibc) collation, and without the
 rebuild an existing embedding is no longer found by its photo/model index. Its `Down` drops the
-extension without `CASCADE` and keeps the vectors. Current suggestion ranking still reads
-vectors into memory; no runtime query uses pgvector yet.
+extension without `CASCADE` and keeps the vectors. Visual search ranks inside PostgreSQL.
+The development hybrid demo reads vectors for its in-process scoring.
 
 There are no foreign keys to Listings or Auth. Photo access goes through Listings using the
 `IListingPhotoReader` port.
+
+### Internal visual suggestions
+
+`GET /internal/matching/listings/{listingId}/visual-suggestions?expectedSourceRevision=3&pageSize=20`
+requires the `X-Listings-Photo-Key` service key configured as `ListingsPhotos:ApiKey`. It is
+available outside Development and excluded from OpenAPI. The page size defaults to 20 (1–100).
+Pass the returned `nextCursor` as `cursor` on subsequent requests with the same listing and
+revision. A malformed cursor returns 400. A newer source revision or a stale or mismatched
+source cursor returns 409.
+
+PostgreSQL compares only current photos in the configured model and preprocessing version,
+with equal dimensions. Candidates must be eligible, opposite-type and from other authors.
+The actual Found date can precede the Lost date by at most one day by default. Category,
+colour, location and Qwen labels do not affect ranking. Results include listing and photo
+IDs and revisions and cosine similarity (`1 - distance`). The cursor uses the full PostgreSQL
+distance and listing UUID to resume after the last result.
+
+| Status | Meaning |
+| --- | --- |
+| Pending | The requested projection is missing or behind, or the eligible current photo lacks its embedding |
+| Unavailable | The current listing is ineligible or has no photo |
+| Ready | The source embedding is available. The result page may be empty |
+
+Candidates with pending embeddings are skipped and can appear on a fresh search once
+embedded. The Listings owner feed applies authoritative visibility, pair decisions and personal dismissals. Each page reads the current projection and embeddings. The development
+`POST /api/matching/suggestions` route continues to use hybrid ranking.
 
 ### Listing snapshot projection
 

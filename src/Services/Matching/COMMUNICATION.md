@@ -231,9 +231,32 @@ Arrow 1.2 rebuilds text indexes written by the former `postgres:16-alpine` (musl
 They are misordered under glibc collation, and an existing embedding cannot be found by its
 photo/model index until they are rebuilt. A missing superuser privilege for arrow 1.1
 fails the whole migration (arrow 2) without partial changes. Until the migration is applied,
-readiness returns 503. Current suggestion ranking still loads vectors into memory (arrow 6.2.1
-above). The pgvector cast `"Vector"::vector <=> @query::real[]::vector` is exercised only by
-the integration tests so far. Auth and Listings databases are separate and have no pgvector.
+readiness returns 503. The development hybrid ranking loads vectors into memory (arrow 6.2.1
+above). Internal visual ranking uses pgvector. Auth and Listings databases are separate and
+have no pgvector.
+
+## Internal visual suggestions
+
+```mermaid
+sequenceDiagram
+    participant C as Trusted service caller
+    participant A as Matching internal API
+    participant Q as GetVisualSuggestions query
+    participant DB as Matching PostgreSQL and pgvector
+    C->>A: 1. GET visual suggestions with service key, revision and optional cursor
+    A->>A: 2. Verify X-Listings-Photo-Key
+    A->>Q: 3. Validate page request and read source with ranked candidates
+    Q->>DB: 4. Join current photo vectors, apply eligibility and date filters, order by distance and UUID
+    DB-->>Q: 5. Source metadata, ranked revisions and full-precision distances
+    Q-->>A: 6. Pending, Unavailable or Ready page with similarity and optional next cursor
+    A-->>C: 7. Return the status and page
+```
+
+A missing or incorrect key returns 401 before dispatch. Invalid input returns 400. A newer
+projected revision or a cursor bound to a different source returns 409. Sources awaiting a
+vector return Pending. Candidates awaiting vectors are omitted until a fresh search can
+read their ready embeddings. Listings calls the route from its owner feed and rechecks each
+batch against its own state. Matching reads only its own database for this query.
 
 ## Local Kubernetes alternative
 
@@ -294,31 +317,11 @@ has no NodePort or Kind host mapping. Its test endpoints do not call Listings.
 The NMF model tests are unchanged. They construct generated model objects and
 round-trip them through temporary XMI files. Runtime code does not reference Modeling.
 
-## Planned interactions — not implemented
+## Data ownership
 
-Every arrow is dashed to mark design intent. These are not existing calls or route names.
-
-```mermaid
-flowchart LR
-    Listings["Future Listings service"]
-    Matching["Matching API with service authentication"]
-    Worker["Future Matching preparation job"]
-    DB[("matchingservice PostgreSQL")]
-    Tunnel["Configured HTTPS tunnel"]
-    AI["Laptop Qwen / DINOv3 HTTP runtime"]
-
-    Listings -.->|"1. Authenticated internal suggestion/analysis request"| Matching
-    Worker -.->|"3. Claim due tasks; retry expired leases"| DB
-    Matching -.->|"4. Rank compatible embeddings by SQL cosine distance on Vector::vector, then candidate listing ID"| DB
-    Worker -.->|"3.1 Obtain authorized photo (real IListingPhotoReader)"| Listings
-    Worker -.->|"3.2 Real AI adapter request"| Tunnel
-    Tunnel -.->|"3.3 Forward to local runtime"| AI
-    AI -.->|"3.4 Vector or labels"| Worker
-```
-
-Matching will own only derived search data and model evidence. It will obtain photos
-through Listings and will not read Auth/Listings databases directly. Pair rejections and
-category synonym normalization are not implemented.
+Matching owns the search projection and model evidence in its own database. Its workers
+read authorized photo revisions through Listings. Listings owns review history and applies
+current reservations, recoveries and revision-specific pair rejections to each ranked batch.
 
 ## Source references
 
