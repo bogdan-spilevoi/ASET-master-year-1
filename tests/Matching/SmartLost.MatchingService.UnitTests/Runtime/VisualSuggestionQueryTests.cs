@@ -51,8 +51,8 @@ public sealed class VisualSuggestionQueryTests
         IVisualSuggestionSearch search = Substitute.For<IVisualSuggestionSearch>();
         var returned = new VisualSearchHit(Guid.NewGuid(), 5, Guid.NewGuid(), 7, 1.000000001);
         var lookahead = new VisualSearchHit(Guid.NewGuid(), 4, Guid.NewGuid(), 9, 1.01);
-        var firstPage = new VisualSearchPage(2, true, _photoId, 3, _embeddingId, [returned, lookahead]);
-        var cursor = new VisualSearchCursor(_embeddingId, 2, returned.Distance, returned.ListingId);
+        var firstPage = new VisualSearchPage(2, true, _photoId, 3, _embeddingId, [returned, lookahead], CategoryStamp: _photoId);
+        var cursor = new VisualSearchCursor(_embeddingId, 2, returned.Distance, returned.ListingId, CategoryStamp: _photoId);
         search.SearchAsync(_sourceId, 2, 1, null, CancellationToken.None).Returns(firstPage);
         search.SearchAsync(_sourceId, 2, 1, cursor, CancellationToken.None).Returns(firstPage with
         {

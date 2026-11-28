@@ -136,6 +136,12 @@ namespace SmartLost.MatchingService.Infrastructure.Persistence.Migrations
                     b.Property<Guid>("AuthorId")
                         .HasColumnType("uuid");
 
+                    b.Property<string[]>("CanonicalCategoryKeys")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("text[]")
+                        .HasDefaultValueSql("ARRAY[]::text[]");
+
                     b.Property<string[]>("CategoryKeys")
                         .IsRequired()
                         .HasColumnType("text[]");
@@ -183,6 +189,11 @@ namespace SmartLost.MatchingService.Infrastructure.Persistence.Migrations
                         .HasColumnType("character varying(10)");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("CanonicalCategoryKeys")
+                        .HasFilter("\"Eligible\"");
+
+                    NpgsqlIndexBuilderExtensions.HasMethod(b.HasIndex("CanonicalCategoryKeys"), "gin");
 
                     b.HasIndex("Type", "Eligible");
 
@@ -236,6 +247,9 @@ namespace SmartLost.MatchingService.Infrastructure.Persistence.Migrations
                         .HasColumnType("jsonb");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("ListingId", "PhotoId", "PhotoRevision", "Kind")
+                        .HasDatabaseName("IX_PhotoAnalyses_Target");
 
                     b.HasIndex("State", "AvailableAt");
 

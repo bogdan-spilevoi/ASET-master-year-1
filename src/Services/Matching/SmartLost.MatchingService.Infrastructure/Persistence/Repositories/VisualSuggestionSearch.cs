@@ -30,7 +30,8 @@ public sealed class VisualSuggestionSearch(MatchingDbContext context, MatchingOp
                     AND crop."PhotoId" = full_photo."PhotoId" AND crop."PhotoRevision" = full_photo."PhotoRevision")
         ), source AS (
             SELECT l."Id", l."SourceRevision", l."Type", l."AuthorId", l."OccurredOn", l."Eligible",
-                l."CurrentPhotoId", l."CurrentPhotoRevision", e."Id" AS "EmbeddingId",
+                l."CurrentPhotoId", l."CurrentPhotoRevision", l."CanonicalCategoryKeys",
+                md5(l."CanonicalCategoryKeys"::text)::uuid AS "CategoryStamp", e."Id" AS "EmbeddingId",
                 e."Vector", e."ModelVersion", e."PreprocessingVersion",
                 e."Id" IS NULL AND EXISTS (
                     SELECT 1 FROM "EmbeddingPreparationTasks" t
@@ -44,6 +45,18 @@ public sealed class VisualSuggestionSearch(MatchingDbContext context, MatchingOp
                 AND e."ModelVersion" = @model
                 AND e."PreprocessingVersion" = @preprocessing
             WHERE l."Id" = @listing_id
+        ), candidate_pool AS MATERIALIZED (
+            SELECT candidate."Id", candidate."SourceRevision", candidate."CurrentPhotoId", candidate."CurrentPhotoRevision"
+            FROM source s
+            JOIN "SearchListings" candidate ON candidate."Eligible" AND candidate."AuthorId" <> s."AuthorId"
+                AND candidate."Type" = CASE WHEN s."Type" = 'Lost' THEN 'Found' ELSE 'Lost' END
+                AND candidate."CanonicalCategoryKeys" && s."CanonicalCategoryKeys"
+            WHERE s."Eligible" AND s."SourceRevision" = @source_revision AND s."EmbeddingId" IS NOT NULL
+                AND (NOT @has_cursor OR (s."EmbeddingId" = @cursor_embedding
+                    AND s."SourceRevision" = @cursor_revision AND s."CategoryStamp" = @cursor_category))
+                AND CASE WHEN s."Type" = 'Lost'
+                    THEN candidate."OccurredOn" - s."OccurredOn"
+                    ELSE s."OccurredOn" - candidate."OccurredOn" END >= @minimum_date_difference
         )
         """;
     private const string Distances = """
@@ -53,17 +66,14 @@ public sealed class VisualSuggestionSearch(MatchingDbContext context, MatchingOp
                 CASE WHEN cardinality(e."Vector") = cardinality(s."Vector")
                     THEN e."Vector"::vector <=> s."Vector"::vector END AS "Distance"
             FROM source s
-            JOIN "SearchListings" candidate ON candidate."Eligible" AND candidate."AuthorId" <> s."AuthorId"
-                AND candidate."Type" = CASE WHEN s."Type" = 'Lost' THEN 'Found' ELSE 'Lost' END
-            JOIN representations e ON e."ListingId" = candidate."Id"
-                AND e."PhotoId" = candidate."CurrentPhotoId" AND e."PhotoRevision" = candidate."CurrentPhotoRevision"
-                AND e."ModelVersion" = s."ModelVersion" AND e."PreprocessingVersion" = s."PreprocessingVersion"
-            WHERE s."Eligible" AND s."SourceRevision" = @source_revision AND s."EmbeddingId" IS NOT NULL
-                AND (NOT @has_cursor OR (s."EmbeddingId" = @cursor_embedding
-                    AND s."SourceRevision" = @cursor_revision))
-                AND CASE WHEN s."Type" = 'Lost'
-                    THEN candidate."OccurredOn" - s."OccurredOn"
-                    ELSE s."OccurredOn" - candidate."OccurredOn" END >= @minimum_date_difference
+            CROSS JOIN candidate_pool candidate
+            CROSS JOIN LATERAL (
+                SELECT e."Vector" FROM representations e
+                WHERE e."ListingId" = candidate."Id" AND e."PhotoId" = candidate."CurrentPhotoId"
+                    AND e."PhotoRevision" = candidate."CurrentPhotoRevision"
+                    AND e."ModelVersion" = s."ModelVersion" AND e."PreprocessingVersion" = s."PreprocessingVersion"
+                LIMIT 1
+            ) e
         )
         """;
     private const string VisualOnly = Sources + ", distances AS " + Distances + """
@@ -78,7 +88,7 @@ public sealed class VisualSuggestionSearch(MatchingDbContext context, MatchingOp
             ORDER BY "RankDistance", "ListingId"
             LIMIT @page_limit
         )
-        SELECT s."SourceRevision", s."Eligible", s."CurrentPhotoId", s."CurrentPhotoRevision", s."EmbeddingId", s."PreparationFailed",
+        SELECT s."SourceRevision", s."Eligible", s."CurrentPhotoId", s."CurrentPhotoRevision", s."EmbeddingId", s."PreparationFailed", s."CategoryStamp",
             p."ListingId", p."ListingRevision", p."PhotoId", p."PhotoRevision", p."Distance", p."RankDistance"
         FROM (VALUES (1)) AS seed(n)
         LEFT JOIN source s ON TRUE
@@ -99,6 +109,7 @@ public sealed class VisualSuggestionSearch(MatchingDbContext context, MatchingOp
             new NpgsqlParameter<int>("source_revision", expectedSourceRevision),
             new NpgsqlParameter<bool>("has_cursor", cursor is not null),
             new NpgsqlParameter<Guid>("cursor_embedding", cursor?.SourceEmbeddingId ?? Guid.Empty),
+            new NpgsqlParameter<Guid>("cursor_category", cursor?.CategoryStamp ?? Guid.Empty),
             new NpgsqlParameter<int>("cursor_revision", cursor?.SourceRevision ?? 0),
             new NpgsqlParameter<int>("minimum_date_difference", -options.FoundBeforeLostToleranceDays),
             new NpgsqlParameter<double>("cursor_distance", cursor?.Distance ?? 0d),
@@ -113,7 +124,7 @@ public sealed class VisualSuggestionSearch(MatchingDbContext context, MatchingOp
             {
                 RankDistance = row.RankDistance!.Value
             })],
-            source.PreparationFailed.GetValueOrDefault());
+            source.PreparationFailed.GetValueOrDefault(), source.CategoryStamp);
     }
 
     private sealed class SearchRow
@@ -134,6 +145,11 @@ public sealed class VisualSuggestionSearch(MatchingDbContext context, MatchingOp
         }
 
         public int? CurrentPhotoRevision
+        {
+            get; init;
+        }
+
+        public Guid? CategoryStamp
         {
             get; init;
         }

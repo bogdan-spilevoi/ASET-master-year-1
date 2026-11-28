@@ -83,7 +83,7 @@ public sealed partial class ListingsSuggestionFeedTests
         await using ListingsDbContext db = system.ListingsDb();
         var category = Category.Create("bag");
         Listing source = Add(db, ListingType.Lost, category, "Source");
-        Listing[] candidates = [.. Enumerable.Range(0, 10).Select(i => Add(db, ListingType.Found, category, "Thumbnail " + i))];
+        Listing[] candidates = [.. Enumerable.Range(0, 3).Select(i => Add(db, ListingType.Found, category, "Thumbnail " + i))];
         await db.SaveChangesAsync();
         await system.ProjectAsync(source, [1f, 0f]);
         foreach (Listing candidate in candidates)
@@ -96,7 +96,7 @@ public sealed partial class ListingsSuggestionFeedTests
         metrics.Commands.Clear();
         long start = Stopwatch.GetTimestamp();
         SuggestionFeedDto page = await ReadAsync(owner, source.Id);
-        Assert.Equal(10, page.Items.Count);
+        Assert.Equal(3, page.Items.Count);
         ReportCommands("thumbnail-feed", start, metrics);
         foreach (string phase in new[] { "cold", "warm" })
         {
@@ -113,8 +113,8 @@ public sealed partial class ListingsSuggestionFeedTests
 
             int access = metrics.Commands.Count(command => command.Sql.Contains("SuggestionThumbnailAccess", StringComparison.Ordinal));
             int originals = metrics.Commands.Count(command => command.Sql.Contains("\"Bytes\"", StringComparison.Ordinal));
-            Assert.Equal(10, access);
-            Assert.Equal(phase == "cold" ? 10 : 0, originals);
+            Assert.Equal(3, access);
+            Assert.Equal(phase == "cold" ? 3 : 0, originals);
             Console.WriteLine(FormattableString.Invariant(
                 $"AUDIT thumbnails {phase} | requests {times.Count} | HTTP p50/p95 {Stats(times)} | access {access} | original {originals} | DB {metrics.Commands.Sum(command => command.Milliseconds):F2}ms"));
         }

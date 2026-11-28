@@ -30,6 +30,7 @@ public sealed class VisualSuggestionSearchTests
         rows.Columns.Add("Distance", typeof(double));
         rows.Columns.Add("RankDistance", typeof(double));
         rows.Columns.Add("PreparationFailed", typeof(bool));
+        rows.Columns.Add("CategoryStamp", typeof(Guid));
         var cursor = new VisualSearchCursor(Guid.NewGuid(), 3, 0.12345678901234567, Guid.NewGuid());
         var listing = Guid.NewGuid();
         var sourcePhoto = Guid.NewGuid();

@@ -144,6 +144,10 @@ accuracy remain unverified.
 
 ## Repeat in Swagger
 
+The current owner feed returns up to three same-category results per page. The earlier
+journey measurements above used ten-result pages. See the
+[category-first evaluation](MATCHING_CATEGORY_EVALUATION.md) for the current behavior.
+
 1. Start the [local Kind environment](../deploy/kubernetes/README.md). Apply the
    current Listings and Matching migrations and check that Matching consumes
    listing snapshots. Configure the AI runtime for live embeddings. The tests

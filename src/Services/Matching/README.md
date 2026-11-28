@@ -151,14 +151,30 @@ source cursor returns 409.
 
 PostgreSQL compares only current photos in the configured model and preprocessing version,
 with equal dimensions. Candidates must be eligible, opposite-type and from other authors.
-The actual Found date can precede the Lost date by at most one day by default. Category,
-colour and location do not affect ranking. Results include listing and photo IDs and
+The actual Found date can precede the Lost date by at most one day by default. Candidates
+must share a canonical category with the source. PostgreSQL can use the eligible-row GIN
+index for category overlap. Colour and location contribute zero to the score. Results include listing and photo IDs and
 revisions and raw cosine similarity (`1 - distance`). The cursor carries the full PostgreSQL
 ordering key and listing UUID.
 
-#### Optional label tie-breaker
+#### Category assignment and hybrid ranking
 
-`Matching:VisualLabelMaximumBonus` accepts values from 0 to 0.05 and defaults to 0.
+The Listings Outbox already supplies the normalized catalog keys. Matching preserves
+specific owner-confirmed keys and normalizes known synonyms such as coffee mug and mug.
+When only broad keys are present, a reliable one-object Qwen result can refine them through a
+fixed vocabulary. Unknown or ambiguous results leave the confirmed keys in place. Empty
+catalog keys give an empty result pool. A photo belongs to its listing's current projection.
+Photo replacements and late labels are matched by the exact original photo ID and revision.
+The snapshot upsert and traits completion serialize on a transaction lock keyed by listing ID
+to protect the first-publication race.
+
+`CanonicalPhotoCategories` populates existing keys in ID batches and adds the GIN and traits
+target indexes. The analysis worker stages older published photos in batches of 100, using the
+same deterministic request IDs as draft traits. A publication stages missing traits alongside
+embedding work. Existing traits, embeddings and attempt states are reused. Inference failures
+do not block publication or browsing.
+
+`Matching:VisualLabelMaximumBonus` accepts values from 0 to 0.05 and defaults to 0.02.
 Set `Matching__VisualLabelMaximumBonus=0.02` in the Matching API process environment for
 a trial, or set the JSON value in Matching appsettings. For local Kind, set the value in
 [the Matching ConfigMap](../../../deploy/kubernetes/base/matching/configmap.yaml) and run
@@ -172,12 +188,12 @@ text earns the full bonus. Shared distinctive marking phrases earn half. The rul
 case and whitespace, deduplicates observations and takes only the strongest evidence. Broad
 category, type and colour alone contribute zero. Missing evidence contributes zero.
 
-PostgreSQL ranks by cosine distance minus the bonus and then by listing UUID. Displayed
-similarity stays raw. A visual lead greater than the cap cannot be overturned. Visual-only
-cursors still work at cap 0. Label-assisted cursors bind the rule version and configured cap.
-A continuation for a different cap returns 409. Start again without a cursor. Paging reflects
-current stored data, including saved labels that may become ready between requests. Browsing
-makes zero inference calls. [Evaluation and query-plan comparison](../../../docs/MATCHING_LABEL_EVALUATION.md)
+PostgreSQL filters by category before evaluating distance, then reads traits only
+for the source and candidates inside the maximum possible bonus margin. It orders by
+distance minus the bonus and then the listing UUID. Displayed similarity stays raw.
+Category-aware cursors bind the source category keys, source representation and cap.
+Older cursors and mismatches return 409. Start a fresh read without a cursor.
+Browsing makes zero inference calls. [Category and ranking evaluation](../../../docs/MATCHING_CATEGORY_EVALUATION.md)
 
 | Status | Meaning |
 | --- | --- |
@@ -423,7 +439,7 @@ connections continue using `matching-db:5432`; existing local settings must use 
 
 ## Owner-confirmed photo focus
 
-Apply the `AddPhotoFocus` and `TrackFocusCapacityResponses` migrations before deploying Matching.
+Apply migrations through `CanonicalPhotoCategories` before deploying Matching.
 Focus jobs defer HTTP 429 using Retry-After or bounded backoff without spending a failure attempt. The service stores
 localization and crop jobs in `PhotoFocusJobs` and keeps the selected and active crop
 IDs for each original revision in `PhotoFocusSelections`. The worker starts when the

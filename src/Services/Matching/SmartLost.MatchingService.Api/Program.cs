@@ -20,7 +20,7 @@ MatchingProfilingOptions profiling = builder.Configuration.GetSection("Matching:
     ?? new MatchingProfilingOptions();
 var matching = new MatchingOptions
 {
-    VisualLabelMaximumBonus = builder.Configuration.GetValue<double>("Matching:VisualLabelMaximumBonus")
+    VisualLabelMaximumBonus = builder.Configuration.GetValue("Matching:VisualLabelMaximumBonus", 0.02d)
 };
 if (!string.IsNullOrWhiteSpace(builder.Configuration["AiRuntime:BaseUrl"]))
 {

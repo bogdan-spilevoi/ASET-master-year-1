@@ -1,4 +1,6 @@
-# Published suggestions performance
+# Historical published suggestions performance
+
+The [category-first evaluation](MATCHING_CATEGORY_EVALUATION.md) reports the current three-result feed and query plan.
 
 ## Reproduce locally
 

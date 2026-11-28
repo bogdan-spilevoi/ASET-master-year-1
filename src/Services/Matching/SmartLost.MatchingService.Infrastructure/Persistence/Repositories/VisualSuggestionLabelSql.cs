@@ -4,15 +4,33 @@ internal static class VisualSuggestionLabelSql
 {
     // Only full photos with one confidently identified object can borrow draft traits.
     // A current active crop has no attributable trait result in the existing pipeline.
+    // A visual anchor is guaranteed to clear the previous cursor even with the largest bonus.
+    // The last of a full page of anchors supplies an inclusive upper bound on every potential winner.
     // The full join permits a hash or merge even when the vector join estimates one row.
     // The materialized page input keeps that plan; the page filters out rows without a distance.
     internal const string Ranking = """
-        , trait_results AS NOT MATERIALIZED (
+        , anchors AS MATERIALIZED (
+            SELECT d."Distance"
+            FROM distances d
+            WHERE d."Distance" IS NOT NULL AND (NOT @has_cursor OR d."Distance" - @label_bonus > @cursor_distance)
+            ORDER BY d."Distance", d."ListingId"
+            LIMIT @page_limit
+        ), bound AS (
+            SELECT CASE WHEN count(*) = @page_limit THEN max("Distance") END AS cutoff FROM anchors
+        ), shortlist AS MATERIALIZED (
+            SELECT d.* FROM distances d CROSS JOIN bound
+            WHERE d."Distance" IS NOT NULL AND (NOT @has_cursor OR d."Distance" >= @cursor_distance)
+                AND (bound.cutoff IS NULL OR d."Distance" - @label_bonus <= bound.cutoff)
+        ), label_targets AS MATERIALIZED (
+            SELECT "ListingId", "PhotoId", "PhotoRevision" FROM shortlist
+            UNION ALL
+            SELECT "Id", "CurrentPhotoId", "CurrentPhotoRevision" FROM source
+        ), trait_results AS NOT MATERIALIZED (
             SELECT a."ListingId", a."PhotoId", a."PhotoRevision", a."SuggestionsJson",
                 count(*) OVER (PARTITION BY a."ListingId", a."PhotoId", a."PhotoRevision") AS copies
-            FROM "PhotoAnalyses" a
-            JOIN "SearchListings" l ON l."Id" = a."ListingId" AND l."Eligible"
-                AND l."CurrentPhotoId" = a."PhotoId" AND l."CurrentPhotoRevision" = a."PhotoRevision"
+            FROM label_targets target
+            JOIN "PhotoAnalyses" a ON a."ListingId" = target."ListingId"
+                AND a."PhotoId" = target."PhotoId" AND a."PhotoRevision" = target."PhotoRevision"
             WHERE a."Kind" = @trait_kind AND a."State" = 'Ready' AND a."ErrorCode" IS NULL
                 AND a."ModelVersion" = 'qwen3-vl-4b-instruct:image-labels-v1'
                 AND NOT EXISTS (
@@ -58,7 +76,7 @@ internal static class VisualSuggestionLabelSql
                     OR candidate_labels.markings && source_labels.markings)
         ), ranked AS MATERIALIZED (
             SELECT d.*, d."Distance" - coalesce(b.bonus, 0) AS "RankDistance"
-            FROM distances d
+            FROM shortlist d
             FULL JOIN bonuses b ON b."ListingId" = d."ListingId"
         )
         """;

@@ -5,18 +5,26 @@ using Microsoft.Extensions.Logging;
 
 namespace SmartLost.MatchingService.Infrastructure.Analysis;
 
-public sealed class DraftAnalysisWorker(IServiceScopeFactory scopes, ILogger<DraftAnalysisWorker> logger) : BackgroundService
+public sealed class DraftAnalysisWorker(IServiceScopeFactory scopes, TimeProvider clock, ILogger<DraftAnalysisWorker> logger) : BackgroundService
 {
     private static readonly Action<ILogger, Exception?> _failed = LoggerMessage.Define(LogLevel.Warning,
         new EventId(1521, "AnalysisWorkerRetry"), "Draft analysis worker will retry.");
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
+        Guid? backfillCursor = null;
+        bool backfillPending = true;
         while (!stoppingToken.IsCancellationRequested)
         {
             try
             {
                 await using AsyncServiceScope scope = scopes.CreateAsyncScope();
+                if (backfillPending)
+                {
+                    backfillCursor = await scope.ServiceProvider.GetRequiredService<PublishedTraitsScheduler>()
+                        .BackfillBatchAsync(backfillCursor, clock.GetUtcNow().UtcDateTime, stoppingToken);
+                    backfillPending = backfillCursor.HasValue;
+                }
                 if (await scope.ServiceProvider.GetRequiredService<DraftAnalysisProcessor>().ProcessNextAsync(stoppingToken))
                 {
                     continue;

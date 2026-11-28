@@ -173,7 +173,7 @@ public sealed class ListingSnapshotProjectionTests
         IUnitOfWork unitOfWork = Substitute.For<IUnitOfWork>();
         unitOfWork.BeginTransactionAsync(Arg.Any<CancellationToken>()).Returns(Substitute.For<ITransaction>());
         return new ApplyListingSnapshotCommandHandler(listings, unitOfWork, Substitute.For<IPublishedEmbeddingWork>(),
-            new MatchingOptions(), TimeProvider.System);
+            Substitute.For<IPublishedTraitsWork>(), new MatchingOptions(), TimeProvider.System);
     }
 
     private static async Task<ListingSnapshotOutcome> Apply(ApplyListingSnapshotCommandHandler handler, ListingSearchSnapshot snapshot)

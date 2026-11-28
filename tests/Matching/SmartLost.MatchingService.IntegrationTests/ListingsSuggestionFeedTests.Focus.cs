@@ -99,8 +99,7 @@ public sealed partial class ListingsSuggestionFeedTests
         Assert.Equal(source.Photo!.Id, fresh.SourcePhoto!.Id);
         Assert.DoesNotContain(fresh.Items, item => item.ListingId == previous.Items[0].ListingId);
         Assert.NotNull(fresh.NextCursor);
-        SuggestionFeedDto rest = await ReadAsync(owner, source.Id, fresh.NextCursor);
-        Assert.Equal(12, fresh.Items.Concat(rest.Items).Select(item => item.ListingId).Distinct().Count());
+        Assert.Equal(12, (await WalkOwnerItemsAsync(owner, source.Id, fresh)).Select(item => item.ListingId).Distinct().Count());
         Assert.Equal((3, 0, 0), (system.Models.DinoCalls, system.Models.LocalizationCalls, system.Models.LabelCalls));
 
         // Ranking uses the candidate's active crop too, even though its full image
@@ -111,8 +110,8 @@ public sealed partial class ListingsSuggestionFeedTests
         Assert.True(await system.RunFocusAsync());
         SuggestionFeedDto usingBothCrops = await ReadAsync(owner, source.Id);
         Assert.DoesNotContain(usingBothCrops.Items, item => item.ListingId == promoted.Id);
-        SuggestionFeedDto last = await ReadAsync(owner, source.Id, usingBothCrops.NextCursor);
-        Assert.Equal(-1d, last.Items.Single(item => item.ListingId == promoted.Id).Similarity);
+        IReadOnlyList<SuggestedListingDto> both = await WalkOwnerItemsAsync(owner, source.Id, usingBothCrops);
+        Assert.Equal(-1d, both.Single(item => item.ListingId == promoted.Id).Similarity);
         Assert.Equal((4, 0, 0), (system.Models.DinoCalls, system.Models.LocalizationCalls, system.Models.LabelCalls));
     }
 
@@ -232,10 +231,15 @@ public sealed partial class ListingsSuggestionFeedTests
             return Task.FromResult(Locate());
         }
 
+        public Func<PhotoAnalysis> Analyze
+        {
+            get; set;
+        } = () => throw new InvalidOperationException("Labels are independent from localization and ranking.");
+
         public Task<PhotoAnalysis> AnalyzeAsync(PhotoContent photo, CancellationToken cancellationToken)
         {
             Interlocked.Increment(ref _labels);
-            throw new InvalidOperationException("Labels are independent from localization and ranking.");
+            return Task.FromResult(Analyze());
         }
     }
 }

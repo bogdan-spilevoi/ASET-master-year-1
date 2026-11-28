@@ -50,13 +50,14 @@ public sealed class VisualSuggestionTests(VisualSuggestionTests.MatchingHost hos
     }
 
     [Fact]
-    public async Task RanksCurrentCompatibleVectorsAcrossCategoriesAndPaginatesFullPrecisionTies()
+    public async Task ExcludesCloserWrongCategoryAndPaginatesFullPrecisionTies()
     {
         await using AsyncServiceScope scope = host.Services.CreateAsyncScope();
         MatchingDbContext db = scope.ServiceProvider.GetRequiredService<MatchingDbContext>();
         await ClearAsync(db);
         SearchListing source = Add(db, ListingType.Lost, _date, [1f, 0f]);
-        SearchListing best = Add(db, ListingType.Found, _date, [1f, 0f], id: Id(9), category: "wallet");
+        Add(db, ListingType.Found, _date, [1f, 0f], id: Id(8), category: "wallet");
+        SearchListing best = Add(db, ListingType.Found, _date, [1f, 0f], id: Id(9));
         SearchListing firstTie = Add(db, ListingType.Found, _date, [1f, 0.004f], id: Id(1));
         SearchListing secondTie = Add(db, ListingType.Found, _date, [1f, 0.004f], id: Id(2));
         SearchListing negative = Add(db, ListingType.Found, _date, [-1f, 0f], id: Id(3));

@@ -92,3 +92,9 @@ The optional label ranker is covered in `ListingsSuggestionFeedTests.Labels.cs` 
 owner directions and across a dismissed-page boundary. Run `BenchmarkExactSearch` with
 `SMARTLOST_SEARCH_LABEL_BENCHMARK=1` in addition to the usual opt-in flag to compare both
 ranking modes on the same 10,000-vector fixture with saved labels.
+
+Category-first coverage uses real pgvector and exercises the category migration,
+exact-photo traits, Qwen outage fallback and exhaustive hybrid equivalence. Owner
+walks cover three-result pages, dismissals and stale category/crop cursors. The
+opt-in category benchmark compares bounded and exhaustive scoring in selective
+and large categories. [Measured results](../../../docs/MATCHING_CATEGORY_EVALUATION.md)

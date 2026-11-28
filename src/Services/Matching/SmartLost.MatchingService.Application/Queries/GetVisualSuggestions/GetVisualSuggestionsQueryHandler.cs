@@ -19,7 +19,7 @@ public sealed class GetVisualSuggestionsQueryHandler(IVisualSuggestionSearch sea
             return Result<VisualSuggestionsResponse>.Failure(MatchingErrors.InvalidVisualCursor);
         }
 
-        if (cursor is not null && cursor.LabelMaximumBonus != options.VisualLabelMaximumBonus)
+        if (cursor is not null && (cursor.CategoryStamp is null || cursor.LabelMaximumBonus != options.VisualLabelMaximumBonus))
         {
             return Result<VisualSuggestionsResponse>.Failure(MatchingErrors.VisualCursorExpired);
         }
@@ -31,7 +31,7 @@ public sealed class GetVisualSuggestionsQueryHandler(IVisualSuggestionSearch sea
             return Result<VisualSuggestionsResponse>.Failure(MatchingErrors.SourceRevisionNewer);
         }
 
-        if (cursor is not null && (page.SourceEmbeddingId != cursor.SourceEmbeddingId ||
+        if (cursor is not null && (page.SourceEmbeddingId != cursor.SourceEmbeddingId || page.CategoryStamp != cursor.CategoryStamp ||
             request.ExpectedSourceRevision != cursor.SourceRevision || page.SourceRevision != cursor.SourceRevision || !page.Eligible))
         {
             return Result<VisualSuggestionsResponse>.Failure(MatchingErrors.VisualCursorExpired);
@@ -51,7 +51,7 @@ public sealed class GetVisualSuggestionsQueryHandler(IVisualSuggestionSearch sea
             ? [.. page.Hits.Take(request.PageSize).Select(hit =>
                 new VisualSuggestion(hit.ListingId, hit.ListingRevision, hit.PhotoId, hit.PhotoRevision, 1d - hit.Distance,
                     new VisualSearchCursor(page.SourceEmbeddingId!.Value, request.ExpectedSourceRevision, hit.RankDistance, hit.ListingId,
-                        options.VisualLabelMaximumBonus).Encode()))]
+                        options.VisualLabelMaximumBonus, page.CategoryStamp).Encode()))]
             : [];
         string? nextCursor = status == VisualSuggestionStatus.Ready && page.Hits.Count > request.PageSize ? suggestions[^1].Cursor : null;
 

@@ -17,6 +17,22 @@ internal sealed class SearchCommandTiming : DbCommandInterceptor
         get; set;
     }
 
+    public bool ExhaustiveLabels
+    {
+        get; set;
+    }
+
+    public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand command,
+        CommandEventData eventData, InterceptionResult<DbDataReader> result, CancellationToken cancellationToken = default)
+    {
+        if (ExhaustiveLabels && eventData.Context is MatchingDbContext)
+        {
+            command.CommandText = command.CommandText.Replace(
+                "AND (bound.cutoff IS NULL OR d.\"Distance\" - @label_bonus <= bound.cutoff)", string.Empty, StringComparison.Ordinal);
+        }
+        return ValueTask.FromResult(result);
+    }
+
     private T Record<T>(DbCommand command, CommandExecutedEventData data, string kind, T result)
     {
         Commands.Enqueue(new DatabaseCommandSample(data.Context is MatchingDbContext, data.Duration.TotalMilliseconds, kind, command.CommandText));

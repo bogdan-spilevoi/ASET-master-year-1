@@ -12,7 +12,7 @@ using SmartLost.MatchingService.Domain.ValueObjects;
 namespace SmartLost.MatchingService.Application.Commands.ApplyListingSnapshot;
 
 public sealed class ApplyListingSnapshotCommandHandler(ISearchListingRepository listings, IUnitOfWork unitOfWork,
-    IPublishedEmbeddingWork work, MatchingOptions options, TimeProvider clock)
+    IPublishedEmbeddingWork work, IPublishedTraitsWork traits, MatchingOptions options, TimeProvider clock)
     : IRequestHandler<ApplyListingSnapshotCommand, Result<ListingSnapshotOutcome>>
 {
     public async Task<Result<ListingSnapshotOutcome>> Handle(ApplyListingSnapshotCommand request, CancellationToken cancellationToken)
@@ -41,7 +41,9 @@ public sealed class ApplyListingSnapshotCommandHandler(ISearchListingRepository 
         }
 
         bool applied = await listings.UpsertIfNewerAsync(projection, cancellationToken);
-        await work.ScheduleAsync(snapshot.ListingId, options.EmbeddingVersion, clock.GetUtcNow().UtcDateTime, cancellationToken);
+        DateTime now = clock.GetUtcNow().UtcDateTime;
+        await work.ScheduleAsync(snapshot.ListingId, options.EmbeddingVersion, now, cancellationToken);
+        await traits.StageCurrentAsync(snapshot.ListingId, now, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return Result<ListingSnapshotOutcome>.Success(applied ? ListingSnapshotOutcome.Applied : ListingSnapshotOutcome.Stale);
     }

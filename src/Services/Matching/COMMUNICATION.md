@@ -235,6 +235,26 @@ readiness returns 503. The development hybrid ranking loads vectors into memory 
 above). Internal visual ranking uses pgvector. Auth and Listings databases are separate and
 have no pgvector.
 
+## Published photo categories
+
+```mermaid
+sequenceDiagram
+    participant L as Listings Outbox
+    participant M as Matching snapshot consumer
+    participant D as Matching PostgreSQL
+    participant W as Matching analysis worker
+    participant P as Listings private photo API
+    participant Q as Qwen runtime
+    L->>M: 1. Deliver sequenced snapshot with normalized owner catalog keys
+    M->>D: 2. Apply newer projection and stage missing traits and embedding work
+    D->>D: 2.1 Populate canonical keys for the exact current photo
+    W->>D: 3. Keyset-stage historical traits and lease due work
+    W->>P: 4. Read an exact photo revision
+    W->>Q: 5. Request traits outside the projection transaction
+    W->>D: 6. Save traits or retry according to capacity and attempt state
+    D->>D: 6.1 Refresh keys only if the saved traits still refer to the current photo
+```
+
 ## Internal visual suggestions
 
 ```mermaid
@@ -246,7 +266,8 @@ sequenceDiagram
     C->>A: 1. GET visual suggestions with service key, revision and optional cursor
     A->>A: 2. Verify X-Listings-Photo-Key
     A->>Q: 3. Validate page request and read source with ranked candidates
-    Q->>DB: 4. Apply eligibility and dates, rank by distance minus any enabled saved-trait bonus, then UUID
+    Q->>DB: 4. Apply eligibility, dates and canonical category overlap; evaluate distance on survivors
+    Q->>DB: 4.1 Within the same statement read saved evidence inside the bounded margin and order by hybrid distance and UUID
     DB-->>Q: 5. Source metadata, ranked revisions, raw distances and full-precision ordering keys
     Q-->>A: 6. Return status, similarities and per-hit continuations for ready rows
     A-->>C: 7. Return the status and page
@@ -259,8 +280,8 @@ read their ready embeddings. Exhausted current-photo work reports Failed when th
 compatible stored representation. Listings calls the route from its owner feed and rechecks each
 batch against its own state. Matching reads only its own database for this query.
 Each continuation carries the exact ordering key, listing ID and source representation.
-Assisted continuations also carry the rule version and bonus cap. Enabled ranking reads
-matching original-photo traits in the same PostgreSQL statement. There are no inference calls.
+Continuations carry the source category signature and bonus cap. Version 1 and 2 cursors
+return 409. Enabled ranking reads exact-revision original-photo traits inside the bounded shortlist. There are no inference calls.
 
 ## Local Kubernetes alternative
 

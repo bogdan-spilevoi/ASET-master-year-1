@@ -39,11 +39,11 @@ sequenceDiagram
     Owner->>L: 1. GET suggestions with JWT and optional cursor
     L->>DB: 2. Check source ownership, availability and current photo
     loop While the page needs more results and the ranking has more rows
-        L->>M: 3. Request 20 to 100 ranked hits with the service key
+        L->>M: 3. Request 8 to 100 same-category ranked hits with the service key
         M-->>L: 4. Return ranked batch and a continuation per hit
         L->>DB: 5. Recheck source and batch visibility, revisions, decisions and dismissals
     end
-    L-->>Owner: 6. Return up to ten results and feed status
+    L-->>Owner: 6. Return up to three results and feed status
     Owner->>L: 7. Fetch a revision-specific thumbnail with JWT
     L->>DB: 8. Recheck ownership, current photos and visibility
     L->>T: 8.1 Look up original photo ID, revision and rendering version
@@ -56,7 +56,7 @@ sequenceDiagram
 ```
 
 When a batch contains more visible hits than fit, the public cursor resumes after the
-tenth visible hit using Matching’s opaque ordering cursor. If the ranking configuration
+third visible hit using Matching’s opaque ordering cursor. If the ranking configuration, source category, or active representation
 changes, Matching rejects the continuation and Listings returns 409. The page reads current data on every request. Unauthorized owners cannot access the
 feed or thumbnails. A stale thumbnail returns 404. Matching errors return 503 and
 stale continuations return 409. Browsing does not write review history.

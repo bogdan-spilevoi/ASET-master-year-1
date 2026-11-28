@@ -29,9 +29,9 @@ public sealed partial class ListingsSuggestionFeedTests
         await using var system = new SuggestionHosts(metrics: metrics, labelBonus: Bonus);
         await system.StartAsync();
         await using ListingsDbContext listings = system.ListingsDb();
-        var category = Category.Create("bag");
+        var category = Category.Create("backpack");
         Listing source = Add(listings, sourceType, category, "Source");
-        Listing[] leaders = [.. Enumerable.Range(0, 9).Select(i => Add(listings, candidateType, category, $"Leader {i}"))];
+        Listing[] leaders = [.. Enumerable.Range(0, 2).Select(i => Add(listings, candidateType, category, $"Leader {i}"))];
         Listing visual = Add(listings, candidateType, category, "Raw boundary");
         Listing near = Add(listings, candidateType, category, "Text boundary");
         Listing far = Add(listings, candidateType, category, "Beyond cap");
@@ -54,7 +54,7 @@ public sealed partial class ListingsSuggestionFeedTests
             await system.ProjectAsync(listing, [0f, 1f]);
         }
         await system.ProjectAsync(visual, UnitVector(0.5f));
-        await system.ProjectAsync(near, UnitVector(0.54f));
+        await system.ProjectAsync(near, UnitVector(0.505f));
         await system.ProjectAsync(far, UnitVector(0.75f));
         await system.ProjectAsync(unmarked, UnitVector(0.57f));
         await system.ProjectAsync(marking, UnitVector(0.59f));
@@ -87,7 +87,7 @@ public sealed partial class ListingsSuggestionFeedTests
         matching.Add(crop);
         await matching.SaveChangesAsync();
 
-        string json = await matching.Set<PhotoAnalysisWork>().Where(row => row.ListingId == source.Id).Select(row => row.SuggestionsJson!)
+        string json = await matching.Set<PhotoAnalysisWork>().Where(row => row.ListingId == source.Id && row.State == "Ready").Select(row => row.SuggestionsJson!)
             .SingleAsync();
         using var stored = JsonDocument.Parse(json);
         Assert.Equal("Lab   42", stored.RootElement.GetProperty("objects")[0].GetProperty("visibleText")[0].GetString());
@@ -96,14 +96,15 @@ public sealed partial class ListingsSuggestionFeedTests
 
         var baseline = new VisualSuggestionSearch(matching, new MatchingOptions());
         VisualSearchPage unassisted = await baseline.SearchAsync(source.Id, source.Revision, 20, null, CancellationToken.None);
-        Assert.Equal(visual.Id, unassisted.Hits[9].ListingId);
+        Assert.Equal(visual.Id, unassisted.Hits[2].ListingId);
+        Assert.Equal(near.Id, unassisted.Hits[3].ListingId);
 
         var assisted = new VisualSuggestionSearch(matching, new MatchingOptions
         {
             VisualLabelMaximumBonus = Bonus
         });
         VisualSearchPage ranked = await assisted.SearchAsync(source.Id, source.Revision, 20, null, CancellationToken.None);
-        Assert.Equal(near.Id, ranked.Hits[9].ListingId);
+        Assert.Equal(near.Id, ranked.Hits[2].ListingId);
 
         using HttpClient owner = system.Client(source.AuthorId);
         metrics.Commands.Clear();
@@ -112,48 +113,34 @@ public sealed partial class ListingsSuggestionFeedTests
         ReportCommands($"label-assisted {sourceType}", started, metrics);
         Assert.Single(metrics.Commands, command => command.Matching);
         Assert.Equal(2, metrics.Commands.Count(command => !command.Matching));
-        Assert.Equal(10, first.Items.Count);
+        Assert.Equal(3, first.Items.Count);
         Assert.Equal(near.Id, first.Items[^1].ListingId);
         Assert.Equal(1 - unassisted.Hits.Single(hit => hit.ListingId == near.Id).Distance, first.Items[^1].Similarity);
         Assert.NotNull(first.NextCursor);
         Assert.True(VisualSearchCursor.TryDecode(first.NextCursor, out VisualSearchCursor? cursor));
         Assert.Equal(Bonus, cursor!.LabelMaximumBonus);
 
-        SuggestionFeedDto second = await ReadAsync(owner, source.Id, first.NextCursor);
-        Guid[] tail = [visual.Id, .. neutral.Select(item => item.Id).Order(), marking.Id, unmarked.Id, far.Id,
+        Guid[] expected = [.. leaders.Select(item => item.Id).Order(), near.Id, visual.Id,
+            .. neutral.Select(item => item.Id).Order(), marking.Id, unmarked.Id, far.Id,
             .. trailing.Select(item => item.Id).Order()];
-        Assert.Equal(tail.Take(10), second.Items.Select(item => item.ListingId));
-        Assert.NotNull(second.NextCursor);
-        SuggestionFeedDto third = await ReadAsync(owner, source.Id, second.NextCursor);
-        Assert.Equal(tail.Skip(10), third.Items.Select(item => item.ListingId));
-        Assert.Null(third.NextCursor);
+        Assert.Equal(expected, (await WalkOwnerItemsAsync(owner, source.Id, first)).Select(item => item.ListingId));
 
-        await DismissPageAsync(owner, source.Id, first with
+        SuggestionFeedDto reviewed = first;
+        for (int page = 0; page < 3; page++)
         {
-            Items = [first.Items[0]]
-        });
-        SuggestionFeedDto afterDismissal = await ReadAsync(owner, source.Id);
-        Assert.Equal(visual.Id, afterDismissal.Items[^1].ListingId);
-        Assert.NotNull(afterDismissal.NextCursor);
-        SuggestionFeedDto afterBoundary = await ReadAsync(owner, source.Id, afterDismissal.NextCursor);
-        Assert.Equal(tail.Skip(1).Take(10), afterBoundary.Items.Select(item => item.ListingId));
-        Assert.NotNull(afterBoundary.NextCursor);
-        SuggestionFeedDto afterTail = await ReadAsync(owner, source.Id, afterBoundary.NextCursor);
-        Assert.Equal(tail.Skip(11), afterTail.Items.Select(item => item.ListingId));
-        Assert.Null(afterTail.NextCursor);
-        await DismissPageAsync(owner, source.Id, first, start: 1);
-        await DismissPageAsync(owner, source.Id, second with
-        {
-            Items = [second.Items[0]]
-        });
+            await DismissPageAsync(owner, source.Id, reviewed);
+            if (page < 2)
+            {
+                Assert.NotNull(reviewed.NextCursor);
+                reviewed = await ReadAsync(owner, source.Id, reviewed.NextCursor);
+            }
+        }
+
         metrics.Commands.Clear();
         SuggestionFeedDto refill = await ReadAsync(owner, source.Id);
         Assert.Equal(2, metrics.Commands.Count(command => command.Matching));
-        Assert.Equal(tail.Skip(1).Take(10), refill.Items.Select(item => item.ListingId));
-        Assert.NotNull(refill.NextCursor);
-        SuggestionFeedDto refillTail = await ReadAsync(owner, source.Id, refill.NextCursor);
-        Assert.Equal(tail.Skip(11), refillTail.Items.Select(item => item.ListingId));
-        Assert.Null(refillTail.NextCursor);
+        Assert.Equal(3, metrics.Commands.Count(command => !command.Matching));
+        Assert.Equal(expected.Skip(9), (await WalkOwnerItemsAsync(owner, source.Id, refill)).Select(item => item.ListingId));
 
         await matching.Set<PhotoAnalysisWork>().Where(row => row.ListingId == source.Id).ExecuteDeleteAsync();
         VisualSearchPage withoutEvidence = await assisted.SearchAsync(source.Id, source.Revision, 20, null, CancellationToken.None);

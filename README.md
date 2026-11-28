@@ -684,7 +684,8 @@ through its transactional commands.
 (connection string `MatchingDatabase`). It is reachable only from Matching. Its
 [checked-in migrations](src/Services/Matching/SmartLost.MatchingService.Infrastructure/Persistence/Migrations/)
 include `InitialCreate`, `AddDraftPhotoAnalyses`, `EnablePgvector`,
-`AddPublicationEmbeddingWork`, `AddPhotoFocus` and `TrackFocusCapacityResponses`.
+`AddPublicationEmbeddingWork`, `AddPhotoFocus`, `TrackFocusCapacityResponses`, and
+`CanonicalPhotoCategories`.
 They define six tables:
 - `SearchListings`
 - `ImageEmbeddings`, with a `real[]` vector column
@@ -772,7 +773,7 @@ Listings exposes draft uploads and public reads.
 | POST | `/api/listings/{id}/withdraw` | Owner closes an Open listing without a recovery award. |
 | POST | `/api/listings/{lostId}/match-decisions` | Lost owner accepts or rejects a manually identified Found listing at the reviewed revisions. |
 | POST | `/api/match-decisions/{id}/cancel-acceptance` or `/api/match-decisions/{id}/confirm-recovery` | Release the reservation or record the recovery and one finder award. [Swagger walkthrough](src/Services/Listings/SmartLost.ListingsService.Api/README.md#publish-and-recover-from-swagger) |
-| GET | `/api/listings/{id}/suggestions` | Owner's ranked feed, up to 10 unreviewed results per page |
+| GET | `/api/listings/{id}/suggestions` | Owner's same-category ranked feed, up to 3 unreviewed results per page |
 | PUT | `/api/listings/{id}/suggestions/{candidateId}/dismissal` | Owner's idempotent “Not my item” action for the displayed photo pair |
 | GET | `/api/listings/{id}/suggestions/{candidateId}/thumbnail` | Owner's thumbnail read for a current, visible photo revision |
 | GET | `/api/listings/{id}/focus/{photoId}/{revision}` or `/photo` under the same route | Owner's focus status or upright original preview |
@@ -800,11 +801,12 @@ Development and have no service authentication. They are not the final Listings-
 Trusted services can call `GET /internal/matching/listings/{listingId}/visual-suggestions`
 with `X-Listings-Photo-Key` and an expected source revision. It returns a paginated pgvector
 ranking with similarity scores and listing/photo revisions. Listings calls it for the
-owner's suggestions feed and rechecks the ranked results against its own database. The optional
-`Matching:VisualLabelMaximumBonus` uses saved Qwen traits and defaults to zero. [Internal request and response contract](src/Services/Matching/README.md#internal-visual-suggestions)
+owner's suggestions feed and rechecks the ranked results against its own database.
+Matching filters by canonical object category before ranking. A bounded saved-trait bonus
+defaults to 0.02. Set `Matching:VisualLabelMaximumBonus` to 0 for same-category visual-only ranking. [Internal request and response contract](src/Services/Matching/README.md#internal-visual-suggestions)
 
 Owners can use [the focus endpoints](src/Services/Listings/SmartLost.ListingsService.Api/README.md#focus-on-my-item)
-from drafts or suggestions. Apply Matching's migrations through `TrackFocusCapacityResponses` before rollout.
+from drafts or suggestions. Apply Matching's migrations through `CanonicalPhotoCategories` before rollout.
 
 The laptop API accepts authenticated `POST /embeddings`, `POST /photo-analysis` and
 `POST /photo-localization` with a raw JPEG/PNG. The laptop runs up to two DINO requests and one Qwen request concurrently. Up to 16 DINO requests can wait for up to 30 seconds. Matching uses these routes when `AiRuntime:BaseUrl` is configured. Swagger is available at `http://localhost:8081/swagger` in Development
@@ -963,7 +965,8 @@ change as code/configuration, using relative links and verified, secret-safe exa
 
 - [Matching journey verification, exact-search latency, real ONNX retrieval and Swagger walkthrough](docs/MATCHING_VALIDATION.md)
 - [Published suggestions performance](docs/MATCHING_PERFORMANCE.md)
-- [Optional label tie-breaker evaluation](docs/MATCHING_LABEL_EVALUATION.md)
+- [Category-first and hybrid suggestions evaluation](docs/MATCHING_CATEGORY_EVALUATION.md)
+- [Earlier global label tie-breaker evaluation](docs/MATCHING_LABEL_EVALUATION.md)
 - [Attribute-driven query cache: implementation, flow, AOP explanation and observation commands](docs/QUERY_CACHING.md)
 - [Local Kubernetes Listings/Matching/PostgreSQL/Redis setup, migration Jobs and lifecycle](deploy/kubernetes/README.md)
 

@@ -4,12 +4,17 @@ using SmartLost.MatchingService.Application.Services;
 namespace SmartLost.MatchingService.Application.Contracts;
 
 public sealed record VisualSearchCursor(Guid SourceEmbeddingId, int SourceRevision, double Distance, Guid CandidateId,
-    double LabelMaximumBonus = 0)
+    double LabelMaximumBonus = 0, Guid? CategoryStamp = null)
 {
-    public const int MaximumLength = 140;
+    public const int MaximumLength = 180;
 
     public string Encode()
     {
+        if (CategoryStamp is Guid stamp)
+        {
+            return FormattableString.Invariant($"3:{SourceEmbeddingId:N}:{SourceRevision}:{Distance:R}:{CandidateId:N}:{LabelMaximumBonus:R}:{stamp:N}");
+        }
+
         // Version 1 continues to use the exact visual-only key. Version 2 also binds the label rule and bonus.
         return LabelMaximumBonus == 0
             ? FormattableString.Invariant($"1:{SourceEmbeddingId:N}:{SourceRevision}:{Distance:R}:{CandidateId:N}")
@@ -26,10 +31,21 @@ public sealed record VisualSearchCursor(Guid SourceEmbeddingId, int SourceRevisi
 
         string[] fields = value.Split(':');
         double bonus = 0;
-        if (fields is ["2", _, _, _, _, var maximum])
+        Guid? categoryStamp = null;
+        if (fields is ["3", _, _, _, _, _, var category])
         {
-            if (!double.TryParse(maximum, NumberStyles.Float, CultureInfo.InvariantCulture, out bonus) ||
-                !double.IsFinite(bonus) || bonus is <= 0 or > MatchingOptions.VisualLabelBonusLimit)
+            if (!Guid.TryParseExact(category, "N", out Guid stamp) || stamp == Guid.Empty)
+            {
+                return false;
+            }
+            categoryStamp = stamp;
+        }
+
+        if (categoryStamp.HasValue || fields is ["2", _, _, _, _, _])
+        {
+            if (!double.TryParse(fields[5], NumberStyles.Float, CultureInfo.InvariantCulture, out bonus) ||
+                !double.IsFinite(bonus) || bonus is < 0 or > MatchingOptions.VisualLabelBonusLimit ||
+                (bonus == 0 && categoryStamp is null))
             {
                 return false;
             }
@@ -48,7 +64,7 @@ public sealed record VisualSearchCursor(Guid SourceEmbeddingId, int SourceRevisi
             return false;
         }
 
-        cursor = new VisualSearchCursor(sourceId, revision, distance, candidateId, bonus);
+        cursor = new VisualSearchCursor(sourceId, revision, distance, candidateId, bonus, categoryStamp);
         return true;
     }
 }

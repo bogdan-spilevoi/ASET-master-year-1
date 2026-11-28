@@ -71,7 +71,7 @@ public sealed partial class ListingsSuggestionFeedTests
         using HttpClient owner = system.Client(source.AuthorId);
         SuggestionFeedDto first = await ReadAsync(owner, source.Id);
         Assert.True(first.HasUnreviewed);
-        Assert.Equal(10, first.Items.Count);
+        Assert.Equal(3, first.Items.Count);
         Assert.NotNull(first.NextCursor);
         Assert.Equal(first.Items.Select(item => item.ListingId), (await ReadAsync(owner, source.Id)).Items.Select(item => item.ListingId));
         using HttpResponseMessage thumbnail = await owner.GetAsync(first.Items[0].ThumbnailUrl);
@@ -100,10 +100,20 @@ public sealed partial class ListingsSuggestionFeedTests
 
         await DismissPageAsync(owner, source.Id, first, start: 1);
         SuggestionFeedDto second = await ReadAsync(owner, source.Id, first.NextCursor);
-        Assert.Equal(10, second.Items.Count);
-        Assert.Null(second.NextCursor);
-        Assert.Equal(20, first.Items.Concat(second.Items).Select(item => item.ListingId).Distinct().Count());
-        await DismissPageAsync(owner, source.Id, second);
+        Assert.Equal(3, second.Items.Count);
+        Assert.Equal(first.Items[^1].Similarity, second.Items[0].Similarity);
+        Assert.True(first.Items[^1].ListingId.CompareTo(second.Items[0].ListingId) < 0);
+        List<Guid> dismissed = [.. first.Items.Select(item => item.ListingId)];
+        for (SuggestionFeedDto page = second; ; page = await ReadAsync(owner, source.Id, page.NextCursor))
+        {
+            dismissed.AddRange(page.Items.Select(item => item.ListingId));
+            await DismissPageAsync(owner, source.Id, page);
+            if (page.NextCursor is null)
+            {
+                break;
+            }
+        }
+        Assert.Equal(originals.Select(item => item.Id).Order(), dismissed);
         SuggestionFeedDto caughtUp = await ReadAsync(owner, source.Id);
         Assert.Equal(SuggestionFeedState.CaughtUp, caughtUp.Status);
         Assert.False(caughtUp.HasUnreviewed);
@@ -201,13 +211,9 @@ public sealed partial class ListingsSuggestionFeedTests
 
         SuggestionFeedDto first = await ReadAsync(owner, source.Id);
         Assert.True(raced);
-        Assert.Equal(10, first.Items.Count);
+        Assert.Equal(3, first.Items.Count);
         Assert.NotNull(first.NextCursor);
-        SuggestionFeedDto second = await ReadAsync(owner, source.Id, first.NextCursor);
-        Assert.Equal(3, second.Items.Count);
-        Assert.Equal(ordered.Take(10), first.Items.Select(item => item.ListingId));
-        Assert.Equal(ordered.Skip(10), second.Items.Select(item => item.ListingId));
-        Assert.Null(second.NextCursor);
+        Assert.Equal(ordered, (await WalkOwnerItemsAsync(owner, source.Id, first)).Select(item => item.ListingId));
 
         using HttpClient foundOwner = system.Client(rejected.AuthorId);
         Assert.Equal(SuggestionFeedState.CaughtUp, (await ReadAsync(foundOwner, rejected.Id)).Status);
@@ -288,6 +294,20 @@ public sealed partial class ListingsSuggestionFeedTests
         return (await response.Content.ReadFromJsonAsync<SuggestionFeedDto>())!;
     }
 
+    private static async Task<IReadOnlyList<SuggestedListingDto>> WalkOwnerItemsAsync(HttpClient owner, Guid listingId,
+        SuggestionFeedDto first)
+    {
+        List<SuggestedListingDto> all = [.. first.Items];
+        string? cursor = first.NextCursor;
+        while (cursor is not null)
+        {
+            SuggestionFeedDto next = await ReadAsync(owner, listingId, cursor);
+            all.AddRange(next.Items);
+            cursor = next.NextCursor;
+        }
+        return all;
+    }
+
     private static string Feed(Guid listingId)
     {
         return $"/api/listings/{listingId:D}/suggestions";
@@ -338,6 +358,13 @@ public sealed partial class ListingsSuggestionFeedTests
         }
 
         public FocusModels Models { get; } = new();
+
+        public async Task<bool> RunTraitsAsync()
+        {
+            await using AsyncServiceScope scope = _matching.Services.CreateAsyncScope();
+            return await scope.ServiceProvider.GetRequiredService<SmartLost.MatchingService.Infrastructure.Analysis.DraftAnalysisProcessor>()
+                .ProcessNextAsync(CancellationToken.None);
+        }
 
         public async Task<bool> RunFocusAsync()
         {

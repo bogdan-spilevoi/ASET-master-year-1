@@ -53,6 +53,8 @@ public static class DependencyInjection
         }
         services.AddScoped<Analysis.DraftAnalysisResults>();
         services.AddScoped<Analysis.DraftAnalysisInbox>();
+        services.AddScoped<Analysis.PublishedTraitsScheduler>();
+        services.AddScoped<IPublishedTraitsWork>(provider => provider.GetRequiredService<Analysis.PublishedTraitsScheduler>());
         services.AddScoped<Analysis.DraftAnalysisProcessor>();
         bool draftAnalysis = configuration.GetValue<bool>("DraftAnalysis:WorkerEnabled");
         bool listingSnapshots = configuration.GetValue<bool>("ListingSnapshots:ConsumerEnabled");

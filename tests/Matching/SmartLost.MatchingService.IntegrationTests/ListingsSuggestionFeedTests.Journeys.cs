@@ -23,7 +23,7 @@ public sealed partial class ListingsSuggestionFeedTests
     [Theory]
     [InlineData(ListingType.Lost, ListingType.Found)]
     [InlineData(ListingType.Found, ListingType.Lost)]
-    public async Task BrokerJourneyFindsTheTwentyFirstItemAfterTwoPagesOfDismissals(ListingType sourceType, ListingType candidateType)
+    public async Task BrokerJourneyFindsTheTwentyFirstItemAfterPagingAndDismissals(ListingType sourceType, ListingType candidateType)
     {
         await using var system = new SuggestionHosts(brokered: true);
         await system.StartAsync();
@@ -39,14 +39,23 @@ public sealed partial class ListingsSuggestionFeedTests
 
         using HttpClient owner = system.Client(source.OwnerId);
         SuggestionFeedDto first = await ReadAsync(owner, source.Draft.ListingId);
-        Assert.Equal(10, first.Items.Count);
+        Assert.Equal(3, first.Items.Count);
         Assert.NotNull(first.NextCursor);
         await AssertThumbnailAsync(owner, first.Items[0]);
         await DismissPageAsync(owner, source.Draft.ListingId, first);
         SuggestionFeedDto second = await ReadAsync(owner, source.Draft.ListingId, first.NextCursor);
-        Assert.Equal(10, second.Items.Count);
-        Assert.Equal(20, first.Items.Concat(second.Items).Select(item => item.ListingId).Distinct().Count());
-        await DismissPageAsync(owner, source.Draft.ListingId, second);
+        Assert.Equal(3, second.Items.Count);
+        var seen = first.Items.Select(item => item.ListingId).ToHashSet();
+        for (SuggestionFeedDto page = second; ; page = await ReadAsync(owner, source.Draft.ListingId, page.NextCursor))
+        {
+            Assert.All(page.Items, item => Assert.True(seen.Add(item.ListingId)));
+            await DismissPageAsync(owner, source.Draft.ListingId, page);
+            if (page.NextCursor is null)
+            {
+                break;
+            }
+        }
+        Assert.Equal(20, seen.Count);
         Assert.Equal(SuggestionFeedState.CaughtUp, (await ReadAsync(owner, source.Draft.ListingId)).Status);
 
         JourneyPhoto newItem = await PublishPhotoAsync(system, images, candidateType, category, 22, [-1f, 0f]);

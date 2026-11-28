@@ -59,6 +59,8 @@ public sealed class SearchListing : AggregateRoot<Guid>
 
     public IReadOnlySet<string> CategoryKeys { get; private set; } = new HashSet<string>();
 
+    public IReadOnlySet<string> CanonicalCategoryKeys { get; private set; } = new HashSet<string>();
+
     public string? Colour
     {
         get; private set;

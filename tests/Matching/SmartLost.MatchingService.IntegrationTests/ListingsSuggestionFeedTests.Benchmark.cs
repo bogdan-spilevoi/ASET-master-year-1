@@ -34,7 +34,7 @@ public sealed partial class ListingsSuggestionFeedTests
             SuggestionFeedDto first = await ReadAsync(owner, BenchId(0, 1));
             Assert.NotNull(first.NextCursor);
             await MeasureAsync(owner, metrics, candidates, "page-one", null, 1, 1);
-            await MeasureAsync(owner, metrics, candidates, "page-two", first.NextCursor, 11, 1);
+            await MeasureAsync(owner, metrics, candidates, "page-two", first.NextCursor, 4, 1);
 
             await using ListingsDbContext listings = system.ListingsDb();
             await listings.Database.ExecuteSqlInterpolatedAsync($"""
@@ -57,31 +57,55 @@ public sealed partial class ListingsSuggestionFeedTests
     private static async Task BenchmarkLabelRankingPlanAsync()
     {
         const int Candidates = 10_000;
-        foreach (double bonus in new[] { 0d, 0.02d })
+        foreach (int categoryCount in new[] { 500, Candidates })
         {
-            Console.WriteLine(FormattableString.Invariant($"LABEL BENCH maximum bonus {bonus}"));
             var metrics = new SearchCommandTiming();
-            await using var system = new SuggestionHosts(metrics: metrics, labelBonus: bonus);
+            await using var system = new SuggestionHosts(metrics: metrics, labelBonus: 0.02);
             await system.StartAsync();
             await SeedSearchBenchmarkAsync(system, Candidates);
             await using MatchingDbContext db = system.MatchingDb();
-            await db.Database.ExecuteSqlRawAsync("""
+            await db.Database.ExecuteSqlInterpolatedAsync($"""
+                UPDATE "SearchListings" SET "CategoryKeys" = ARRAY['wallet']::text[] WHERE "Id" > {BenchId(categoryCount, 1)};
+                ANALYZE "SearchListings";
                 INSERT INTO "PhotoAnalyses" ("Id", "ListingId", "PhotoId", "PhotoRevision", "Kind", "State",
                     "Attempt", "AvailableAt", "Lease", "SuggestionsJson", "ModelVersion")
                 SELECT gen_random_uuid(), "Id", "CurrentPhotoId", "CurrentPhotoRevision", 0, 'Ready',
                     0, now(), gen_random_uuid(),
                     jsonb_build_object('uncertainties', '[]'::jsonb, 'objects', jsonb_build_array(
-                        jsonb_build_object('visibleText', jsonb_build_array('Lab ' || "Id"),
-                            'distinctiveFeatures', jsonb_build_array('tulip print ' || "Id")))),
+                        jsonb_build_object('visibleText', jsonb_build_array('Lab ' || "Id")))),
                     'qwen3-vl-4b-instruct:image-labels-v1'
                 FROM "SearchListings";
                 ANALYZE "PhotoAnalyses";
                 """);
             using HttpClient owner = system.Client(BenchId(0, 3));
-            await MeasureAsync(owner, metrics, Candidates, "labels-page-one", null, 1, 1);
-            await ExplainRankingAsync(owner, system, metrics);
+            await CompareRankingModesAsync(owner, system, metrics, categoryCount, "first", 1, 1);
+
+            await using ListingsDbContext listings = system.ListingsDb();
+            await listings.Database.ExecuteSqlInterpolatedAsync($"""
+                INSERT INTO "SuggestionDismissals" ("OwnerId", "SourceListingId", "CandidateListingId", "SourcePhotoId",
+                    "CandidatePhotoId", "SourcePhotoRevision", "CandidatePhotoRevision")
+                SELECT {BenchId(0, 3)}, {BenchId(0, 1)}, l."Id", {BenchId(0, 2)}, p."Id", 1, 1
+                FROM "Listings" l JOIN "Photos" p ON p."ListingId" = l."Id"
+                WHERE l."Id" > {BenchId(0, 1)} AND l."Id" <= {BenchId(100, 1)};
+                ANALYZE "SuggestionDismissals";
+                """);
+            await CompareRankingModesAsync(owner, system, metrics, categoryCount, "100-dismissals", 101, 2);
             Assert.Equal((0, 0, 0), (system.Models.DinoCalls, system.Models.LocalizationCalls, system.Models.LabelCalls));
         }
+    }
+
+    private static async Task CompareRankingModesAsync(HttpClient owner, SuggestionHosts system, SearchCommandTiming metrics,
+        int categoryCount, string scenario, int firstRank, int matchingQueries)
+    {
+        foreach (bool exhaustive in new[] { false, true })
+        {
+            metrics.ExhaustiveLabels = exhaustive;
+            string structure = exhaustive ? "exhaustive" : "optimized";
+            Console.WriteLine($"CATEGORY PLAN {categoryCount} {scenario} {structure}");
+            await MeasureAsync(owner, metrics, categoryCount, $"{scenario}-{structure}", null, firstRank, matchingQueries);
+            await ExplainRankingAsync(owner, system, metrics, matchingQueries);
+        }
+        metrics.ExhaustiveLabels = false;
     }
 
     [Fact]
@@ -112,27 +136,35 @@ public sealed partial class ListingsSuggestionFeedTests
         Assert.Equal(3, metrics.Commands.Count(command => !command.Matching));
     }
 
-    private static async Task ExplainRankingAsync(HttpClient owner, SuggestionHosts system, SearchCommandTiming metrics)
+    private static async Task ExplainRankingAsync(HttpClient owner, SuggestionHosts system, SearchCommandTiming metrics, int batches = 1)
     {
         await using MatchingDbContext db = system.MatchingDb();
         var connection = (NpgsqlConnection)db.Database.GetDbConnection();
         await connection.OpenAsync();
-        await using var plan = new NpgsqlCommand { Connection = connection };
-        metrics.NextMatchingCommand = command =>
+        List<(string Sql, NpgsqlParameter[] Parameters)> commands = [];
+        void Capture(DbCommand command)
         {
-            plan.CommandText = "EXPLAIN (ANALYZE, BUFFERS) " + command.CommandText;
-            foreach (DbParameter parameter in command.Parameters)
+            commands.Add((command.CommandText, [.. command.Parameters.Cast<NpgsqlParameter>()
+                .Select(parameter => (NpgsqlParameter)((ICloneable)parameter).Clone())]));
+            if (commands.Count < batches)
             {
-                plan.Parameters.Add((NpgsqlParameter)((ICloneable)parameter).Clone());
+                metrics.NextMatchingCommand = Capture;
             }
-        };
-
+        }
+        metrics.NextMatchingCommand = Capture;
         await ReadAsync(owner, BenchId(0, 1));
-        Assert.NotEmpty(plan.CommandText);
-        await using NpgsqlDataReader reader = await plan.ExecuteReaderAsync();
-        while (await reader.ReadAsync())
+        Assert.Equal(batches, commands.Count);
+        for (int index = 0; index < commands.Count; index++)
         {
-            Console.WriteLine("PLAN " + reader.GetString(0));
+            (string sql, NpgsqlParameter[] parameters) = commands[index];
+            await using var plan = new NpgsqlCommand("EXPLAIN (ANALYZE, BUFFERS) " + sql, connection);
+            plan.Parameters.AddRange(parameters);
+            Console.WriteLine($"PLAN BATCH {index + 1}");
+            await using NpgsqlDataReader reader = await plan.ExecuteReaderAsync();
+            while (await reader.ReadAsync())
+            {
+                Console.WriteLine("PLAN " + reader.GetString(0));
+            }
         }
     }
 
@@ -149,8 +181,8 @@ public sealed partial class ListingsSuggestionFeedTests
             long start = Stopwatch.GetTimestamp();
             SuggestionFeedDto page = (await owner.GetFromJsonAsync<SuggestionFeedDto>(path))!;
             double elapsed = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
-            Assert.Equal(10, page.Items.Count);
-            Assert.Equal(Enumerable.Range(firstRank, 10).Select(index => BenchId(index, 1)), page.Items.Select(item => item.ListingId));
+            Assert.Equal(3, page.Items.Count);
+            Assert.Equal(Enumerable.Range(firstRank, 3).Select(index => BenchId(index, 1)), page.Items.Select(item => item.ListingId));
             DatabaseCommandSample[] commands = [.. metrics.Commands];
             Assert.Equal(matchingQueries, commands.Count(command => command.Matching));
             Assert.Equal(matchingQueries + 1, commands.Count(command => !command.Matching));
@@ -162,7 +194,7 @@ public sealed partial class ListingsSuggestionFeedTests
         }
 
         Console.WriteLine(FormattableString.Invariant(
-            $"BENCH {candidates} {scenario} | e2e {Stats(results.Select(row => row.Total))} | db-total {Stats(results.Select(row => row.Matching + row.Listings))} | matching {Stats(results.Select(row => row.Matching))} | listings {Stats(results.Select(row => row.Listings))} | queries {matchingQueries}+{matchingQueries + 1} | fixture IDs {BenchId(firstRank, 1):D}…{BenchId(firstRank + 9, 1):D}"));
+            $"BENCH {candidates} {scenario} | e2e {Stats(results.Select(row => row.Total))} | db-total {Stats(results.Select(row => row.Matching + row.Listings))} | matching {Stats(results.Select(row => row.Matching))} | listings {Stats(results.Select(row => row.Listings))} | queries {matchingQueries}+{matchingQueries + 1} | fixture IDs {BenchId(firstRank, 1):D}…{BenchId(firstRank + 2, 1):D}"));
     }
 
     private static string Stats(IEnumerable<double> values)

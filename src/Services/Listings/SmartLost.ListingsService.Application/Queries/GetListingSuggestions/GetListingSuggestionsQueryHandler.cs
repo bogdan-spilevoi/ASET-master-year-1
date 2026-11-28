@@ -13,8 +13,8 @@ namespace SmartLost.ListingsService.Application.Queries.GetListingSuggestions;
 public sealed class GetListingSuggestionsQueryHandler(ICurrentUser user, ISuggestionStore store, IMatchingVisualReader matching)
     : IRequestHandler<GetListingSuggestionsQuery, Result<SuggestionFeedDto>>
 {
-    private const int PageSize = 10;
-    private const int InitialBatchSize = 20;
+    private const int PageSize = 3;
+    private const int InitialBatchSize = 8;
     private const int MaximumBatchSize = 100;
 
     public async Task<Result<SuggestionFeedDto>> Handle(GetListingSuggestionsQuery request, CancellationToken cancellationToken)
