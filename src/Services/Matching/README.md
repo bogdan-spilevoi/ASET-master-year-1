@@ -20,8 +20,8 @@ in its review notes. CI checks document changes; reviewers check diagram accurac
 | Layer | Implemented |
 | --- | --- |
 | Domain | `Entities/`: `SearchListing`, `ImageEmbedding` (finite L2-normalized vectors, cosine similarity only for compatible versions), `EmbeddingPreparationTask` (lease, retry, Failed/Obsolete transitions). `ValueObjects/`: `PhotoReference`, `EmbeddingVersion`. `Enums/`: `EmbeddingPreparationState`; shared `ListingType` comes from Contracts.Listings. `Suggestions/`: `CandidatePolicy`, `RelevanceScorer`, `RankingPolicy`, `MatchSuggestion`. `Errors/`: `MatchingErrors` |
-| Application | Same layout as Auth. `Commands/PrepareImageEmbedding/` and `Queries/GetMatchSuggestions/`, `Queries/AnalyzeListingPhoto/` each hold their request, handler and validator. `Contracts/` holds responses and AI data; `Interfaces/` holds repository, photo, AI, selector and ranker ports; `Services/` holds `CandidateSelector`, `RelevanceRanker` and `MatchingOptions`; `Exceptions/` holds `AiInferenceException`; `Profiling/` holds `MatchingProfiler`, AI options, stage names and the decorators; the common behavior lives in BuildingBlocks |
-| Infrastructure | `MatchingDbContext` (EF Core/Npgsql) with the `InitialCreate`, `AddDraftPhotoAnalyses` and `EnablePgvector` migrations, three repositories, `MatchingUnitOfWork` and the read-only `MatchingDatabaseHealthCheck`. HTTP inference and read-only test image directory, or demo adapters (`Mock/`), plus the development `MatchingDemoSeeder` (`Demo/`) |
+| Application | Same layout as Auth. `Commands/PrepareImageEmbedding/`, `Commands/ApplyListingSnapshot/` and `Queries/GetMatchSuggestions/`, `Queries/AnalyzeListingPhoto/` each hold their request, handler and validator. `Contracts/` holds responses and AI data; `Interfaces/` holds repository, photo, AI, selector and ranker ports; `Services/` holds `CandidateSelector`, `RelevanceRanker` and `MatchingOptions`; `Exceptions/` holds `AiInferenceException`; `Profiling/` holds `MatchingProfiler`, AI options, stage names and the decorators; the common behavior lives in BuildingBlocks |
+| Infrastructure | `MatchingDbContext` (EF Core/Npgsql) with the `InitialCreate`, `AddDraftPhotoAnalyses` and `EnablePgvector` migrations, three repositories (`SearchListingRepository` includes the atomic newer-sequence upsert), `MatchingUnitOfWork` and the read-only `MatchingDatabaseHealthCheck`. `Projection/ListingSnapshotInbox` handles snapshot deliveries for the shared RabbitMQ queue consumer. HTTP inference and read-only test image directory, or demo adapters (`Mock/`), plus the development `MatchingDemoSeeder` (`Demo/`) |
 | Api | ASP.NET Core entry point, development-only test endpoints, `/health/live` and `/health/ready`, OpenAPI/Swagger in Development, Dockerfile with a default `runtime` and an opt-in `migrations` target |
 
 Set `AiRuntime:BaseUrl` and supply `AiRuntime__ApiKey` for HTTP inference. Follow the [macOS and Windows shared key setup](../../../AIModels/SmartLost.Ai.Api/README.md#shared-api-key-setup-on-macos-and-windows) when connecting a new device. With an empty URL, enable `MockAdapters:Enabled` explicitly to use the simulated adapters. The inbound demo endpoints remain Development-only. Trusted workflows can resolve ListingsPhotoClient to read private uploaded revisions using ListingsPhotos:BaseUrl and ListingsPhotos:ApiKey. Anonymous demo endpoints continue to use test photos. After upload, separate authenticated Listings POSTs enqueue draft photo work. In Kind, Matching consumes the dedicated RabbitMQ queue, stores work and Qwen suggestions in PhotoAnalyses, and commits DINO vectors to ImageEmbeddings. Drafts remain outside the candidate pool.
@@ -121,7 +121,7 @@ Matching owns the `matchingservice` PostgreSQL database. Only Matching accesses 
 | Table | Contents | Key constraints |
 | --- | --- | --- |
 | `PhotoAnalyses` | Durable work and per-operation state for a draft photo revision, Qwen suggestions in JSONB, DINO model and dimensions | Stable ID for operation and revision, optimistic lease token and due-work index. |
-| `SearchListings` | Projection of a confirmed listing; `Id` is the logical Listings ID | `CurrentPhotoId`/`CurrentPhotoRevision` both null or both set; `text[]` category/trait keys; `xmin` concurrency |
+| `SearchListings` | Projection of a published listing from Listings search snapshots; `Id` is the logical Listings ID | `CurrentPhotoId`/`CurrentPhotoRevision` both null or both set; `text[]` category/trait keys; `xmin` concurrency |
 | `ImageEmbeddings` | Cached `real[]` vectors; pgvector reads them through the `"Vector"::vector` cast | Unique `UX_ImageEmbeddings_Target` on listing, photo, revision, model and preprocessing version |
 | `EmbeddingPreparationTasks` | Durable embedding work, lease and retry state | Same unique target `UX_EmbeddingPreparationTasks_Target`; `xmin` optimistic concurrency for claims |
 
@@ -138,9 +138,32 @@ rebuild an existing embedding is no longer found by its photo/model index. Its `
 extension without `CASCADE` and keeps the vectors. Current suggestion ranking still reads
 vectors into memory; no runtime query uses pgvector yet.
 
-There are no foreign keys to Listings or Auth. The projection will be derived from
-confirmed Listings data through explicit contracts, and photo access will go through
-Listings using the `IListingPhotoReader` port. The standalone
+There are no foreign keys to Listings or Auth. Photo access goes through Listings using the
+`IListingPhotoReader` port.
+
+### Listing snapshot projection
+
+Listings publishes a version-1 [`ListingSearchSnapshot`](../../Contracts/SmartLost.Contracts.Listings/ListingSearchSnapshot.cs)
+(`listings.listing.search-snapshot`) for every change sequence of a published listing. With
+`ListingSnapshots:ConsumerEnabled=true`, each API replica polls `smartlost.matching.listing-snapshots`
+through the shared `RabbitMqQueueConsumer` (`IdleDelay` default 2 s, `RetryDelay` 5 s under the same
+section). `ListingSnapshotInbox` checks the envelope type and version and sends
+`ApplyListingSnapshotCommand`. The handler builds `SearchListing` and calls
+`ISearchListingRepository.UpsertIfNewerAsync`, a single `INSERT ... ON CONFLICT DO UPDATE ... WHERE`
+statement that replaces the row only when the stored `ChangeSequence` is older. The delivery is
+acknowledged after that statement commits.
+
+| Outcome | Meaning |
+| --- | --- |
+| Applied | Newer sequence; the projection was created or replaced |
+| Stale | Equal or older sequence (duplicate, late or backfill snapshot); nothing changed |
+| Suppressed | Newer sequence with values the projection rejects, such as a colour above 50 characters; stored as ineligible at that sequence so older snapshots stay blocked |
+
+Messages with another type or version, malformed JSON, empty listing/owner IDs, an undefined
+type, or revision/sequence below 1 are rejected without requeue. A database or broker error
+leaves the delivery unacknowledged for redelivery. Kubernetes enables the consumer and its
+binding; Compose has no broker, so it is off there. Snapshots do not yet create embedding
+preparation tasks. The standalone
 [AI experiments](../../../AIModels/README.md) remain a separate solution, and there are
 no project references to them.
 
@@ -267,7 +290,9 @@ endpoints through `WebApplicationFactory`. It needs no database or Docker. The
 [integration suite](../../../tests/Matching/SmartLost.MatchingService.IntegrationTests/README.md)
 uses disposable PostgreSQL 16 with pgvector to verify concurrent claims through HTTP, persisted
 attempt-limit recovery, that readiness fails until migration without creating tables, fresh and
-upgraded pgvector migrations and exact cosine distances for known vectors. Both suites are included in Matching.slnx and the root solution.
+upgraded pgvector migrations, exact cosine distances for known vectors, and the snapshot consumer
+against real RabbitMQ (duplicates, out-of-order and racing backfill deliveries, two replicas,
+acknowledgement after commit, rejection and suppression). Both suites are included in Matching.slnx and the root solution.
 
 Infrastructure translates EF concurrency failures to `matching.concurrent_update`
 (HTTP 409) without adding EF dependencies to Application. Before another claim, expired
@@ -275,6 +300,13 @@ work at MaximumAttempts becomes Failed with `matching.attempts_exhausted`; activ
 remain protected. No schema migration is needed for these behavior changes.
 
 ## Local verification
+
+On 2026-11-28, the Listings snapshot projection was checked locally (not in hosted CI): the
+Matching unit suite (123 tests) and PostgreSQL/RabbitMQ integration suite (12 tests, including
+four `ListingSnapshotConsumerTests`) passed, as did the Listings, Auth and BuildingBlocks suites.
+Removing the newer-sequence `WHERE` clause made three consumer tests fail. No Kind cluster was
+started, so the Kubernetes consumer, bindings and backfill `kubectl exec` were only rendered and
+inspected.
 
 On 2026-11-28, pgvector enablement was checked locally (not in hosted CI): the Matching unit
 suite (118 tests) and PostgreSQL integration suite (8 tests, including the three

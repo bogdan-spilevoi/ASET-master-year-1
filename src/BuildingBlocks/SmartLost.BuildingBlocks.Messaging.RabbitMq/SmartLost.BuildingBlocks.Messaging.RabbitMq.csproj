@@ -3,5 +3,6 @@
     <ProjectReference Include="../SmartLost.BuildingBlocks.Application/SmartLost.BuildingBlocks.Application.csproj" />
     <PackageReference Include="RabbitMQ.Client" Version="7.2.2" />
     <PackageReference Include="Microsoft.Extensions.Options.ConfigurationExtensions" Version="10.0.12" />
+    <PackageReference Include="Microsoft.Extensions.Hosting.Abstractions" Version="10.0.12" />
   </ItemGroup>
 </Project>

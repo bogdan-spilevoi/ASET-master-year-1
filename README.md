@@ -253,7 +253,7 @@ will be logical references, without foreign keys between service databases.
 | `SmartLost.BuildingBlocks.Application` | Sequential FluentValidation pipeline, reusable `BasePaginatedValidator<T>`/`IPaginatedRequest`, explicit domain-exception mapping, optional transaction/cache/authorization/profiling behaviors and shared profiling contexts, query cache metadata/contract, transaction/Outbox contracts, `EmailMessage`/`IEmailSender` contract and `ICurrentUser` |
 | `SmartLost.BuildingBlocks.AspNetCore` | `ToActionResult`, HTTP `ProblemDetails`, sanitized unexpected-error handler, scoped HTTP current-user adapter and API registration |
 | `SmartLost.BuildingBlocks.Infrastructure` | Generic EF unit-of-work/transaction adapters, optional OutboxDbContext with separate event coordinator; Redis-backed query cache with service/environment-scoped keys and a process-local store when Redis is unconfigured; `SmtpEmailOptions`/`SmtpEmailSender`; EF Outbox mapping/staging, leased delivery/retry/dead letters with `OutboxOptions.MessageTypes` filtering, and opt-in read-only inspection/continuous delivery hosts; each service owns its table and delivery adapter |
-| [`SmartLost.BuildingBlocks.Messaging.RabbitMq`](src/BuildingBlocks/SmartLost.BuildingBlocks.Messaging.RabbitMq/README.md) | Opt-in persistent mandatory publishing, durable topic topology and publisher confirms; no database dependency |
+| [`SmartLost.BuildingBlocks.Messaging.RabbitMq`](src/BuildingBlocks/SmartLost.BuildingBlocks.Messaging.RabbitMq/README.md) | Opt-in persistent mandatory publishing, durable topic topology and publisher confirms, plus a manual-acknowledgement queue consumer; no database dependency |
 
 The root, Listings and Matching solutions include the contracts project. Both runtime
 Domain models use its ListingType. Generated NMF enums remain separate, with tests checking
@@ -607,12 +607,17 @@ Auth publishes `auth.user.created` and `auth.user.identity_changed` to the share
 requests go directly from the email worker to Mailpit.
 
 The Listings worker polls due Outbox rows in bounded batches, publishes persistent mandatory
-messages to topic exchange `smartlost.events` / durable queue
-`smartlost.listings.notifications`, and marks them processed only after broker confirms.
-Failures use existing retry/lease/dead-letter fields. `ProcessedOn` means broker acceptance;
-Matching consumes draft-analysis requests from its dedicated queue. Existing payloads are notification metadata, not full
-Matching snapshots. Duplicate delivery is possible. Local worker startup defaults to
-read-only Inspect; see [settings/modes](src/Services/Listings/SmartLost.ListingsService.Worker/README.md).
+messages to topic exchange `smartlost.events`, and marks them processed only after broker confirms.
+Decision notifications go to `smartlost.listings.notifications`. Every change sequence of a
+published listing produces a version-1 [`ListingSearchSnapshot`](src/Contracts/SmartLost.Contracts.Listings/ListingSearchSnapshot.cs)
+(`listings.listing.search-snapshot`), staged in the same transaction as the change and routed to
+`smartlost.matching.listing-snapshots`. Matching consumes that queue and draft-analysis requests
+from their own queues. It applies a snapshot only when its `ChangeSequence` is newer and
+acknowledges after the projection commits, so duplicates and late or backfilled snapshots cannot
+reopen a withdrawn listing. Failures use existing retry/lease/dead-letter fields. `ProcessedOn`
+means broker acceptance. Local worker startup defaults to read-only Inspect; the finite Backfill
+mode stages snapshots for listings published earlier. See
+[settings/modes and backfill](src/Services/Listings/SmartLost.ListingsService.Worker/README.md).
 
 ## Database and migrations
 
@@ -667,9 +672,12 @@ The [module guide](src/Services/Listings/SmartLost.ListingsService.Infrastructur
 has offline inspection, new migration and SQL generation commands. Selected local domain
 notifications are staged through the shared OutboxDbContext atomically with business saves;
 event collections are ignored as EF columns. The seed uses the shared EF unit of work.
-The migration adds one table to the same database and does not backfill historical events.
-The worker supports Inspect and broker-confirmed RabbitMQ Publish modes. Complete Matching
-snapshot delivery and suggestion ranking remain future work. Listings commits draft publication, decisions and recovery through its transactional commands.
+AddListingsOutbox adds the Outbox table. AddListingMatchingAvailability adds
+`Listings.MatchingAvailability` and derives Reserved/Consumed from existing Accepted/Confirmed
+decisions with hand-written SQL in the migration. Migrations do not backfill historical
+messages; run the worker's Backfill mode once after deploying this change. The worker supports
+Inspect, broker-confirmed RabbitMQ Publish and Backfill modes. Suggestion ranking remains future
+work. Listings commits draft publication, decisions and recovery through its transactional commands.
 
 `SmartLost.MatchingService.Api` owns the separate `matchingservice` PostgreSQL database
 (connection string `MatchingDatabase`). It is reachable only from Matching. Its
@@ -846,7 +854,7 @@ dotnet test tests/Listings/SmartLost.ListingsService.IntegrationTests/SmartLost.
 dotnet test tests/Matching/SmartLost.MatchingService.IntegrationTests/SmartLost.MatchingService.IntegrationTests.csproj --no-build --no-restore --configuration Release --logger trx --results-directory artifacts/tests/integration/SmartLost.MatchingService.IntegrationTests
 ```
 
-All three APIs enable the shared BuildingBlocks profiling, authorization and caching behaviors; the shared registration defaults remain opt-in. Only attributed requests require authorization or use query caching. Matching photo analysis caches successful immutable labels for five minutes after every photo-access check; suggestions and Auth identity remain uncached. Cached results are stored in Redis when `ConnectionStrings:Redis` is set; unit tests use the process-local store, and the Listings/Matching integration suites start a real Redis 8.8 container to verify cross-instance hits, expiry, unreadable entries, outages and photo-access checks on hits (see [query caching](docs/QUERY_CACHING.md)). Stage/AI decorators and AI policies stay in Matching. The [PostgreSQL integration suite](tests/Matching/SmartLost.MatchingService.IntegrationTests/README.md) runs on the pinned pgvector image. It verifies HTTP 409 for competing xmin claims, durable failure after an exhausted lease, pgvector on a fresh database, an upgrade of a `postgres:16-alpine` volume holding a DINOv3 embedding, and exact `<=>` cosine distances for known vectors. AI deadlines reject late results; real adapters must still cooperate with cancellation to stop underlying work. Query caching needs no database schema change.
+All three APIs enable the shared BuildingBlocks profiling, authorization and caching behaviors; the shared registration defaults remain opt-in. Only attributed requests require authorization or use query caching. Matching photo analysis caches successful immutable labels for five minutes after every photo-access check; suggestions and Auth identity remain uncached. Cached results are stored in Redis when `ConnectionStrings:Redis` is set; unit tests use the process-local store, and the Listings/Matching integration suites start a real Redis 8.8 container to verify cross-instance hits, expiry, unreadable entries, outages and photo-access checks on hits (see [query caching](docs/QUERY_CACHING.md)). Stage/AI decorators and AI policies stay in Matching. The [PostgreSQL integration suite](tests/Matching/SmartLost.MatchingService.IntegrationTests/README.md) runs on the pinned pgvector image. It verifies HTTP 409 for competing xmin claims, durable failure after an exhausted lease, pgvector on a fresh database, an upgrade of a `postgres:16-alpine` volume holding a DINOv3 embedding, exact `<=>` cosine distances for known vectors, and the listing snapshot consumer against real RabbitMQ (duplicate, out-of-order and racing-backfill delivery, two replicas, acknowledgement after commit). The Listings suite verifies snapshot staging, routing, a backfill racing a withdrawal and the availability migration. AI deadlines reject late results; real adapters must still cooperate with cancellation to stop underlying work. Query caching needs no database schema change.
 
 Coverlet configuration and the inline coverage/test gates are documented in the
 [CI guide](.github/README.md#local-net-commands).

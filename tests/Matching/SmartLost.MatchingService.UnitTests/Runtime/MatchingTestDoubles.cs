@@ -55,6 +55,41 @@ internal sealed class FakeListings : ISearchListingRepository
     {
         return Task.FromResult<IReadOnlyList<SearchListing>>([.. Items.Where(listing => listing.Id != source.Id)]);
     }
+
+    /// <summary>Sequence checkpoints written by suppression, which keeps no descriptive values.</summary>
+    public Dictionary<Guid, long> Suppressed { get; } = [];
+
+    public Task<bool> UpsertIfNewerAsync(SearchListing listing, CancellationToken cancellationToken)
+    {
+        if (Sequence(listing.Id) >= listing.ChangeSequence)
+        {
+            return Task.FromResult(false);
+        }
+
+        Items.RemoveAll(item => item.Id == listing.Id);
+        Suppressed.Remove(listing.Id);
+        Items.Add(listing);
+        return Task.FromResult(true);
+    }
+
+    public Task<bool> SuppressIfNewerAsync(Guid listingId, ListingType type, Guid authorId, int sourceRevision, long changeSequence,
+        DateOnly occurredOn, CancellationToken cancellationToken)
+    {
+        if (Sequence(listingId) >= changeSequence)
+        {
+            return Task.FromResult(false);
+        }
+
+        Items.RemoveAll(item => item.Id == listingId);
+        Suppressed[listingId] = changeSequence;
+        return Task.FromResult(true);
+    }
+
+    private long Sequence(Guid listingId)
+    {
+        return Items.FirstOrDefault(item => item.Id == listingId)?.ChangeSequence
+            ?? (Suppressed.TryGetValue(listingId, out long sequence) ? sequence : 0);
+    }
 }
 
 internal sealed class FakeEmbeddings : IImageEmbeddingRepository

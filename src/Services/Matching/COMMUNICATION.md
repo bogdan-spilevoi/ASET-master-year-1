@@ -142,6 +142,50 @@ Failure and retry paths that are implemented:
   unavailable or an entry is unreadable, inference runs once and the request still
   succeeds; write failures are only logged (warning 2103/2104). HTTP mode sends the test image to the configured runtime; non-success or malformed responses follow the existing inference failure path.
 
+## Listing search snapshot projection
+
+Listings sends a version-1 `listings.listing.search-snapshot` for every change sequence of a
+published listing (see the [Listings diagram](../Listings/COMMUNICATION.md#current-listing-search-snapshots)).
+When `ListingSnapshots:ConsumerEnabled` is true, each Matching API replica runs the shared
+`RabbitMqQueueConsumer` on `smartlost.matching.listing-snapshots`. Solid arrows are implemented.
+
+```mermaid
+sequenceDiagram
+    participant R as RabbitMQ smartlost.matching.listing-snapshots
+    participant C as RabbitMqQueueConsumer (each API replica)
+    participant I as ListingSnapshotInbox
+    participant H as ApplyListingSnapshotCommandHandler
+    participant DB as Matching PostgreSQL SearchListings
+    C->>R: 1. BasicGet, manual acknowledgement
+    C->>I: 2. Handle body in a fresh scope
+    I->>I: 2.1 Check envelope type and version 1, parse the JSON contract
+    I->>H: 3. MediatR command (profiling, validation of identity and sequence)
+    H->>H: 3.1 SearchListing.Create normalizes and validates values
+    H->>DB: 4. One INSERT ... ON CONFLICT DO UPDATE WHERE stored ChangeSequence is older (auto-commit)
+    DB-->>H: 4.1 One affected row means Applied, none means Stale
+    H-->>I: 5. Applied, Stale or Suppressed
+    I-->>C: 6. true
+    C->>R: 7. BasicAck after the statement committed
+```
+
+Failure and retry paths:
+
+- **Duplicate or older snapshot.** The conditional update affects no row (Stale), and the
+  delivery is acknowledged. A withdrawn listing at sequence N cannot become searchable from a
+  snapshot below N, including a backfill snapshot that raced the withdrawal.
+- **Concurrent replicas.** Both consumers poll the same queue. PostgreSQL serializes the
+  single statement per listing row, so the highest sequence wins regardless of order.
+- **Values Matching cannot store** (for example a colour above 50 characters). Arrow 4 instead
+  records the newer sequence as ineligible, keeping other columns or inserting a placeholder
+  (Suppressed), so older snapshots stay blocked.
+- **Unprocessable message** (wrong type/version, malformed JSON, empty IDs, sequence below 1).
+  The inbox returns false and the consumer rejects it without requeue; there is no broker DLQ.
+- **Database or broker failure.** The exception skips arrow 7. The consumer disposes its
+  channel and reconnects after `ListingSnapshots:RetryDelay`, and RabbitMQ redelivers the
+  unacknowledged message.
+
+The projection does not create embedding preparation tasks yet; suggestions still rank in memory.
+
 ## Database schema and pgvector
 
 Compose, Kubernetes and the integration tests run Matching's database on the digest-pinned
@@ -208,6 +252,8 @@ flowchart LR
     Redis["Shared redis:6379 Deployment (with Listings); no PVC or host port"]
     Operator -->|"9. Apply Redis with its Secret, warn and continue on readiness timeout"| Redis
     Pod -->|"9.1 Photo-analysis cache via ConnectionStrings__Redis"| Redis
+    Broker["Shared rabbitmq:5672 StatefulSet"]
+    Pod -->|"10. Snapshot and draft-analysis consumers poll their queues (see snapshot sequence)"| Broker
 ```
 
 Failure paths: a failed migration Job exits nonzero, is retained for its logs and stops the
@@ -241,8 +287,6 @@ flowchart LR
     AI["Laptop Qwen / DINOv3 HTTP runtime"]
 
     Listings -.->|"1. Authenticated internal suggestion/analysis request"| Matching
-    Listings -.->|"2. Deliver search snapshots (Outbox)"| Matching
-    Matching -.->|"2.1 Apply snapshot with ChangeSequence checkpoint"| DB
     Worker -.->|"3. Claim due tasks; retry expired leases"| DB
     Matching -.->|"4. Rank compatible embeddings by SQL cosine distance on Vector::vector, then candidate listing ID"| DB
     Worker -.->|"3.1 Obtain authorized photo (real IListingPhotoReader)"| Listings
@@ -270,6 +314,12 @@ category synonym normalization are not implemented.
 - [Proposed matching components](../../../docs/diagrams/member-5/smartlost-matching-components.puml)
 
 ## Review notes
+
+- 2026-11-28: Implemented the Listings snapshot projection (new "Listing search snapshot
+  projection" sequence; Kubernetes arrow 10). Removed planned arrows 2 and 2.1. The consumer
+  uses the new shared BuildingBlocks `RabbitMqQueueConsumer`; the draft-analysis consumer,
+  HTTP routes, AI calls, ranking and embedding work are unchanged. Kubernetes enables the
+  consumer and binds `smartlost.matching.listing-snapshots`; Compose has no broker, so it stays off.
 
 - 2026-11-28: Matching's database image is now `pgvector/pgvector:0.8.7-pg16-trixie` (digest
   pinned) in Compose, Kubernetes and the integration tests. The `EnablePgvector` migration

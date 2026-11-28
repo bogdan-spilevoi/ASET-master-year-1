@@ -28,12 +28,17 @@ public sealed class ListingsOutboxIntegrationTests
         await using ListingsDbContext context = new(options);
         string initial = context.Database.GetMigrations().Single(name => name.EndsWith("_InitialCreate", StringComparison.Ordinal));
         await context.GetService<IMigrator>().MigrateAsync(initial, timeout.Token);
-        var listing = Listing.CreateDraft(Guid.NewGuid(), ListingType.Lost);
-        context.Listings.Add(listing);
-        await context.SaveChangesAsync(timeout.Token);
+        // A draft row written by the InitialCreate schema; later migrations add columns the current model maps.
+        var draftId = Guid.NewGuid();
+        await context.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO "Listings" ("Id", "AuthorId", "Type", "Title", "Description", "Location", "OccurredOn", "Traits", "State", "Revision", "ChangeSequence")
+            VALUES ({draftId}, {Guid.NewGuid()}, {(int)ListingType.Lost}, '', '', '', {default(DateOnly)}, {Array.Empty<string>()}, 0, 1, 0)
+            """, timeout.Token);
         await context.Database.MigrateAsync(timeout.Token);
-        Assert.Equal(listing.Id, (await context.Listings.SingleAsync(timeout.Token)).Id);
-        Assert.Equal(3, (await context.Database.GetAppliedMigrationsAsync(timeout.Token)).Count());
+        Listing listing = await context.Listings.SingleAsync(timeout.Token);
+        Assert.Equal(draftId, listing.Id);
+        Assert.Equal(MatchingAvailability.Available, listing.MatchingAvailability);
+        Assert.Equal(4, (await context.Database.GetAppliedMigrationsAsync(timeout.Token)).Count());
         DateTime now = new(2026, 11, 17, 12, 0, 0, DateTimeKind.Utc);
         listing.UpdateDetails(listing.AuthorId, listing.Revision, "Bag", "Blue bag", "Library", DateOnly.FromDateTime(now), now);
         listing.AddCategory(listing.AuthorId, listing.Revision, Category.Create("bag"));

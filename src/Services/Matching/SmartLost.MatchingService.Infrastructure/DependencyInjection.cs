@@ -44,11 +44,23 @@ public static class DependencyInjection
         services.AddScoped<Analysis.DraftAnalysisResults>();
         services.AddScoped<Analysis.DraftAnalysisInbox>();
         services.AddScoped<Analysis.DraftAnalysisProcessor>();
-        if (configuration.GetValue<bool>("DraftAnalysis:WorkerEnabled"))
+        bool draftAnalysis = configuration.GetValue<bool>("DraftAnalysis:WorkerEnabled");
+        bool listingSnapshots = configuration.GetValue<bool>("ListingSnapshots:ConsumerEnabled");
+        if (draftAnalysis || listingSnapshots)
         {
             services.AddRabbitMqTransport(configuration);
+        }
+
+        if (draftAnalysis)
+        {
             services.AddHostedService<Analysis.DraftAnalysisConsumer>();
             services.AddHostedService<Analysis.DraftAnalysisWorker>();
+        }
+
+        if (listingSnapshots)
+        {
+            services.AddRabbitMqQueueConsumer<Projection.ListingSnapshotInbox>(SmartLost.Contracts.Listings.ListingSearchSnapshot.Queue,
+                settings => configuration.GetSection("ListingSnapshots").Bind(settings));
         }
         services.AddScoped<MatchingDemoSeeder>();
         string? url = configuration["AiRuntime:BaseUrl"];

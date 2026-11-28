@@ -143,6 +143,9 @@ namespace SmartLost.ListingsService.Infrastructure.Persistence.Migrations
                         .IsRequired()
                         .HasColumnType("text");
 
+                    b.Property<int>("MatchingAvailability")
+                        .HasColumnType("integer");
+
                     b.Property<DateOnly>("OccurredOn")
                         .HasColumnType("date");
 

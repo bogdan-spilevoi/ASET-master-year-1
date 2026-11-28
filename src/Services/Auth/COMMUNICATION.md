@@ -251,6 +251,10 @@ on `http://localhost:8025` through `./k8s.sh ui mailpit`.
 
 ## Review notes
 
+- 2026-11-28: Reviewed the shared BuildingBlocks change that adds `RabbitMqQueueConsumer`
+  and a Hosting abstractions dependency to Messaging.RabbitMq. Auth does not register the
+  consumer; its identity worker keeps using only the publisher. All Auth arrows are unchanged.
+
 - 2026-11-28: Reviewed the root Compose change that moves only `matching-db` to the pinned
   `pgvector/pgvector:0.8.7-pg16-trixie` image. `auth-db` stays `postgres:16-alpine` with its
   own volume, port 5432 and migrations; Auth has no pgvector and no connection to Matching's

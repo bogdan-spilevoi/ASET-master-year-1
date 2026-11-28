@@ -16,6 +16,26 @@ public static class RabbitMqServiceCollectionExtensions
         return services;
     }
 
+    /// <summary>Adds a polling consumer for one queue; call <see cref="AddRabbitMqTransport"/> once as well.</summary>
+    public static IServiceCollection AddRabbitMqQueueConsumer<THandler>(this IServiceCollection services, string queue,
+        Action<RabbitMqQueueConsumerOptions>? configure = null)
+        where THandler : class, IRabbitMqMessageHandler
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        ArgumentException.ThrowIfNullOrWhiteSpace(queue);
+        services.AddOptions<RabbitMqQueueConsumerOptions>(RabbitMqQueueConsumerOptions.NameFor<THandler>())
+            .Configure(settings =>
+            {
+                settings.Queue = queue;
+                configure?.Invoke(settings);
+            })
+            .Validate(settings => settings.IsValid(), "The RabbitMQ queue consumer needs a queue and positive delays.")
+            .ValidateOnStart();
+        services.TryAddScoped<THandler>();
+        services.AddHostedService<RabbitMqQueueConsumer<THandler>>();
+        return services;
+    }
+
     public static IServiceCollection AddRabbitMqTransport(this IServiceCollection services, IConfiguration configuration)
     {
         ArgumentNullException.ThrowIfNull(services);

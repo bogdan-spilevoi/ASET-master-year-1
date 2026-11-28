@@ -3,6 +3,7 @@ using SmartLost.BuildingBlocks.Core.Validation;
 using SmartLost.Contracts.Listings;
 using SmartLost.ListingsService.Domain.Enums;
 using SmartLost.ListingsService.Domain.Errors;
+using SmartLost.ListingsService.Domain.ValueObjects;
 
 namespace SmartLost.ListingsService.Domain.Entities;
 
@@ -46,6 +47,9 @@ public partial class Listing : AggregateRoot<Guid>
     {
         get; private set;
     }
+
+    /// <summary>Set by match decisions and recoveries; only an Open, Available listing is searchable.</summary>
+    public MatchingAvailability MatchingAvailability { get; private set; } = MatchingAvailability.Available;
 
     public int Revision { get; private set; } = 1;
 
@@ -238,13 +242,46 @@ public partial class Listing : AggregateRoot<Guid>
     internal void AdvanceSequence()
     {
         ChangeSequence++;
-        AddDomainEvent(new Events.ListingChanged(Id, Revision, ChangeSequence, State));
+        AddDomainEvent(new Events.ListingChanged(CaptureSearchState()));
+    }
+
+    /// <summary>
+    /// Captures the current searchable state. Requires the loaded aggregate, including its photo and
+    /// category assignments with their categories.
+    /// </summary>
+    public ListingSearchState CaptureSearchState()
+    {
+        string[] categoryKeys = [.. _categories.Select(assignment => assignment.Category?.NormalizedName
+            ?? throw new InvalidOperationException("Load each category assignment with its category before capturing the listing."))
+            .Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)];
+        return new ListingSearchState(Id, AuthorId, Type, State, Revision, ChangeSequence, OccurredOn, Location, Colour,
+            [.. _traits], categoryKeys, Photo?.Id, Photo?.Revision,
+            State == ListingState.Open && MatchingAvailability == MatchingAvailability.Available);
+    }
+
+    internal void Reserve()
+    {
+        MatchingAvailability = MatchingAvailability.Reserved;
+    }
+
+    internal void Release()
+    {
+        if (MatchingAvailability == MatchingAvailability.Reserved)
+        {
+            MatchingAvailability = MatchingAvailability.Available;
+        }
     }
 
     internal void MarkRecovered()
     {
         State = ListingState.Closed;
         ClosureReason = Enums.ClosureReason.Recovered;
+        MatchingAvailability = MatchingAvailability.Consumed;
+    }
+
+    internal void ConsumeMatching()
+    {
+        MatchingAvailability = MatchingAvailability.Consumed;
     }
 
     private void ValidatePublication(DateTime publishedAtUtc)

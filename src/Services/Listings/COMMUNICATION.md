@@ -310,8 +310,8 @@ flowchart LR
     Caller -->|"1. Execute Domain methods"| Domain
     Caller -->|"2. Save through EF / managed unit of work"| Context
     Context -->|"2.1 Map tracked domain notifications before saving"| Mapper
-    Domain -->|"2.2 Stable event ID/time + notification metadata"| Mapper
-    Mapper -->|"2.3 Versioned JSON envelope; unknown local events ignored"| Context
+    Domain -->|"2.2 Stable event ID/time; ListingChanged carries the search state at its sequence"| Mapper
+    Mapper -->|"2.3 listings.listing.search-snapshot v1 or decision metadata v1; unknown local events ignored"| Context
     Context -->|"3. Commit business rows + Outbox rows atomically"| DB
     Context -->|"3.1 Clear captured domain events after successful commit"| Domain
     Worker -->|"4. Every 10 seconds create/dispose a fresh scope"| Reader
@@ -326,8 +326,9 @@ and Outbox changes; rollback retains domain events on entity references and disc
 tracked state. Inspection filters out processed/dead-lettered rows but may show leased
 or deferred-retry messages. It never changes attempts, leases, processing timestamps or
 errors. Repeated polls can log the same oldest batch. Inspect is the local default;
-Publish is selected in Kubernetes and follows the separate flow below. Existing payloads
-are not complete Matching snapshots. AddListingsOutbox does not backfill earlier changes.
+Publish is selected in Kubernetes and follows the separate flow below. Listing messages are
+complete search snapshots; decision messages remain notification metadata. Migrations do not
+backfill earlier changes; the separate Backfill mode below does.
 
 ```mermaid
 flowchart LR
@@ -337,11 +338,13 @@ flowchart LR
     Publisher["Shared RabbitMqOutboxPublisher"]
     Broker["RabbitMQ topic exchange smartlost.events"]
     Queue[("Durable smartlost.listings.notifications queue / PVC")]
+    SnapshotQueue[("Durable smartlost.matching.listing-snapshots queue")]
     Worker -->|"1. Every 2 seconds create/dispose batch scope"| Processor
     Processor -->|"2. Claim due rows with expiring leases; increment attempts"| DB
-    Processor -->|"3. Stable envelope ID and metadata payload"| Publisher
+    Processor -->|"3. Stable envelope ID and versioned payload"| Publisher
     Publisher -->|"3.1 Lazy durable topology; persistent mandatory publish"| Broker
-    Broker -->|"3.2 Route listings.*"| Queue
+    Broker -->|"3.2 Route listings.* (decision metadata)"| Queue
+    Broker -->|"3.3 Route listings.listing.search-snapshot to Matching"| SnapshotQueue
     Broker -->|"4. Confirm or return/nack/disconnect"| Publisher
     Publisher -->|"4.1 Awaited success or exception"| Processor
     Processor -->|"5. Confirm: ProcessedOn; failure: retry/dead letter; clear lease"| DB
@@ -349,8 +352,62 @@ flowchart LR
 
 `ProcessedOn` means broker acceptance, not consumer application. Matching consumes draft-analysis requests on its dedicated queue. Failures retry with backoff, up to 8 attempts, then remain dead-lettered in
 PostgreSQL; automatic replay is not implemented. Expired claims can be recovered. A crash
-after confirm before DB update can duplicate an ID. Future consumers need deduplication
-and stale-sequence handling; retries/parallel workers do not guarantee aggregate ordering.
+after confirm before DB update can duplicate an ID, and retries do not guarantee ordering.
+Matching applies a snapshot only when its change sequence is newer, so duplicates and late
+snapshots do not change its projection (see the [Matching diagram](../Matching/COMMUNICATION.md)).
+
+## Current listing search snapshots
+
+Every change that advances a published listing's `ChangeSequence` stages one snapshot for that
+listing in the same transaction. Solid arrows are implemented.
+
+```mermaid
+sequenceDiagram
+    actor Owner
+    participant H as Lifecycle command handler
+    participant D as Listing / MatchDecision / Recovery
+    participant DB as Listings PostgreSQL
+    participant W as Listings worker (Publish)
+    participant R as RabbitMQ
+    Owner->>H: 1. Publish, withdraw, accept, cancel or confirm recovery
+    H->>DB: 1.1 Load listings with photo and categories (AutoInclude)
+    H->>D: 2. Change state, reserve/release/consume availability
+    D->>D: 2.1 Advance ChangeSequence of each affected listing and capture its search state
+    H->>DB: 3. Commit business rows and one snapshot row per sequence advance
+    W->>DB: 4. Claim due Outbox rows
+    W->>R: 5. Publish listings.listing.search-snapshot v1 with confirms
+    W->>DB: 6. Mark ProcessedOn after the broker confirms
+```
+
+| Change | Snapshots staged |
+| --- | --- |
+| Publication | The listing, `Eligible = true` |
+| Content, photo or category edit of an Open listing | The listing, current eligibility |
+| Acceptance (reservation) | Lost and Found, both `Eligible = false` |
+| Cancel acceptance (release) | Lost and Found, both eligible again if Open |
+| Withdrawal | The listing (`Eligible = false`), then every counterpart of its invalidated decisions; an accepted counterpart is released |
+| Recovery confirmation | Lost (Closed) and Found (consumed), both `Eligible = false` |
+
+Drafts never stage snapshots. A rolled-back command stages nothing. A failed concurrency
+check on either listing rolls back the whole change, so committed sequences per listing are
+consecutive and match the state each snapshot carries.
+
+```mermaid
+flowchart LR
+    Operator["Operator: Worker:Mode=Backfill (dotnet run or kubectl exec)"]
+    Backfill["ListingSnapshotBackfill"]
+    DB[("Listings PostgreSQL")]
+    Publisher["Running Publish worker"]
+    Operator -->|"1. Start a finite process"| Backfill
+    Backfill -->|"2. Read IDs of listings with ChangeSequence above 0"| DB
+    Backfill -->|"3. Per batch, one SELECT of listings + photo + categories"| DB
+    Backfill -->|"4. INSERT snapshot rows; ID from listing + sequence; ON CONFLICT DO NOTHING"| DB
+    Backfill -->|"5. Log counts, stop; exit code 1 on failure"| Operator
+    Publisher -->|"6. Deliver the rows like any other snapshot"| DB
+```
+
+A withdrawal that commits during a backfill has a higher sequence than the state the backfill
+read, so Matching keeps the withdrawal. Reruns stage only listings whose sequence changed.
 One classic broker/queue with a PVC is persistent but not highly available.
 
 ## Current development API documentation flow
@@ -477,6 +534,14 @@ The separate draft-analysis flow above handles explicit requests to process the 
 - [Proposed publication activity](../../../docs/diagrams/member-4/smartlost-publication-activity.puml)
 
 ## Review notes
+
+- 2026-11-28: Listings now stages a version-1 `listings.listing.search-snapshot` for every
+  change sequence of every affected published listing (Outbox flow arrows 2.2–2.3, RabbitMQ
+  arrows 3–3.3, new snapshot sequence and backfill diagrams). It replaces the
+  `listings.listing-changed` metadata message. `Listings.MatchingAvailability` records
+  reservations and recoveries for eligibility. The worker gains a finite Backfill mode. Shared
+  BuildingBlocks gained the RabbitMQ queue consumer that Matching uses; Listings does not
+  consume messages. Draft analysis, photo reads and public routes are unchanged.
 
 - 2026-11-28: Reviewed the root Compose change that moves only `matching-db` to the pinned
   `pgvector/pgvector:0.8.7-pg16-trixie` image. `listings-db` stays `postgres:16-alpine` with

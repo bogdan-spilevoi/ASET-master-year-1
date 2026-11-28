@@ -1,8 +1,8 @@
 # Listings Outbox worker
 
-Standalone .NET 10 host with explicit `Worker:Mode`: **Inspect** (default) or **Publish**.
-Kubernetes selects Publish. Root Compose does not start this worker or RabbitMQ.
-There is no HTTP listener, migration on startup or Matching consumer.
+Standalone .NET 10 host with explicit `Worker:Mode`: **Inspect** (default), **Publish** or the
+finite **Backfill**. Kubernetes runs Publish continuously. Root Compose does not start this
+worker or RabbitMQ. There is no HTTP listener or migration on startup.
 See [communication diagrams](../COMMUNICATION.md).
 
 ## Modes
@@ -11,9 +11,12 @@ See [communication diagrams](../COMMUNICATION.md).
 | --- | --- |
 | Inspect | Shared no-tracking reader samples the oldest 20 pending rows every 10 seconds; logs metadata only. Never claims, acknowledges or changes attempts. Deferred/leased rows may appear repeatedly. |
 | Publish | Shared delivery host polls every 2 seconds using a fresh scope; processor leases due rows and sends up to 20 through the shared RabbitMQ publisher. |
+| Backfill | Stages the current search snapshot of every published listing in the Outbox, logs the counts and exits; exit code 1 on failure. Publish delivers the rows. |
 
-Publish connects lazily and declares durable topic exchange `smartlost.events`, durable
-classic queue `smartlost.listings.notifications`, binding `listings.*`. Messages are
+Publish connects lazily and declares durable topic exchange `smartlost.events` and the
+configured durable classic queues: `smartlost.listings.notifications` (binding `listings.*`)
+and, in Kubernetes and the example settings, `smartlost.matching.listing-snapshots`
+(binding `listings.listing.search-snapshot`). Messages are
 persistent, mandatory and awaited with publisher confirms. `ProcessedOn` records broker
 acceptance, **not consumer processing**. The queue can accumulate messages without a
 consumer. Messages are not automatically deleted from the Outbox after delivery.
@@ -23,29 +26,48 @@ minutes); default maximum is 8 attempts, then the row is dead-lettered **in Post
 There is no automatic dead-letter replay, broker DLQ or alerting component. Inspect the
 row/error and correct the cause before a controlled manual replay. Expired leases can be
 reclaimed; host cancellation can leave an in-flight lease until its 2-minute expiry.
-A duplicate is possible after broker acknowledgement but before the DB update. Future
-consumers need ID deduplication and ChangeSequence handling; ordering is not guaranteed.
+A duplicate is possible after broker acknowledgement but before the DB update, and
+ordering is not guaranteed. Matching's snapshot consumer applies only a strictly newer
+`ChangeSequence`, which makes duplicates and late snapshots no-ops.
 
 No broker availability check occurs when there are no due messages. A Running worker
 means the process is alive; review logs and Outbox state to assess actual delivery.
 `OutboxDelivery:PollInterval` accepts 1 second–1 hour. See the
 [transport configuration](../../../BuildingBlocks/SmartLost.BuildingBlocks.Messaging.RabbitMq/README.md).
 
-## Database and notification contracts
+## Database and message contracts
 
-Apply `AddListingsOutbox` through the [migration commands](../SmartLost.ListingsService.Infrastructure/README.md#ef-cli).
-Business changes and notifications share the Listings transaction. No additional RabbitMQ
-migration is needed. Current version-1 payloads:
+Apply the Listings migrations, including `AddListingMatchingAvailability`, through the
+[migration commands](../SmartLost.ListingsService.Infrastructure/README.md#ef-cli).
+Business changes and their messages share the Listings transaction. Current version-1 payloads:
 
 | Type | Payload |
 | --- | --- |
-| `listings.listing-changed` | Listing ID, revision, change sequence and state. |
+| `listings.listing.search-snapshot` | [`ListingSearchSnapshot`](../../../Contracts/SmartLost.Contracts.Listings/ListingSearchSnapshot.cs): listing, owner, type, occurrence date, source revision, change sequence, current photo ID/revision, search eligibility, category keys, colour, traits and location. One per change sequence of every affected published listing. |
 | `listings.match-decision-changed` | Decision ID, state and optional recovery ID. |
 
-Envelopes preserve event ID/time. These metadata notifications are **not full Matching
-snapshots**. Matching integration is still pending; no consumer or cross-service DB access
-has been added. Migration/unchanged seed reruns do not invent historical notifications.
-No mutation HTTP endpoint is introduced.
+Envelopes preserve event ID/time. The former `listings.listing-changed` metadata
+notification is no longer written; rows already in an Outbox still publish to the
+notifications queue. Drafts produce no snapshot. Migrations and unchanged seed reruns do not
+invent historical messages; use Backfill for listings published before this contract.
+
+## Snapshot backfill
+
+Backfill reads the IDs of all listings with `ChangeSequence > 0`, then loads them in batches of
+`SnapshotBackfill:BatchSize` (default 100, 1–1000) with one SQL statement per batch. Each
+listing's row, photo and categories therefore come from one database snapshot, labelled with the
+sequence that was read. Message IDs are derived from listing ID and change sequence, and rows are
+inserted with `ON CONFLICT DO NOTHING`, so a rerun stages rows only for listings that changed
+since. A lifecycle change that commits during the backfill gets its own newer snapshot, so the
+older backfill snapshot cannot overwrite it in Matching.
+
+```sh
+dotnet run --project src/Services/Listings/SmartLost.ListingsService.Worker -- --SettingsFile "$PWD/src/Services/Listings/SmartLost.ListingsService.Worker/outboxsettings.json" --Worker:Mode Backfill
+kubectl --context kind-smartlost-local -n smartlost exec deployment/listings-outbox-worker -- dotnet SmartLost.ListingsService.Worker.dll --Worker:Mode Backfill
+```
+
+The second command runs a one-off process inside the running Publish worker container, which
+already has the database settings; the Publish process there delivers the staged rows.
 
 ## Local host
 

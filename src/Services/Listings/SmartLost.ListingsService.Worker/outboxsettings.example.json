@@ -7,6 +7,7 @@
     "PollInterval": "00:00:10"
   },
   "Worker": { "Mode": "Inspect" },
+  "SnapshotBackfill": { "BatchSize": 100 },
   "OutboxDelivery": { "PollInterval": "00:00:02" },
   "RabbitMq": {
     "HostName": "localhost",
@@ -16,6 +17,9 @@
     "Password": "replace-with-local-rabbitmq-password",
     "Exchange": "smartlost.events",
     "ConnectionName": "smartlost-listings-outbox",
-    "Bindings": { "smartlost.listings.notifications": ["listings.*"] }
+    "Bindings": {
+      "smartlost.listings.notifications": ["listings.*"],
+      "smartlost.matching.listing-snapshots": ["listings.listing.search-snapshot"]
+    }
   }
 }

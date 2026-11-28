@@ -36,6 +36,18 @@ No real Listings, AI or external receiver is contacted.
     afterward.
   - **Pinned images.** `docker-compose.yml` and the Matching Kubernetes StatefulSet use the
     tested image reference.
+- `ListingSnapshotConsumerTests` share one pgvector database and one `rabbitmq:4.4.0-management`
+  broker. They run the Development API host with only the snapshot consumer enabled, publish
+  with the Listings Outbox publisher and read outcomes from consumer log events:
+  - A published snapshot is projected with normalized values. Its duplicate is Stale and
+    leaves the row's `xmin` unchanged.
+  - A withdrawal (2) delivered before its racing backfill snapshot (1) stays ineligible; the
+    reverse order ends the same. Two API hosts then consume 40 shuffled sequences for one
+    listing and the projection ends at sequence 40, ineligible.
+  - A simulated database failure on the first write leaves the message unacknowledged; the
+    consumer reconnects and the redelivery applies it once.
+  - Malformed and sequence-0 messages are rejected. A colour above 50 characters at sequence 2
+    is Suppressed (ineligible), and the older eligible snapshot is then Stale.
 - `PhotoAnalysisRedisCacheTests` starts a disposable `redis:8.8.4-alpine` container and two
   API instances with shared fake photo reader/analyzer. No database is needed. The second
   instance returns the first instance's nested labels from Redis without calling the

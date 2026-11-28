@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using SmartLost.BuildingBlocks.Application.Outbox;
 using SmartLost.BuildingBlocks.Application.Transactions;
 using SmartLost.BuildingBlocks.Infrastructure;
@@ -35,6 +36,19 @@ public static class DependencyInjection
     {
         services.AddListingsDatabase(configuration);
         services.AddBuildingBlocksOutboxInspection<ListingsDbContext>(settings => configuration.GetSection("OutboxInspection").Bind(settings));
+        return services;
+    }
+
+    /// <summary>Finite mode that stages one search snapshot per published listing, then stops the host.</summary>
+    public static IServiceCollection AddListingsSnapshotBackfill(this IServiceCollection services, IConfiguration configuration)
+    {
+        services.AddListingsDatabase(configuration);
+        services.TryAddSingleton(TimeProvider.System);
+        services.AddOptions<ListingSnapshotBackfillOptions>().Bind(configuration.GetSection(ListingSnapshotBackfillOptions.SectionName))
+            .Validate(settings => settings.BatchSize is >= 1 and <= 1000, "SnapshotBackfill:BatchSize must be between 1 and 1000.")
+            .ValidateOnStart();
+        services.AddScoped<ListingSnapshotBackfill>();
+        services.AddHostedService<ListingSnapshotBackfillService>();
         return services;
     }
 

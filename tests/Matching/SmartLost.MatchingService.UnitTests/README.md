@@ -22,6 +22,10 @@ The suite covers the NMF model and the runtime Matching code. Runtime tests live
   `DROP EXTENSION IF EXISTS vector` on rollback) against the PostgreSQL model (no connection), EF repositories and unit of work on the EF InMemory provider, the demo
   seeder, the mock photo/DINOv3/Qwen adapters and the read-only database readiness check
   (refused loopback connection and pending-migration result mapping).
+- `ListingSnapshotProjectionTests`: Applied/Stale ordering and normalization in the
+  `ApplyListingSnapshotCommand` handler, suppression of unacceptable values that blocks older
+  snapshots, validator codes, the inbox's type/version/JSON checks and failure rejection, and
+  consumer registration only when `ListingSnapshots:ConsumerEnabled` is true.
 - `MatchingApiTests`: the HTTP test endpoints through `WebApplicationFactory` with EF InMemory.
   This covers the seeded flow, the recent-logs endpoint and buffer, 400/404/409/503 mapping, the Development-only restriction,
   the startup checks for the mock opt-in and connection string, and `/health/live` (200

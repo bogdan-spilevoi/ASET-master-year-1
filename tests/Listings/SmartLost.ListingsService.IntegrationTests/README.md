@@ -42,6 +42,23 @@ retained on republish, demonstrating why future consumers require deduplication.
 containers use random host ports/test-only credentials and are removed by the fixture.
 These are protocol integration tests, not a security scan of the deployable broker image.
 
+## Listing search snapshots
+
+ListingSnapshotIntegrationTests uses PostgreSQL 16 and, for the first case, RabbitMQ 4.4:
+
+- **Commit and routing.** A rolled-back reservation stages no snapshot. A committed one stages
+  ineligible snapshots for both listings with photo, owner and category keys. The shared
+  publisher routes all four snapshots to `smartlost.matching.listing-snapshots`.
+- **Backfill racing a withdrawal.** A command interceptor commits a withdrawal after the
+  backfill read the Open listing and before it inserted its Outbox row. The backfill row is
+  sequence 1 and eligible; the withdrawal row is sequence 2 and ineligible, so the newest
+  sequence is ineligible. A rerun adds the sequence-2 backfill row once; another adds nothing.
+- **Migration.** Upgrading from AddPhotoPayloads derives Reserved for an Accepted pair,
+  Consumed for a Confirmed pair and Available for a listing with only an invalidated decision.
+
+ListingsMigrationIntegrationTests and ListingsOutboxIntegrationTests now expect four migrations;
+the upgrade case inserts its pre-existing draft with InitialCreate-era SQL.
+
 ## Redis query cache
 
 RedisQueryCacheIntegrationTests starts disposable `redis:8.8.4-alpine` containers through

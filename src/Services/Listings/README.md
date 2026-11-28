@@ -14,13 +14,13 @@ retains generated ModelElements, metamodel metadata and XMI samples.
 
 [Infrastructure](SmartLost.ListingsService.Infrastructure/README.md) now implements
 ListingsDbContext, entity configurations, a design-time factory, scoped DI registration
-and the InitialCreate, AddListingsOutbox and AddPhotoPayloads migrations. [Root Compose](../../../docker-compose.yml) manages
+and the InitialCreate, AddListingsOutbox, AddPhotoPayloads and AddListingMatchingAvailability migrations. [Root Compose](../../../docker-compose.yml) manages
 its local PostgreSQL container alongside the Auth and Matching databases. The executable [API](SmartLost.ListingsService.Api/README.md)
 now exposes public category/listing/detail reads through [Application CQRS](SmartLost.ListingsService.Application/README.md).
 Its [Dockerfile](SmartLost.ListingsService.Api/Dockerfile) and the root Compose file
 run the API beside its own database, retaining a separate data volume.
-A standalone [worker](SmartLost.ListingsService.Worker/README.md) supports read-only Inspect
-and RabbitMQ Publish modes. Local Kubernetes enables confirmed, persistent publishing to
+A standalone [worker](SmartLost.ListingsService.Worker/README.md) supports read-only Inspect,
+RabbitMQ Publish and a finite snapshot Backfill mode. Local Kubernetes enables confirmed, persistent publishing to
 a durable queue. Authenticated users can [upload a draft with a photo](SmartLost.ListingsService.Api/README.md#upload-a-draft-from-swagger). Owners can request Qwen traits and DINO embeddings separately and poll the analysis from Listings Swagger. Owners can edit and publish drafts, then record manual decisions, recovery or withdrawal. See the [Swagger walkthrough](SmartLost.ListingsService.Api/README.md#publish-and-recover-from-swagger).
 Runtime layers do not reference Modeling or NMF.
 
@@ -44,7 +44,7 @@ code/configuration/test changes; CI checks document changes and reviewers check 
 | [Domain](SmartLost.ListingsService.Domain/README.md) | Manual entity declarations and business behavior. | BuildingBlocks.Core, Contracts.Listings. |
 | [Infrastructure](SmartLost.ListingsService.Infrastructure/README.md) | Service-owned EF persistence, migration tooling and worker registration; blob adapters pending. | Application, Domain, BuildingBlocks.Infrastructure. |
 | [Modeling](SmartLost.ListingsService.Modeling/README.md) | Ecore/NMeta/XMI representation, independent of runtime entity maintenance. | NMF-Basics; no runtime project references. |
-| [Worker](SmartLost.ListingsService.Worker/README.md) | Inspect/Publish Outbox host; broker-confirmed delivery in Kubernetes, no HTTP listener. | Infrastructure, shared RabbitMQ transport.  |
+| [Worker](SmartLost.ListingsService.Worker/README.md) | Inspect/Publish Outbox host and finite snapshot Backfill; broker-confirmed delivery in Kubernetes, no HTTP listener. | Infrastructure, shared RabbitMQ transport.  |
 
 [Listings.slnx](Listings.slnx) and root [Aset.slnx](../../../Aset.slnx) list the same
 project files, alongside shared dependencies and Listings tests; solutions do not
@@ -58,8 +58,11 @@ values and existing JSON representation are unchanged; no database migration is 
 Only Listings accesses its database; private photo payloads live in its PostgreSQL database. Auth user IDs and Matching
 identifiers are logical references, without cross-service physical foreign keys.
 Listings checks ownership, reviewed revisions, active reservations and consumed Found eligibility.
-Withdrawal invalidates outstanding decisions. The unit of work saves domain changes and Outbox
-notifications together. Matching receives explicit draft analysis requests. The suggestions
+Withdrawal invalidates outstanding decisions. The unit of work saves domain changes and their
+Outbox messages together. Every change sequence of a published listing stages a version-1
+search snapshot for Matching's projection, including reservation, release, withdrawal and
+recovery of each affected listing; drafts stage none. Matching also receives explicit draft
+analysis requests. The suggestions
 route is a 501 placeholder until candidate comparison is implemented.
 
 ## Development

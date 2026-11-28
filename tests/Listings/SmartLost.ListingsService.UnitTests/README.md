@@ -32,7 +32,13 @@ Seed-only is deliberately not launched through WebApplicationFactory: that facto
 requires a started host and can race the intentional exit/disposal of this CLI mode.
 The HTTP factory always sets SeedData:Only=false; ordinary HTTP tests still exercise Main.
 Swagger checks include document title, UI document URL and Production unavailability.
-Outbox tests cover notification mapping, implicit save atomicity, managed commit/rollback,
+`ListingSearchSnapshotTests` cover the snapshot raised for publication and Open edits (none for
+drafts), reservation, release, withdrawal with counterpart release, a reservation held elsewhere,
+recovery, the acceptance guard, incomplete category loading, one save staging a snapshot for every
+affected listing after AutoInclude loading, the SQLite backfill (drafts skipped, idempotent rerun,
+newer sequence after a change), stable backfill IDs and the Backfill worker mode, including its
+failure exit code.
+Outbox tests cover snapshot mapping, implicit save atomicity, managed commit/rollback,
 read-only worker host configuration and reversible AddListingsOutbox mapping. BuildingBlocks
 tests cover bounded no-tracking reads, unchanged delivery state, polling failures,
 cancellation and scope disposal. It does not deliver Outbox events or award points to real users. The

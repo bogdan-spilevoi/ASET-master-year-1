@@ -1,7 +1,8 @@
 # SmartLost.BuildingBlocks.Messaging.RabbitMq
 
-Opt-in RabbitMQ.Client 7.2.2 implementation of Application's `IOutboxMessagePublisher`.
-References Application only; it owns no service context or business schema. The Listings and Auth identity
+Opt-in RabbitMQ.Client 7.2.2 implementation of Application's `IOutboxMessagePublisher`, plus a
+generic polling queue consumer. References Application and Hosting abstractions only; it owns no
+service context or business schema. The Listings and Auth identity
 workers register this transport in `Publish` mode. Each configures its own queue and bindings.
 
 ## Registration and delivery
@@ -27,9 +28,27 @@ See the [Listings settings example](../../Services/Listings/SmartLost.ListingsSe
 Broker acknowledgement does not mean a consumer applied the event. At-least-once delivery
 can duplicate an ID after acknowledgement but before the Outbox update. Consumers must
 record/deduplicate IDs and handle obsolete ChangeSequence values; neither this publisher
-nor parallel workers guarantees per-aggregate delivery order. There is no consumer here.
+nor parallel workers guarantees per-aggregate delivery order.
 A single classic queue/broker with a PVC survives pod replacement, not loss of its disk or
 cluster; this local setup does not provide broker high availability.
+
+## Queue consumer
+
+`services.AddRabbitMqQueueConsumer<THandler>(queue, configure)` adds the hosted
+`RabbitMqQueueConsumer<THandler>` and a scoped `THandler : IRabbitMqMessageHandler`. Call
+`AddRabbitMqTransport(configuration)` once as well; the consumer declares the configured topology.
+
+- `BasicGet` with manual acknowledgement; one delivery at a time per consumer instance.
+- Each delivery is handled in a fresh scope. `true` acknowledges after the handler returns, so
+  the handler must commit first. `false` rejects without requeue (no broker DLQ here).
+- An exception disposes the channel and connection without acknowledging, waits `RetryDelay`
+  and reconnects; RabbitMQ redelivers the message.
+- `RabbitMqQueueConsumerOptions` are named per handler type (`NameFor<THandler>()`): `Queue`,
+  `IdleDelay` (wait after an empty poll, default 2 s, up to 1 minute) and `RetryDelay`
+  (default 5 s, up to 5 minutes), validated at startup.
+
+Handlers must be idempotent because delivery is at least once. Matching's listing snapshot
+inbox uses this consumer; its draft-analysis consumer predates it and keeps its own loop.
 
 ## Configuration
 
@@ -39,7 +58,9 @@ platform trust store and validates the configured hostname; it is disabled only 
 local cluster. Bindings maps queue names to nonempty arrays of topic routing keys.
 
 Unit tests exercise confirms, persistent/mandatory properties, reuse, concurrent calls,
-failures/reconnection and configuration. Listings integration tests use isolated real
+failures/reconnection and configuration, and the consumer's ack/reject, redelivery after a
+handler failure and option validation. Matching integration tests run the consumer against a
+real broker. Listings integration tests use isolated real
 RabbitMQ/PostgreSQL containers to verify confirms, returns, retries and broker restart.
 See the [shared guide](../../../docs/BUILDING_BLOCKS.md) and
 [Kubernetes runbook](../../../deploy/kubernetes/README.md).
