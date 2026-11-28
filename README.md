@@ -800,7 +800,8 @@ Development and have no service authentication. They are not the final Listings-
 Trusted services can call `GET /internal/matching/listings/{listingId}/visual-suggestions`
 with `X-Listings-Photo-Key` and an expected source revision. It returns a paginated pgvector
 ranking with similarity scores and listing/photo revisions. Listings calls it for the
-owner's suggestions feed and rechecks the ranked results against its own database. [Internal request and response contract](src/Services/Matching/README.md#internal-visual-suggestions)
+owner's suggestions feed and rechecks the ranked results against its own database. The optional
+`Matching:VisualLabelMaximumBonus` uses saved Qwen traits and defaults to zero. [Internal request and response contract](src/Services/Matching/README.md#internal-visual-suggestions)
 
 Owners can use [the focus endpoints](src/Services/Listings/SmartLost.ListingsService.Api/README.md#focus-on-my-item)
 from drafts or suggestions. Apply Matching's migrations through `TrackFocusCapacityResponses` before rollout.
@@ -962,6 +963,7 @@ change as code/configuration, using relative links and verified, secret-safe exa
 
 - [Matching journey verification, exact-search latency, real ONNX retrieval and Swagger walkthrough](docs/MATCHING_VALIDATION.md)
 - [Published suggestions performance](docs/MATCHING_PERFORMANCE.md)
+- [Optional label tie-breaker evaluation](docs/MATCHING_LABEL_EVALUATION.md)
 - [Attribute-driven query cache: implementation, flow, AOP explanation and observation commands](docs/QUERY_CACHING.md)
 - [Local Kubernetes Listings/Matching/PostgreSQL/Redis setup, migration Jobs and lifecycle](deploy/kubernetes/README.md)
 

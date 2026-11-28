@@ -8,6 +8,7 @@ using SmartLost.Contracts.Listings;
 using SmartLost.MatchingService.Application.Contracts;
 using SmartLost.MatchingService.Application.Interfaces;
 using SmartLost.MatchingService.Application.Queries.GetVisualSuggestions;
+using SmartLost.MatchingService.Application.Services;
 using SmartLost.MatchingService.Domain.Errors;
 using Xunit;
 
@@ -35,7 +36,7 @@ public sealed class VisualSuggestionQueryTests
         search.SearchAsync(_sourceId, 2, 20, null, CancellationToken.None)
             .Returns(new VisualSearchPage(revision, eligible, hasPhoto ? _photoId : null, hasPhoto ? 3 : null,
                 hasEmbedding ? _embeddingId : null, [], preparationFailed));
-        var handler = new GetVisualSuggestionsQueryHandler(search);
+        var handler = new GetVisualSuggestionsQueryHandler(search, new MatchingOptions());
 
         VisualSuggestionsResponse result = (await handler.Handle(new(_sourceId, 2, 20, null), CancellationToken.None)).Value;
 
@@ -57,7 +58,7 @@ public sealed class VisualSuggestionQueryTests
         {
             Hits = [lookahead]
         });
-        var handler = new GetVisualSuggestionsQueryHandler(search);
+        var handler = new GetVisualSuggestionsQueryHandler(search, new MatchingOptions());
 
         VisualSuggestionsResponse first = (await handler.Handle(new(_sourceId, 2, 1, null), CancellationToken.None)).Value;
 
@@ -77,7 +78,7 @@ public sealed class VisualSuggestionQueryTests
         var cursor = new VisualSearchCursor(Guid.NewGuid(), 2, 1d, Guid.NewGuid());
         search.SearchAsync(_sourceId, 1, 20, null, CancellationToken.None).Returns(projected);
         search.SearchAsync(_sourceId, 2, 20, cursor, CancellationToken.None).Returns(projected);
-        var handler = new GetVisualSuggestionsQueryHandler(search);
+        var handler = new GetVisualSuggestionsQueryHandler(search, new MatchingOptions());
 
         Result<VisualSuggestionsResponse> older = await handler.Handle(new(_sourceId, 1, 20, null), CancellationToken.None);
         Result<VisualSuggestionsResponse> expired = await handler.Handle(new(_sourceId, 2, 20, cursor.Encode()), CancellationToken.None);
@@ -86,6 +87,25 @@ public sealed class VisualSuggestionQueryTests
         Assert.Equal(MatchingErrors.SourceRevisionNewer, Assert.Single(older.Errors));
         Assert.Equal(MatchingErrors.VisualCursorExpired, Assert.Single(expired.Errors));
         Assert.Equal(MatchingErrors.InvalidVisualCursor, Assert.Single(malformed.Errors));
+    }
+
+    [Theory]
+    [InlineData(0, 0.02)]
+    [InlineData(0.02, 0)]
+    [InlineData(0.02, 0.04)]
+    public async Task AContinuationFromDifferentRankingSettingsRequiresRestart(double cursorBonus, double configuredBonus)
+    {
+        IVisualSuggestionSearch search = Substitute.For<IVisualSuggestionSearch>();
+        var cursor = new VisualSearchCursor(_embeddingId, 2, 0.00001, _photoId, cursorBonus);
+        var handler = new GetVisualSuggestionsQueryHandler(search, new MatchingOptions
+        {
+            VisualLabelMaximumBonus = configuredBonus
+        });
+
+        Result<VisualSuggestionsResponse> result = await handler.Handle(new(_sourceId, 2, 20, cursor.Encode()), CancellationToken.None);
+
+        Assert.Equal(MatchingErrors.VisualCursorExpired, Assert.Single(result.Errors));
+        await search.DidNotReceiveWithAnyArgs().SearchAsync(default, default, default, default, default);
     }
 
     [Fact]

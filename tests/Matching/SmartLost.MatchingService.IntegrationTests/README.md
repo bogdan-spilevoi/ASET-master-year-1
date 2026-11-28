@@ -87,3 +87,8 @@ See [service communication](../../../src/Services/Matching/COMMUNICATION.md) and
 The published-suggestions performance fixture counts reader, nonquery and scalar EF
 commands. See the [performance report](../../../docs/MATCHING_PERFORMANCE.md) for run
 commands, returned IDs and before/after measurements.
+
+The optional label ranker is covered in `ListingsSuggestionFeedTests.Labels.cs` for both
+owner directions and across a dismissed-page boundary. Run `BenchmarkExactSearch` with
+`SMARTLOST_SEARCH_LABEL_BENCHMARK=1` in addition to the usual opt-in flag to compare both
+ranking modes on the same 10,000-vector fixture with saved labels.

@@ -18,7 +18,10 @@ builder.Services.AddBuildingBlocksApi();
 
 MatchingProfilingOptions profiling = builder.Configuration.GetSection("Matching:Profiling").Get<MatchingProfilingOptions>()
     ?? new MatchingProfilingOptions();
-var matching = new MatchingOptions();
+var matching = new MatchingOptions
+{
+    VisualLabelMaximumBonus = builder.Configuration.GetValue<double>("Matching:VisualLabelMaximumBonus")
+};
 if (!string.IsNullOrWhiteSpace(builder.Configuration["AiRuntime:BaseUrl"]))
 {
     EmbeddingVersion dino = MatchingOptions.Dinov3Version;

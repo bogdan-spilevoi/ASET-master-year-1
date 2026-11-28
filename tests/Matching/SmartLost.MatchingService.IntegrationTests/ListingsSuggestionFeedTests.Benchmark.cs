@@ -17,6 +17,12 @@ public sealed partial class ListingsSuggestionFeedTests
     [SearchBenchmark]
     public async Task BenchmarkExactSearch()
     {
+        if (Environment.GetEnvironmentVariable("SMARTLOST_SEARCH_LABEL_BENCHMARK") == "1")
+        {
+            await BenchmarkLabelRankingPlanAsync();
+            return;
+        }
+
         const int Dismissals = 100;
         foreach (int candidates in new[] { 1_000, 10_000 })
         {
@@ -44,6 +50,36 @@ public sealed partial class ListingsSuggestionFeedTests
             {
                 await ExplainRankingAsync(owner, system, metrics);
             }
+            Assert.Equal((0, 0, 0), (system.Models.DinoCalls, system.Models.LocalizationCalls, system.Models.LabelCalls));
+        }
+    }
+
+    private static async Task BenchmarkLabelRankingPlanAsync()
+    {
+        const int Candidates = 10_000;
+        foreach (double bonus in new[] { 0d, 0.02d })
+        {
+            Console.WriteLine(FormattableString.Invariant($"LABEL BENCH maximum bonus {bonus}"));
+            var metrics = new SearchCommandTiming();
+            await using var system = new SuggestionHosts(metrics: metrics, labelBonus: bonus);
+            await system.StartAsync();
+            await SeedSearchBenchmarkAsync(system, Candidates);
+            await using MatchingDbContext db = system.MatchingDb();
+            await db.Database.ExecuteSqlRawAsync("""
+                INSERT INTO "PhotoAnalyses" ("Id", "ListingId", "PhotoId", "PhotoRevision", "Kind", "State",
+                    "Attempt", "AvailableAt", "Lease", "SuggestionsJson", "ModelVersion")
+                SELECT gen_random_uuid(), "Id", "CurrentPhotoId", "CurrentPhotoRevision", 0, 'Ready',
+                    0, now(), gen_random_uuid(),
+                    jsonb_build_object('uncertainties', '[]'::jsonb, 'objects', jsonb_build_array(
+                        jsonb_build_object('visibleText', jsonb_build_array('Lab ' || "Id"),
+                            'distinctiveFeatures', jsonb_build_array('tulip print ' || "Id")))),
+                    'qwen3-vl-4b-instruct:image-labels-v1'
+                FROM "SearchListings";
+                ANALYZE "PhotoAnalyses";
+                """);
+            using HttpClient owner = system.Client(BenchId(0, 3));
+            await MeasureAsync(owner, metrics, Candidates, "labels-page-one", null, 1, 1);
+            await ExplainRankingAsync(owner, system, metrics);
             Assert.Equal((0, 0, 0), (system.Models.DinoCalls, system.Models.LocalizationCalls, system.Models.LabelCalls));
         }
     }

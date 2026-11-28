@@ -20,6 +20,7 @@ data:
         }
       },
       "Matching": {
+        "VisualLabelMaximumBonus": 0,
         "Profiling": {
           "SlowOperationThreshold": "00:00:02",
           "SlowAiCallThreshold": "00:00:02",

@@ -3,11 +3,12 @@ using SmartLost.BuildingBlocks.Core.Results;
 using SmartLost.Contracts.Listings;
 using SmartLost.MatchingService.Application.Contracts;
 using SmartLost.MatchingService.Application.Interfaces;
+using SmartLost.MatchingService.Application.Services;
 using SmartLost.MatchingService.Domain.Errors;
 
 namespace SmartLost.MatchingService.Application.Queries.GetVisualSuggestions;
 
-public sealed class GetVisualSuggestionsQueryHandler(IVisualSuggestionSearch search)
+public sealed class GetVisualSuggestionsQueryHandler(IVisualSuggestionSearch search, MatchingOptions options)
     : IRequestHandler<GetVisualSuggestionsQuery, Result<VisualSuggestionsResponse>>
 {
     public async Task<Result<VisualSuggestionsResponse>> Handle(GetVisualSuggestionsQuery request, CancellationToken cancellationToken)
@@ -16,6 +17,11 @@ public sealed class GetVisualSuggestionsQueryHandler(IVisualSuggestionSearch sea
         if (request.Cursor is not null && !VisualSearchCursor.TryDecode(request.Cursor, out cursor))
         {
             return Result<VisualSuggestionsResponse>.Failure(MatchingErrors.InvalidVisualCursor);
+        }
+
+        if (cursor is not null && cursor.LabelMaximumBonus != options.VisualLabelMaximumBonus)
+        {
+            return Result<VisualSuggestionsResponse>.Failure(MatchingErrors.VisualCursorExpired);
         }
 
         VisualSearchPage page = await search.SearchAsync(request.ListingId, request.ExpectedSourceRevision,
@@ -44,7 +50,8 @@ public sealed class GetVisualSuggestionsQueryHandler(IVisualSuggestionSearch sea
         VisualSuggestion[] suggestions = status == VisualSuggestionStatus.Ready
             ? [.. page.Hits.Take(request.PageSize).Select(hit =>
                 new VisualSuggestion(hit.ListingId, hit.ListingRevision, hit.PhotoId, hit.PhotoRevision, 1d - hit.Distance,
-                    new VisualSearchCursor(page.SourceEmbeddingId!.Value, request.ExpectedSourceRevision, hit.Distance, hit.ListingId).Encode()))]
+                    new VisualSearchCursor(page.SourceEmbeddingId!.Value, request.ExpectedSourceRevision, hit.RankDistance, hit.ListingId,
+                        options.VisualLabelMaximumBonus).Encode()))]
             : [];
         string? nextCursor = status == VisualSuggestionStatus.Ready && page.Hits.Count > request.PageSize ? suggestions[^1].Cursor : null;
 

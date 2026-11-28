@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
+using SmartLost.Contracts.Listings;
 using SmartLost.MatchingService.Application.Contracts;
 using SmartLost.MatchingService.Application.Interfaces;
 using SmartLost.MatchingService.Application.Services;
@@ -9,7 +10,7 @@ namespace SmartLost.MatchingService.Infrastructure.Persistence.Repositories;
 public sealed class VisualSuggestionSearch(MatchingDbContext context, MatchingOptions options) : IVisualSuggestionSearch
 {
     // A single PostgreSQL statement uses one snapshot for status, ranking and cursor validation.
-    private const string SearchQuery = """
+    private const string Sources = """
         WITH active_crops AS NOT MATERIALIZED (
             SELECT selection."ListingId", selection."PhotoId", selection."PhotoRevision", job."RepresentationId" AS "Id",
                 job."Vector", job."ModelVersion", job."PreprocessingVersion"
@@ -43,7 +44,10 @@ public sealed class VisualSuggestionSearch(MatchingDbContext context, MatchingOp
                 AND e."ModelVersion" = @model
                 AND e."PreprocessingVersion" = @preprocessing
             WHERE l."Id" = @listing_id
-        ), distances AS (
+        )
+        """;
+    private const string Distances = """
+        (
             SELECT candidate."Id" AS "ListingId", candidate."SourceRevision" AS "ListingRevision",
                 candidate."CurrentPhotoId" AS "PhotoId", candidate."CurrentPhotoRevision" AS "PhotoRevision",
                 CASE WHEN cardinality(e."Vector") = cardinality(s."Vector")
@@ -60,25 +64,35 @@ public sealed class VisualSuggestionSearch(MatchingDbContext context, MatchingOp
                 AND CASE WHEN s."Type" = 'Lost'
                     THEN candidate."OccurredOn" - s."OccurredOn"
                     ELSE s."OccurredOn" - candidate."OccurredOn" END >= @minimum_date_difference
-        ), page AS (
-            SELECT * FROM distances
+        )
+        """;
+    private const string VisualOnly = Sources + ", distances AS " + Distances + """
+        , ranked AS (SELECT *, "Distance" AS "RankDistance" FROM distances)
+        """;
+    private const string LabelAssisted = Sources + ", distances AS MATERIALIZED " + Distances + VisualSuggestionLabelSql.Ranking;
+    private const string Page = """
+        , page AS (
+            SELECT * FROM ranked
             WHERE "Distance" IS NOT NULL AND (NOT @has_cursor
-                OR ("Distance", "ListingId") > (@cursor_distance, @cursor_candidate))
-            ORDER BY "Distance", "ListingId"
+                OR ("RankDistance", "ListingId") > (@cursor_distance, @cursor_candidate))
+            ORDER BY "RankDistance", "ListingId"
             LIMIT @page_limit
         )
         SELECT s."SourceRevision", s."Eligible", s."CurrentPhotoId", s."CurrentPhotoRevision", s."EmbeddingId", s."PreparationFailed",
-            p."ListingId", p."ListingRevision", p."PhotoId", p."PhotoRevision", p."Distance"
+            p."ListingId", p."ListingRevision", p."PhotoId", p."PhotoRevision", p."Distance", p."RankDistance"
         FROM (VALUES (1)) AS seed(n)
         LEFT JOIN source s ON TRUE
         LEFT JOIN page p ON TRUE
-        ORDER BY p."Distance", p."ListingId"
+        ORDER BY p."RankDistance", p."ListingId"
         """;
 
     public async Task<VisualSearchPage> SearchAsync(Guid listingId, int expectedSourceRevision, int pageSize,
         VisualSearchCursor? cursor, CancellationToken cancellationToken)
     {
-        List<SearchRow> rows = await context.Database.SqlQueryRaw<SearchRow>(SearchQuery,
+        List<SearchRow> rows = await context.Database.SqlQueryRaw<SearchRow>(
+            options.VisualLabelMaximumBonus > 0 ? LabelAssisted + Page : VisualOnly + Page,
+            new NpgsqlParameter<int>("trait_kind", (int)DraftAnalysisKind.Traits),
+            new NpgsqlParameter<double>("label_bonus", options.VisualLabelMaximumBonus),
             new NpgsqlParameter<string>("model", options.EmbeddingVersion.ModelVersion),
             new NpgsqlParameter<string>("preprocessing", options.EmbeddingVersion.PreprocessingVersion),
             new NpgsqlParameter<Guid>("listing_id", listingId),
@@ -95,7 +109,10 @@ public sealed class VisualSuggestionSearch(MatchingDbContext context, MatchingOp
         return new VisualSearchPage(source.SourceRevision, source.Eligible.GetValueOrDefault(), source.CurrentPhotoId,
             source.CurrentPhotoRevision, source.EmbeddingId,
             [.. rows.Where(row => row.ListingId.HasValue).Select(row => new VisualSearchHit(row.ListingId!.Value,
-                row.ListingRevision!.Value, row.PhotoId!.Value, row.PhotoRevision!.Value, row.Distance!.Value))],
+                row.ListingRevision!.Value, row.PhotoId!.Value, row.PhotoRevision!.Value, row.Distance!.Value)
+            {
+                RankDistance = row.RankDistance!.Value
+            })],
             source.PreparationFailed.GetValueOrDefault());
     }
 
@@ -147,6 +164,11 @@ public sealed class VisualSuggestionSearch(MatchingDbContext context, MatchingOp
         }
 
         public int? PhotoRevision
+        {
+            get; init;
+        }
+
+        public double? RankDistance
         {
             get; init;
         }

@@ -1,32 +1,54 @@
 using System.Globalization;
+using SmartLost.MatchingService.Application.Services;
 
 namespace SmartLost.MatchingService.Application.Contracts;
 
-public sealed record VisualSearchCursor(Guid SourceEmbeddingId, int SourceRevision, double Distance, Guid CandidateId)
+public sealed record VisualSearchCursor(Guid SourceEmbeddingId, int SourceRevision, double Distance, Guid CandidateId,
+    double LabelMaximumBonus = 0)
 {
-    public const int MaximumLength = 110;
+    public const int MaximumLength = 140;
 
-    // Keep the database distance, not the similarity returned to clients, as the continuation key.
     public string Encode()
     {
-        return FormattableString.Invariant($"1:{SourceEmbeddingId:N}:{SourceRevision}:{Distance:R}:{CandidateId:N}");
+        // Version 1 continues to use the exact visual-only key. Version 2 also binds the label rule and bonus.
+        return LabelMaximumBonus == 0
+            ? FormattableString.Invariant($"1:{SourceEmbeddingId:N}:{SourceRevision}:{Distance:R}:{CandidateId:N}")
+            : FormattableString.Invariant($"2:{SourceEmbeddingId:N}:{SourceRevision}:{Distance:R}:{CandidateId:N}:{LabelMaximumBonus:R}");
     }
 
     public static bool TryDecode(string value, out VisualSearchCursor? cursor)
     {
         cursor = null;
-        if (value.Length > MaximumLength ||
-            value.Split(':') is not ["1", var source, var revision, var distance, var candidate] ||
-            !Guid.TryParseExact(source, "N", out Guid sourceId) || sourceId == Guid.Empty ||
-            !int.TryParse(revision, NumberStyles.None, CultureInfo.InvariantCulture, out int sourceRevision) || sourceRevision <= 0 ||
-            !double.TryParse(distance, NumberStyles.Float, CultureInfo.InvariantCulture, out double cosineDistance) ||
-            !double.IsFinite(cosineDistance) || cosineDistance is < 0 or > 2 ||
-            !Guid.TryParseExact(candidate, "N", out Guid candidateId) || candidateId == Guid.Empty)
+        if (value.Length > MaximumLength)
         {
             return false;
         }
 
-        cursor = new VisualSearchCursor(sourceId, sourceRevision, cosineDistance, candidateId);
+        string[] fields = value.Split(':');
+        double bonus = 0;
+        if (fields is ["2", _, _, _, _, var maximum])
+        {
+            if (!double.TryParse(maximum, NumberStyles.Float, CultureInfo.InvariantCulture, out bonus) ||
+                !double.IsFinite(bonus) || bonus is <= 0 or > MatchingOptions.VisualLabelBonusLimit)
+            {
+                return false;
+            }
+        }
+        else if (fields is not ["1", _, _, _, _])
+        {
+            return false;
+        }
+
+        if (!Guid.TryParseExact(fields[1], "N", out Guid sourceId) || sourceId == Guid.Empty ||
+            !int.TryParse(fields[2], NumberStyles.None, CultureInfo.InvariantCulture, out int revision) || revision <= 0 ||
+            !double.TryParse(fields[3], NumberStyles.Float, CultureInfo.InvariantCulture, out double distance) ||
+            !double.IsFinite(distance) || distance < -bonus || distance > 2 ||
+            !Guid.TryParseExact(fields[4], "N", out Guid candidateId) || candidateId == Guid.Empty)
+        {
+            return false;
+        }
+
+        cursor = new VisualSearchCursor(sourceId, revision, distance, candidateId, bonus);
         return true;
     }
 }

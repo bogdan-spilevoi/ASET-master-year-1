@@ -150,3 +150,6 @@ The owner suggestions feed requests bounded ranking batches of 20–100, and ret
 ten results. Overfetched results remain reachable through the public cursor. The API
 rechecks thumbnail access on every request and caches rendered bytes per replica by
 original photo ID, photo revision and rendering version. See [local performance validation](../../../docs/MATCHING_PERFORMANCE.md).
+
+Listings forwards Matching’s ranking cursors unchanged for owner suggestions. When Matching’s
+optional trait bonus changes, a 409 tells the client to restart with no cursor.

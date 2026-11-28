@@ -28,6 +28,7 @@ public sealed class VisualSuggestionSearchTests
         rows.Columns.Add("PhotoId", typeof(Guid));
         rows.Columns.Add("PhotoRevision", typeof(int));
         rows.Columns.Add("Distance", typeof(double));
+        rows.Columns.Add("RankDistance", typeof(double));
         rows.Columns.Add("PreparationFailed", typeof(bool));
         var cursor = new VisualSearchCursor(Guid.NewGuid(), 3, 0.12345678901234567, Guid.NewGuid());
         var listing = Guid.NewGuid();
@@ -36,7 +37,7 @@ public sealed class VisualSuggestionSearchTests
         if (hasHit)
         {
             rows.Rows.Add(3, true, sourcePhoto, 2, cursor.SourceEmbeddingId,
-                candidate.ListingId, candidate.ListingRevision, candidate.PhotoId, candidate.PhotoRevision, candidate.Distance);
+                candidate.ListingId, candidate.ListingRevision, candidate.PhotoId, candidate.PhotoRevision, candidate.Distance, candidate.RankDistance);
         }
         else
         {
@@ -77,6 +78,7 @@ public sealed class VisualSuggestionSearchTests
         public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand command, CommandEventData eventData,
             InterceptionResult<DbDataReader> result, CancellationToken cancellationToken = default)
         {
+            Assert.DoesNotContain("PhotoAnalyses", command.CommandText, StringComparison.Ordinal);
             Assert.Equal(sourceId, command.Parameters["listing_id"].Value);
             Assert.Equal(cursor.SourceEmbeddingId, command.Parameters["cursor_embedding"].Value);
             Assert.Equal(cursor.SourceRevision, command.Parameters["cursor_revision"].Value);

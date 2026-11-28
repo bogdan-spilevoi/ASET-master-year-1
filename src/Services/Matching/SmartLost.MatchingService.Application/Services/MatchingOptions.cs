@@ -20,6 +20,13 @@ public sealed record MatchingOptions
 
     public int FoundBeforeLostToleranceDays { get; init; } = CandidatePolicy.DefaultFoundBeforeLostToleranceDays;
 
+    public const double VisualLabelBonusLimit = 0.05;
+
+    public double VisualLabelMaximumBonus
+    {
+        get; init;
+    }
+
     public TimeSpan LeaseDuration { get; init; } = TimeSpan.FromMinutes(5);
 
     public TimeSpan RetryDelay { get; init; } = TimeSpan.FromMinutes(1);
@@ -29,6 +36,11 @@ public sealed record MatchingOptions
     public void Validate(MatchingProfilingOptions profiling)
     {
         ArgumentNullException.ThrowIfNull(profiling);
+        if (!double.IsFinite(VisualLabelMaximumBonus) || VisualLabelMaximumBonus is < 0 or > VisualLabelBonusLimit)
+        {
+            throw new InvalidOperationException("Matching:VisualLabelMaximumBonus must be between 0 and 0.05.");
+        }
+
         if (EmbeddingVersion is null || FoundBeforeLostToleranceDays < 0 || RetryDelay <= TimeSpan.Zero || MaximumAttempts < 1 ||
             LeaseDuration <= profiling.AiCallTimeout)
         {

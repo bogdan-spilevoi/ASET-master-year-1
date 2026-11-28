@@ -56,7 +56,8 @@ sequenceDiagram
 ```
 
 When a batch contains more visible hits than fit, the public cursor resumes after the
-tenth visible hit at its exact distance and ID. The page reads current data on every request. Unauthorized owners cannot access the
+tenth visible hit using Matching’s opaque ordering cursor. If the ranking configuration
+changes, Matching rejects the continuation and Listings returns 409. The page reads current data on every request. Unauthorized owners cannot access the
 feed or thumbnails. A stale thumbnail returns 404. Matching errors return 503 and
 stale continuations return 409. Browsing does not write review history.
 An eligible source with no ready representation returns Pending while work is outstanding

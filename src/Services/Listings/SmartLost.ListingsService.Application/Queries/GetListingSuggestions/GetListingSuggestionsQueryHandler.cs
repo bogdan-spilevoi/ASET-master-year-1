@@ -105,7 +105,7 @@ public sealed class GetListingSuggestionsQueryHandler(ICurrentUser user, ISugges
             cursor = batch.NextCursor;
             if (ranked.Count > PageSize)
             {
-                // Matching generated this cursor from the last consumed hit's raw distance,
+                // Matching generated this cursor from the last consumed hit's ordering key,
                 // including when the fetched batch is the final one.
                 cursor = ranked[PageSize - 1].Cursor;
                 if (string.IsNullOrEmpty(cursor))

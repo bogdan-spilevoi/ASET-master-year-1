@@ -319,7 +319,7 @@ public sealed partial class ListingsSuggestionFeedTests
     }
 
     private sealed class SuggestionHosts(bool brokered = false, DbCommandInterceptor? metrics = null,
-        TimeProvider? clock = null, int maximumAttempts = 1) : IAsyncDisposable
+        TimeProvider? clock = null, int maximumAttempts = 1, double labelBonus = 0) : IAsyncDisposable
     {
         private const string Key = "test-only-listings-matching-service-key";
         private readonly string _jwtKey = Guid.NewGuid().ToString("N") + Guid.NewGuid().ToString("N");
@@ -366,7 +366,7 @@ public sealed partial class ListingsSuggestionFeedTests
             settings["ListingsPhotos:ApiKey"] = Key;
             settings["MockAdapters:Enabled"] = "true";
             settings["PhotoFocus:WorkerEnabled"] = brokered ? "true" : "false";
-            _matching = new MatchingHost(settings, Models, () => new PrivatePhotoTransport(_listings.Server), metrics, clock, maximumAttempts);
+            _matching = new MatchingHost(settings, Models, () => new PrivatePhotoTransport(_listings.Server), metrics, clock, maximumAttempts, labelBonus);
             _listings = new ListingsHost(_listingsConnection, _jwtKey, () =>
                 new AfterResponseHandler(_matching.Server.CreateHandler(), () => AfterRanking?.Invoke() ?? Task.CompletedTask), metrics);
             await using (ListingsDbContext context = ListingsDb())
@@ -477,7 +477,7 @@ public sealed partial class ListingsSuggestionFeedTests
         }
 
         private sealed class MatchingHost(Dictionary<string, string?> settings, FocusModels models, Func<HttpMessageHandler> photos,
-            DbCommandInterceptor? metrics, TimeProvider? clock, int maximumAttempts) : WebApplicationFactory<Program>
+            DbCommandInterceptor? metrics, TimeProvider? clock, int maximumAttempts, double labelBonus) : WebApplicationFactory<Program>
         {
             protected override IHost CreateHost(IHostBuilder builder)
             {
@@ -495,7 +495,8 @@ public sealed partial class ListingsSuggestionFeedTests
                 {
                     services.AddSingleton(new MatchingOptions
                     {
-                        MaximumAttempts = maximumAttempts
+                        MaximumAttempts = maximumAttempts,
+                        VisualLabelMaximumBonus = labelBonus
                     });
                     if (metrics is not null)
                     {

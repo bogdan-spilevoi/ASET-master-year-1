@@ -246,8 +246,8 @@ sequenceDiagram
     C->>A: 1. GET visual suggestions with service key, revision and optional cursor
     A->>A: 2. Verify X-Listings-Photo-Key
     A->>Q: 3. Validate page request and read source with ranked candidates
-    Q->>DB: 4. Join current photo vectors, apply eligibility and date filters, order by distance and UUID
-    DB-->>Q: 5. Source metadata, ranked revisions and full-precision distances
+    Q->>DB: 4. Apply eligibility and dates, rank by distance minus any enabled saved-trait bonus, then UUID
+    DB-->>Q: 5. Source metadata, ranked revisions, raw distances and full-precision ordering keys
     Q-->>A: 6. Return status, similarities and per-hit continuations for ready rows
     A-->>C: 7. Return the status and page
 ```
@@ -258,7 +258,9 @@ vector return Pending. Candidates awaiting vectors are omitted until a fresh sea
 read their ready embeddings. Exhausted current-photo work reports Failed when there is no
 compatible stored representation. Listings calls the route from its owner feed and rechecks each
 batch against its own state. Matching reads only its own database for this query.
-Each continuation carries the exact distance, listing ID and source representation.
+Each continuation carries the exact ordering key, listing ID and source representation.
+Assisted continuations also carry the rule version and bonus cap. Enabled ranking reads
+matching original-photo traits in the same PostgreSQL statement. There are no inference calls.
 
 ## Local Kubernetes alternative
 

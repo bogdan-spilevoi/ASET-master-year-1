@@ -152,9 +152,32 @@ source cursor returns 409.
 PostgreSQL compares only current photos in the configured model and preprocessing version,
 with equal dimensions. Candidates must be eligible, opposite-type and from other authors.
 The actual Found date can precede the Lost date by at most one day by default. Category,
-colour, location and Qwen labels do not affect ranking. Results include listing and photo
-IDs and revisions and cosine similarity (`1 - distance`). The cursor uses the full PostgreSQL
-distance and listing UUID to resume after the last result.
+colour and location do not affect ranking. Results include listing and photo IDs and
+revisions and raw cosine similarity (`1 - distance`). The cursor carries the full PostgreSQL
+ordering key and listing UUID.
+
+#### Optional label tie-breaker
+
+`Matching:VisualLabelMaximumBonus` accepts values from 0 to 0.05 and defaults to 0.
+Set `Matching__VisualLabelMaximumBonus=0.02` in the Matching API process environment for
+a trial, or set the JSON value in Matching appsettings. For local Kind, set the value in
+[the Matching ConfigMap](../../../deploy/kubernetes/base/matching/configmap.yaml) and run
+`./k8s.sh deploy matching`. Set it back to 0 and restart or redeploy Matching for visual-only
+ranking. Use the same value on every Matching replica.
+
+Matching reads saved, successful Qwen traits for each exact current original photo revision.
+Only a single object with an empty uncertainty list is eligible. A current active crop has no
+attributed traits in this pipeline and contributes no label evidence. Shared specific legible
+text earns the full bonus. Shared distinctive marking phrases earn half. The rule normalizes
+case and whitespace, deduplicates observations and takes only the strongest evidence. Broad
+category, type and colour alone contribute zero. Missing evidence contributes zero.
+
+PostgreSQL ranks by cosine distance minus the bonus and then by listing UUID. Displayed
+similarity stays raw. A visual lead greater than the cap cannot be overturned. Visual-only
+cursors still work at cap 0. Label-assisted cursors bind the rule version and configured cap.
+A continuation for a different cap returns 409. Start again without a cursor. Paging reflects
+current stored data, including saved labels that may become ready between requests. Browsing
+makes zero inference calls. [Evaluation and query-plan comparison](../../../docs/MATCHING_LABEL_EVALUATION.md)
 
 | Status | Meaning |
 | --- | --- |
