@@ -15,9 +15,15 @@ public sealed class MatchingDbContext(DbContextOptions<MatchingDbContext> option
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
+        bool usePostgreSql = string.Equals(Database.ProviderName, "Npgsql.EntityFrameworkCore.PostgreSQL", StringComparison.Ordinal);
+        if (usePostgreSql)
+        {
+            // pgvector ranks the existing real[] vectors through an array-to-vector cast; the column type is unchanged.
+            modelBuilder.HasPostgresExtension("vector");
+        }
+
         modelBuilder.ApplyConfiguration(new Analysis.PhotoAnalysisWorkConfiguration());
-        modelBuilder.ApplyConfiguration(new SearchListingConfiguration(
-            string.Equals(Database.ProviderName, "Npgsql.EntityFrameworkCore.PostgreSQL", StringComparison.Ordinal)));
+        modelBuilder.ApplyConfiguration(new SearchListingConfiguration(usePostgreSql));
         modelBuilder.ApplyConfiguration(new ImageEmbeddingConfiguration());
         modelBuilder.ApplyConfiguration(new EmbeddingPreparationTaskConfiguration());
     }

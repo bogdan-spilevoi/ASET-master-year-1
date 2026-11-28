@@ -478,6 +478,12 @@ The separate draft-analysis flow above handles explicit requests to process the 
 
 ## Review notes
 
+- 2026-11-28: Reviewed the root Compose change that moves only `matching-db` to the pinned
+  `pgvector/pgvector:0.8.7-pg16-trixie` image. `listings-db` stays `postgres:16-alpine` with
+  its own volume, port 5433 and migrations; Listings has no pgvector and does not read
+  Matching's database. Photo reads and analysis calls to Matching are unchanged, so all
+  Listings arrows are unchanged.
+
 - 2026-11-21: Replaced the in-memory query cache with the shared Redis-backed
   `DistributedQueryCache`. Added Redis arrows to the Compose (10, 10.1), Kubernetes
   (12, 12.1) and category-cache (4.2, 5–5.2, 9.2) flows. Cached query, TTL, key inputs,

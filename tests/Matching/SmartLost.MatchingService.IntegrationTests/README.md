@@ -1,8 +1,10 @@
 # Matching PostgreSQL integration tests
 
-This suite requires Docker. Testcontainers starts a disposable PostgreSQL 16 database
-with random loopback ports and test-only credentials, applies the checked-in InitialCreate
-migration and removes the database afterward. No application database/settings are used.
+This suite requires Docker. Testcontainers starts disposable PostgreSQL 16 databases
+with random loopback ports and test-only credentials, applies the checked-in Matching
+migrations and removes the databases afterward. No application database/settings are used.
+Database fixtures use [`MatchingPostgreSqlImages.Current`](MatchingPostgreSqlImages.cs),
+the same digest-pinned `pgvector/pgvector:0.8.7-pg16-trixie` image as Compose and Kubernetes.
 
 The API runs in Development because its current endpoints are development-only. Tests
 replace the photo reader with static mock bytes and use the existing mock AI adapter.
@@ -16,6 +18,24 @@ No real Listings, AI or external receiver is contacted.
   Repeating the request preserves the terminal state.
 - `MatchingReadinessTests` uses a separate empty database. The readiness check reports the number of
   pending migrations and leaves the `public` schema empty; after `MigrateAsync` it is Healthy.
+- `PgvectorMigrationTests` covers the pgvector database:
+  - **Fresh database.** All migrations apply, the `vector` extension is 0.8.7 and
+    `ImageEmbeddings.Vector` is still `real[]`. Four 1024-dimension DINOv3 unit vectors
+    are ranked against `[1, 0, …]` with `"Vector"::vector <=> @query::real[]::vector`.
+    The order and the cosine distances 0.2, 0.4, 1.0 and 1.6 (±1e-6) are asserted.
+    Rolling back to `AddDraftPhotoAnalyses` removes only the extension and keeps the rows;
+    reapplying restores the same ranking.
+  - **Upgrade of a reused volume.** `postgres:16-alpine` migrates a Docker volume to
+    `AddDraftPhotoAnalyses` and stores a DINOv3 embedding plus a second model version with
+    case-differing text. After a clean stop, the pinned pgvector image opens the same volume.
+    Before the upgrade, amcheck reports `XX002` index corruption on
+    `IX_ImageEmbeddings_PhotoId_ModelVersion_PreprocessingVersion`. After `MigrateAsync`,
+    only `EnablePgvector` was pending, every B-tree index passes `bt_index_check`, and
+    `ImageEmbeddingRepository` returns the original vector unchanged. Its cosine distance to
+    `[0.8, 0.6, …]` is 0.04 and the other model version is excluded. The volume is deleted
+    afterward.
+  - **Pinned images.** `docker-compose.yml` and the Matching Kubernetes StatefulSet use the
+    tested image reference.
 - `PhotoAnalysisRedisCacheTests` starts a disposable `redis:8.8.4-alpine` container and two
   API instances with shared fake photo reader/analyzer. No database is needed. The second
   instance returns the first instance's nested labels from Redis without calling the

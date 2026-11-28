@@ -17,8 +17,9 @@ The suite covers the NMF model and the runtime Matching code. Runtime tests live
   real Redis is covered by the integration suite.
 - `MatchingProfilingTests`: stage and AI decorators, timeouts, cancellations, failures,
   slow-call warnings, correlation-ID sanitization and the MediatR pipeline order.
-- `MatchingInfrastructureTests`: the `InitialCreate` migration against the PostgreSQL model
-  (no connection), EF repositories and unit of work on the EF InMemory provider, the demo
+- `MatchingInfrastructureTests`: the `InitialCreate` migration and the `EnablePgvector`
+  migration (extension annotation, five `REINDEX TABLE` statements, no column change,
+  `DROP EXTENSION IF EXISTS vector` on rollback) against the PostgreSQL model (no connection), EF repositories and unit of work on the EF InMemory provider, the demo
   seeder, the mock photo/DINOv3/Qwen adapters and the read-only database readiness check
   (refused loopback connection and pending-migration result mapping).
 - `MatchingApiTests`: the HTTP test endpoints through `WebApplicationFactory` with EF InMemory.

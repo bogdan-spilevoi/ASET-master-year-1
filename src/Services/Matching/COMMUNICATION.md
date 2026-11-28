@@ -142,6 +142,34 @@ Failure and retry paths that are implemented:
   unavailable or an entry is unreadable, inference runs once and the request still
   succeeds; write failures are only logged (warning 2103/2104). HTTP mode sends the test image to the configured runtime; non-success or malformed responses follow the existing inference failure path.
 
+## Database schema and pgvector
+
+Compose, Kubernetes and the integration tests run Matching's database on the digest-pinned
+`pgvector/pgvector:0.8.7-pg16-trixie` image. Migrations are applied explicitly: by the EF CLI
+for Compose, by the `matching-migrate` bundle Job in Kubernetes and by `MigrateAsync` in the
+integration tests. API startup never migrates. Solid arrows are implemented.
+
+```mermaid
+sequenceDiagram
+    participant Op as EF CLI / migrate Job / integration test
+    participant DB as Matching PostgreSQL 16 + pgvector
+    participant API as Matching API
+    Op->>DB: 1. Read __EFMigrationsHistory and apply pending migrations in one transaction
+    Op->>DB: 1.1 EnablePgvector: CREATE EXTENSION IF NOT EXISTS vector
+    Op->>DB: 1.2 REINDEX TABLE for the five Matching tables
+    DB-->>Op: 2. Commit, or roll back and exit nonzero
+    API->>DB: 3. /health/ready compares migration history (read-only)
+    API->>DB: 4. Existing repositories read and write ImageEmbeddings.Vector as real[]
+```
+
+Arrow 1.2 rebuilds text indexes written by the former `postgres:16-alpine` (musl) image.
+They are misordered under glibc collation, and an existing embedding cannot be found by its
+photo/model index until they are rebuilt. A missing superuser privilege for arrow 1.1
+fails the whole migration (arrow 2) without partial changes. Until the migration is applied,
+readiness returns 503. Current suggestion ranking still loads vectors into memory (arrow 6.2.1
+above). The pgvector cast `"Vector"::vector <=> @query::real[]::vector` is exercised only by
+the integration tests so far. Auth and Listings databases are separate and have no pgvector.
+
 ## Local Kubernetes alternative
 
 The [local Kubernetes runbook](../../../deploy/kubernetes/README.md#matching-api-and-postgresql)
@@ -155,7 +183,7 @@ flowchart LR
     Build["Matching Dockerfile: default runtime + opt-in migrations target"]
     Images["Kind node image store"]
     Config["ConfigMaps matching-settings + matching-environment; Secret matching-credentials"]
-    Database["Headless matching-db:5432 / one PostgreSQL pod"]
+    Database["Headless matching-db:5432 / one PostgreSQL 16 + pgvector pod (UID 70)"]
     Storage[("PVC: database-data-matching-db-0")]
     Migration["Job matching-migrate: EF bundle"]
     Pod["Deployment matching-service: 2 API pods on :8080 (Development, mocks on)"]
@@ -169,7 +197,7 @@ flowchart LR
     Config -->|"3.2 PostgreSQL password"| Database
     Operator -->|"4. Recreate finished Job; refuse while one is active"| Migration
     Config -->|"4.1 ConnectionStrings__MatchingDatabase"| Migration
-    Migration -->|"4.2 Apply checked-in migrations; exit success or failure"| Database
+    Migration -->|"4.2 Apply checked-in migrations (EnablePgvector: extension + REINDEX); exit success or failure"| Database
     Operator -->|"5. Apply Matching overlay objects only after Job success; restart pods"| Pod
     Config -->|"5.1 JSON at /app/appsettings.json, envFrom environment, connection Secret"| Pod
     Pod -->|"6. Readiness /health/ready: connect + read migration history"| Database
@@ -216,6 +244,7 @@ flowchart LR
     Listings -.->|"2. Deliver search snapshots (Outbox)"| Matching
     Matching -.->|"2.1 Apply snapshot with ChangeSequence checkpoint"| DB
     Worker -.->|"3. Claim due tasks; retry expired leases"| DB
+    Matching -.->|"4. Rank compatible embeddings by SQL cosine distance on Vector::vector, then candidate listing ID"| DB
     Worker -.->|"3.1 Obtain authorized photo (real IListingPhotoReader)"| Listings
     Worker -.->|"3.2 Real AI adapter request"| Tunnel
     Tunnel -.->|"3.3 Forward to local runtime"| AI
@@ -241,6 +270,14 @@ category synonym normalization are not implemented.
 - [Proposed matching components](../../../docs/diagrams/member-5/smartlost-matching-components.puml)
 
 ## Review notes
+
+- 2026-11-28: Matching's database image is now `pgvector/pgvector:0.8.7-pg16-trixie` (digest
+  pinned) in Compose, Kubernetes and the integration tests. The `EnablePgvector` migration
+  adds the extension and rebuilds indexes (new "Database schema and pgvector" diagram,
+  Kubernetes arrow 4.2). The existing `real[]` column, HTTP routes, use-case arrows and
+  outgoing calls are unchanged; SQL cosine ranking is listed as planned arrow 4. Root
+  Compose changed only for `matching-db`; the Auth and Listings diagrams were reviewed and their
+  databases, images and arrows are unchanged.
 
 - 2026-11-21: Replaced the process-local photo-analysis cache with the shared Redis-backed
   `DistributedQueryCache` (arrows 8.2.1–8.4 and Kubernetes 9–9.1; Compose passes

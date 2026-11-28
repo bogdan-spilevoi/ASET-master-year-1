@@ -21,7 +21,7 @@ in its review notes. CI checks document changes; reviewers check diagram accurac
 | --- | --- |
 | Domain | `Entities/`: `SearchListing`, `ImageEmbedding` (finite L2-normalized vectors, cosine similarity only for compatible versions), `EmbeddingPreparationTask` (lease, retry, Failed/Obsolete transitions). `ValueObjects/`: `PhotoReference`, `EmbeddingVersion`. `Enums/`: `EmbeddingPreparationState`; shared `ListingType` comes from Contracts.Listings. `Suggestions/`: `CandidatePolicy`, `RelevanceScorer`, `RankingPolicy`, `MatchSuggestion`. `Errors/`: `MatchingErrors` |
 | Application | Same layout as Auth. `Commands/PrepareImageEmbedding/` and `Queries/GetMatchSuggestions/`, `Queries/AnalyzeListingPhoto/` each hold their request, handler and validator. `Contracts/` holds responses and AI data; `Interfaces/` holds repository, photo, AI, selector and ranker ports; `Services/` holds `CandidateSelector`, `RelevanceRanker` and `MatchingOptions`; `Exceptions/` holds `AiInferenceException`; `Profiling/` holds `MatchingProfiler`, AI options, stage names and the decorators; the common behavior lives in BuildingBlocks |
-| Infrastructure | `MatchingDbContext` (EF Core/Npgsql) with the `InitialCreate` migration, three repositories, `MatchingUnitOfWork` and the read-only `MatchingDatabaseHealthCheck`. HTTP inference and read-only test image directory, or demo adapters (`Mock/`), plus the development `MatchingDemoSeeder` (`Demo/`) |
+| Infrastructure | `MatchingDbContext` (EF Core/Npgsql) with the `InitialCreate`, `AddDraftPhotoAnalyses` and `EnablePgvector` migrations, three repositories, `MatchingUnitOfWork` and the read-only `MatchingDatabaseHealthCheck`. HTTP inference and read-only test image directory, or demo adapters (`Mock/`), plus the development `MatchingDemoSeeder` (`Demo/`) |
 | Api | ASP.NET Core entry point, development-only test endpoints, `/health/live` and `/health/ready`, OpenAPI/Swagger in Development, Dockerfile with a default `runtime` and an opt-in `migrations` target |
 
 Set `AiRuntime:BaseUrl` and supply `AiRuntime__ApiKey` for HTTP inference. Follow the [macOS and Windows shared key setup](../../../AIModels/SmartLost.Ai.Api/README.md#shared-api-key-setup-on-macos-and-windows) when connecting a new device. With an empty URL, enable `MockAdapters:Enabled` explicitly to use the simulated adapters. The inbound demo endpoints remain Development-only. Trusted workflows can resolve ListingsPhotoClient to read private uploaded revisions using ListingsPhotos:BaseUrl and ListingsPhotos:ApiKey. Anonymous demo endpoints continue to use test photos. After upload, separate authenticated Listings POSTs enqueue draft photo work. In Kind, Matching consumes the dedicated RabbitMQ queue, stores work and Qwen suggestions in PhotoAnalyses, and commits DINO vectors to ImageEmbeddings. Drafts remain outside the candidate pool.
@@ -122,8 +122,21 @@ Matching owns the `matchingservice` PostgreSQL database. Only Matching accesses 
 | --- | --- | --- |
 | `PhotoAnalyses` | Durable work and per-operation state for a draft photo revision, Qwen suggestions in JSONB, DINO model and dimensions | Stable ID for operation and revision, optimistic lease token and due-work index. |
 | `SearchListings` | Projection of a confirmed listing; `Id` is the logical Listings ID | `CurrentPhotoId`/`CurrentPhotoRevision` both null or both set; `text[]` category/trait keys; `xmin` concurrency |
-| `ImageEmbeddings` | Cached `real[]` vectors | Unique `UX_ImageEmbeddings_Target` on listing, photo, revision, model and preprocessing version |
+| `ImageEmbeddings` | Cached `real[]` vectors; pgvector reads them through the `"Vector"::vector` cast | Unique `UX_ImageEmbeddings_Target` on listing, photo, revision, model and preprocessing version |
 | `EmbeddingPreparationTasks` | Durable embedding work, lease and retry state | Same unique target `UX_EmbeddingPreparationTasks_Target`; `xmin` optimistic concurrency for claims |
+
+The database runs PostgreSQL 16.16 with pgvector 0.8.7 from the digest-pinned
+`pgvector/pgvector:0.8.7-pg16-trixie` image in Compose, Kubernetes and the integration
+tests. Auth and Listings keep their own `postgres:16-alpine` databases without pgvector.
+The `EnablePgvector` migration creates the `vector` extension (superuser required; the local
+`matchingservice` user is one) and does not change the `real[]` column, so existing DINOv3
+embeddings remain usable without re-uploading photos or rerunning inference. Cosine distance
+is `"Vector"::vector <=> @query::real[]::vector`. The migration also runs `REINDEX TABLE`
+on the five Matching tables (including `__EFMigrationsHistory`): text indexes built by the
+former Alpine (musl) image are misordered under the Debian (glibc) collation, and without the
+rebuild an existing embedding is no longer found by its photo/model index. Its `Down` drops the
+extension without `CASCADE` and keeps the vectors. Current suggestion ranking still reads
+vectors into memory; no runtime query uses pgvector yet.
 
 There are no foreign keys to Listings or Auth. The projection will be derived from
 confirmed Listings data through explicit contracts, and photo access will go through
@@ -144,7 +157,9 @@ The first file is for local `dotnet run`/EF commands (`Host=localhost;Port=5434`
 is mounted into the Compose container (`Host=matching-db`). The database password is the
 documented development-only placeholder that also appears in `docker-compose.yml`.
 
-Start the database, apply the migration, then start the API:
+Start the database, apply the migrations, then start the API. An existing
+`matching-db-data` volume created by the former `postgres:16-alpine` image is reused as is;
+apply the migrations before starting the API so `EnablePgvector` rebuilds its indexes:
 
 ```sh
 docker compose up -d --wait matching-db
@@ -250,8 +265,9 @@ The [unit suite](../../../tests/Matching/SmartLost.MatchingService.UnitTests/REA
 model, Domain, Application, Infrastructure (EF InMemory, migration model, readiness check) and the HTTP
 endpoints through `WebApplicationFactory`. It needs no database or Docker. The
 [integration suite](../../../tests/Matching/SmartLost.MatchingService.IntegrationTests/README.md)
-uses disposable PostgreSQL 16 to verify concurrent claims through HTTP, persisted
-attempt-limit recovery and that readiness fails until migration without creating tables. Both suites are included in Matching.slnx and the root solution.
+uses disposable PostgreSQL 16 with pgvector to verify concurrent claims through HTTP, persisted
+attempt-limit recovery, that readiness fails until migration without creating tables, fresh and
+upgraded pgvector migrations and exact cosine distances for known vectors. Both suites are included in Matching.slnx and the root solution.
 
 Infrastructure translates EF concurrency failures to `matching.concurrent_update`
 (HTTP 409) without adding EF dependencies to Application. Before another claim, expired
@@ -259,6 +275,16 @@ work at MaximumAttempts becomes Failed with `matching.attempts_exhausted`; activ
 remain protected. No schema migration is needed for these behavior changes.
 
 ## Local verification
+
+On 2026-11-28, pgvector enablement was checked locally (not in hosted CI): the Matching unit
+suite (118 tests) and PostgreSQL integration suite (8 tests, including the three
+`PgvectorMigrationTests`) passed, with every executable line of the changed DbContext and
+migration covered. Aset.slnx locked restore, Release build and format verification passed,
+`has-pending-model-changes` reported no drift, `docker compose config`, the Kustomize render
+and the CI-pinned Trivy 0.74.0 misconfiguration scan of `deploy/kubernetes` passed. A manual
+Docker run with UID 70, a read-only root filesystem and `PGDATA` in a subdirectory started the
+pinned image on a fresh volume and on a volume initialized by `postgres:16-alpine`. No Kind
+cluster or Compose stack was started.
 
 On 2026-11-20, the Kubernetes setup was verified on a local Kind cluster: migration Job
 reruns, the active-Job guard, readiness, Swagger through the port-forward, suggestions

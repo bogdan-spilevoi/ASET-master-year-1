@@ -374,6 +374,10 @@ without an exposed port. Matching setup, migration and test-flow commands are in
 `appsettings*.example.json` files before starting `matching-service`. The Matching
 Dockerfile's default `runtime` target is the Compose image; its opt-in `migrations`
 target builds an EF bundle used only by the local Kubernetes Job.
+`auth-db` and `listings-db` use `postgres:16-alpine`. `matching-db` uses the digest-pinned
+`pgvector/pgvector:0.8.7-pg16-trixie` image (PostgreSQL 16.16 with pgvector 0.8.7), and
+Kubernetes uses the same pin. An existing `matching-db-data` volume is reused; apply the
+Matching migrations before starting `matching-service` (see [Database and migrations](#database-and-migrations)).
 Listings uses its own [API Dockerfile](src/Services/Listings/SmartLost.ListingsService.Api/Dockerfile)
 and the same root Compose file. There is no separate Listings Compose stack.
 The API image uses locked restore and excludes local settings from its build context.
@@ -582,8 +586,9 @@ The broker image runs RabbitMQ directly and removes the unused Pebble executable
 Matching runs [two API pods and its own PostgreSQL StatefulSet](deploy/kubernetes/README.md#matching-api-and-postgresql)
 in the same `smartlost-local` cluster and `smartlost` namespace. The API has an internal
 ClusterIP Service (port 80 to container port 8080). PostgreSQL is internal at
-`matching-db:5432`, with PVC `database-data-matching-db-0`. A `matching-migrate` Job must
-succeed before the API rolls out. The local overlay enables `Development` and
+`matching-db:5432`, with PVC `database-data-matching-db-0`, and runs the same pinned pgvector
+image as Compose under UID/GID 70, so PVCs created by the former Alpine image stay readable.
+A `matching-migrate` Job must succeed before the API rolls out. The local overlay enables `Development` and
 `MockAdapters__Enabled=true`. Readiness uses `/health/ready` and liveness uses
 `/health/live`. Swagger and the Development-only routes are reached through the
 port-forward at `http://localhost:5083/swagger`, so Kind port mappings are unchanged. The
@@ -668,15 +673,22 @@ snapshot delivery and suggestion ranking remain future work. Listings commits dr
 
 `SmartLost.MatchingService.Api` owns the separate `matchingservice` PostgreSQL database
 (connection string `MatchingDatabase`). It is reachable only from Matching. Its
-[`InitialCreate` migration](src/Services/Matching/SmartLost.MatchingService.Infrastructure/Persistence/Migrations/)
-creates three tables:
+[checked-in migrations](src/Services/Matching/SmartLost.MatchingService.Infrastructure/Persistence/Migrations/)
+are `InitialCreate`, `AddDraftPhotoAnalyses` and `EnablePgvector`. They create four tables:
 - `SearchListings`
 - `ImageEmbeddings`, with a `real[]` vector column
 - `EmbeddingPreparationTasks`
+- `PhotoAnalyses`
 
-It also creates the unique photo/model target indexes. Listing IDs are logical
-references; there are no foreign keys to Listings or Auth. Apply it explicitly after
-starting `matching-db`:
+They also create the unique photo/model target indexes. `EnablePgvector` runs
+`CREATE EXTENSION IF NOT EXISTS vector` and leaves `ImageEmbeddings.Vector` as `real[]`.
+Vector queries cast it with `"Vector"::vector`, so stored DINOv3 embeddings stay usable
+without re-uploading photos or rerunning inference. The migration also rebuilds the Matching
+indexes, because text indexes written by the former Alpine (musl) image are misordered under
+the Debian (glibc) image. `CREATE EXTENSION vector` needs a superuser; the local Compose and
+Kubernetes `matchingservice` user is one. Only Matching's database has pgvector. Listing IDs
+are logical references; there are no foreign keys to Listings or Auth. Apply the migrations
+explicitly after starting `matching-db` and before starting the API:
 
 ```sh
 dotnet ef database update --project src/Services/Matching/SmartLost.MatchingService.Infrastructure --startup-project src/Services/Matching/SmartLost.MatchingService.Infrastructure --context MatchingDbContext
@@ -684,7 +696,8 @@ dotnet ef database update --project src/Services/Matching/SmartLost.MatchingServ
 
 In local Kubernetes, Matching owns a separate `matchingservice` database in the
 `matching-db` StatefulSet. It is not the Compose volume. `./k8s.sh migrate matching` applies the
-same checked-in migrations through the `matching-migrate` bundle Job.
+same checked-in migrations through the `matching-migrate` bundle Job; `./k8s.sh deploy matching`
+runs that Job before rolling out the API.
 
 See [Matching tables and migration commands](src/Services/Matching/README.md#data-and-integration-ownership).
 
@@ -833,7 +846,7 @@ dotnet test tests/Listings/SmartLost.ListingsService.IntegrationTests/SmartLost.
 dotnet test tests/Matching/SmartLost.MatchingService.IntegrationTests/SmartLost.MatchingService.IntegrationTests.csproj --no-build --no-restore --configuration Release --logger trx --results-directory artifacts/tests/integration/SmartLost.MatchingService.IntegrationTests
 ```
 
-All three APIs enable the shared BuildingBlocks profiling, authorization and caching behaviors; the shared registration defaults remain opt-in. Only attributed requests require authorization or use query caching. Matching photo analysis caches successful immutable labels for five minutes after every photo-access check; suggestions and Auth identity remain uncached. Cached results are stored in Redis when `ConnectionStrings:Redis` is set; unit tests use the process-local store, and the Listings/Matching integration suites start a real Redis 8.8 container to verify cross-instance hits, expiry, unreadable entries, outages and photo-access checks on hits (see [query caching](docs/QUERY_CACHING.md)). Stage/AI decorators and AI policies stay in Matching. The [PostgreSQL integration suite](tests/Matching/SmartLost.MatchingService.IntegrationTests/README.md) verifies HTTP 409 for competing xmin claims and durable failure after an exhausted lease. AI deadlines reject late results; real adapters must still cooperate with cancellation to stop underlying work. No database schema changes are required.
+All three APIs enable the shared BuildingBlocks profiling, authorization and caching behaviors; the shared registration defaults remain opt-in. Only attributed requests require authorization or use query caching. Matching photo analysis caches successful immutable labels for five minutes after every photo-access check; suggestions and Auth identity remain uncached. Cached results are stored in Redis when `ConnectionStrings:Redis` is set; unit tests use the process-local store, and the Listings/Matching integration suites start a real Redis 8.8 container to verify cross-instance hits, expiry, unreadable entries, outages and photo-access checks on hits (see [query caching](docs/QUERY_CACHING.md)). Stage/AI decorators and AI policies stay in Matching. The [PostgreSQL integration suite](tests/Matching/SmartLost.MatchingService.IntegrationTests/README.md) runs on the pinned pgvector image. It verifies HTTP 409 for competing xmin claims, durable failure after an exhausted lease, pgvector on a fresh database, an upgrade of a `postgres:16-alpine` volume holding a DINOv3 embedding, and exact `<=>` cosine distances for known vectors. AI deadlines reject late results; real adapters must still cooperate with cancellation to stop underlying work. Query caching needs no database schema change.
 
 Coverlet configuration and the inline coverage/test gates are documented in the
 [CI guide](.github/README.md#local-net-commands).

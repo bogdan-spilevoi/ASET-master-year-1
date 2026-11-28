@@ -171,8 +171,9 @@ alone cannot add host mappings. Preserve any existing databases first using
 ## Images
 
 Build all custom images and load them into the local cluster; a host Docker image alone is
-not sufficient for Kind's container runtime (`axllent/mailpit:v1.34.0` and `postgres:16-alpine`
-are pulled upstream by Kind on `IfNotPresent` when not already cached):
+not sufficient for Kind's container runtime (`axllent/mailpit:v1.34.0`, `postgres:16-alpine`
+and Matching's digest-pinned `pgvector/pgvector:0.8.7-pg16-trixie` are pulled upstream by Kind
+on `IfNotPresent` when not already cached):
 
 ```sh
 docker build --provenance=false --file src/Services/Auth/SmartLost.AuthService.Api/Dockerfile --tag smartlost-auth-api:local .
@@ -405,7 +406,13 @@ automatic cache invalidation.
 Matching reuses the `smartlost-local` cluster and `smartlost` namespace. It adds two
 `matching-service` API pods (container port 8080) behind an internal ClusterIP Service on
 port 80, and its own `matching-db` PostgreSQL 16 StatefulSet with PVC
-`database-data-matching-db-0`. PostgreSQL is reachable only inside the namespace at
+`database-data-matching-db-0`. The database image is
+`pgvector/pgvector:0.8.7-pg16-trixie@sha256:c28c0b70…` (PostgreSQL 16.16, pgvector 0.8.7),
+the same pin as Compose; Auth and Listings keep `postgres:16-alpine`. The `EnablePgvector`
+migration in the `matching-migrate` Job creates the `vector` extension and rebuilds the
+Matching indexes. An existing PVC created by the former Alpine image is reused: the
+StatefulSet keeps UID/GID 70, which the Debian image runs through `nss_wrapper`, and the
+index rebuild corrects the musl-to-glibc collation change before the API rolls out. PostgreSQL is reachable only inside the namespace at
 `matching-db:5432`; it has no NodePort, host mapping or port-forward command. Only
 Matching uses this database. Matching does not call Listings or RabbitMQ.
 
@@ -468,7 +475,7 @@ outage never restarts the API. Readiness calls `GET /health/ready`, which opens 
 connection and compares EF migration history with the checked-in migrations. It returns
 503 until the schema is current and never writes, migrates or seeds. The database probes
 use `pg_isready`. The API runs as the Dockerfile's non-root `appuser` (UID/GID 1001) and
-the database as UID/GID 70; both use read-only root filesystems, drop all capabilities
+the database as UID/GID 70 (the Alpine `postgres` IDs, kept for existing PVCs); both use read-only root filesystems, drop all capabilities
 and disable service-account token mounts.
 
 Swagger and the test endpoints use a temporary localhost port-forward, so existing Kind

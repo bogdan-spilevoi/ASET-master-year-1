@@ -56,6 +56,29 @@ public sealed class MatchingInfrastructureTests
     }
 
     [Fact]
+    public void PgvectorMigrationEnablesTheExtensionAndKeepsRealArrayVectors()
+    {
+        using MatchingDbContext context = new MatchingDbContextFactory().CreateDbContext([]);
+        Assert.NotNull(context.GetService<Microsoft.EntityFrameworkCore.Metadata.IDesignTimeModel>().Model.FindAnnotation("Npgsql:PostgresExtension:vector"));
+        IMigrationsAssembly assembly = context.GetService<IMigrationsAssembly>();
+        KeyValuePair<string, System.Reflection.TypeInfo> entry = Assert.Single(assembly.Migrations, item => item.Key.EndsWith("_EnablePgvector", StringComparison.Ordinal));
+        Assert.Equal(entry.Key, assembly.Migrations.Keys.Max(StringComparer.Ordinal));
+        Migration migration = assembly.CreateMigration(entry.Value, context.Database.ProviderName!);
+        Assert.NotNull(migration.TargetModel!.FindEntityType(typeof(ImageEmbedding).FullName!));
+        Assert.Empty(migration.UpOperations.OfType<AlterColumnOperation>());
+        Assert.NotNull(Assert.Single(migration.UpOperations.OfType<AlterDatabaseOperation>()).FindAnnotation("Npgsql:PostgresExtension:vector"));
+        Assert.Equal(5, migration.UpOperations.OfType<SqlOperation>().Count(operation => operation.Sql.StartsWith("REINDEX TABLE ", StringComparison.Ordinal)));
+        Assert.NotNull(Assert.Single(migration.DownOperations.OfType<AlterDatabaseOperation>()).OldDatabase.FindAnnotation("Npgsql:PostgresExtension:vector"));
+
+        IMigrator migrator = context.GetService<IMigrator>();
+        string up = migrator.GenerateScript("20261122204036_AddDraftPhotoAnalyses", entry.Key);
+        Assert.Contains("CREATE EXTENSION IF NOT EXISTS vector;", up, StringComparison.Ordinal);
+        Assert.Contains("REINDEX TABLE \"ImageEmbeddings\";", up, StringComparison.Ordinal);
+        Assert.DoesNotContain("ALTER TABLE", up, StringComparison.Ordinal);
+        Assert.Contains("DROP EXTENSION IF EXISTS vector;", migrator.GenerateScript(entry.Key, "20261122204036_AddDraftPhotoAnalyses"), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task RepositoriesFilterPoolsAndCurrentPhotoRevisions()
     {
         await using MatchingDbContext context = CreateInMemoryContext();

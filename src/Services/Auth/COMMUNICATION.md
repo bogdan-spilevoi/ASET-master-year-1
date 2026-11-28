@@ -251,6 +251,11 @@ on `http://localhost:8025` through `./k8s.sh ui mailpit`.
 
 ## Review notes
 
+- 2026-11-28: Reviewed the root Compose change that moves only `matching-db` to the pinned
+  `pgvector/pgvector:0.8.7-pg16-trixie` image. `auth-db` stays `postgres:16-alpine` with its
+  own volume, port 5432 and migrations; Auth has no pgvector and no connection to Matching's
+  database. All Auth arrows are unchanged.
+
 - 2026-11-21: Reviewed the shared Redis-backed query cache and the new root Compose
   `redis` service. Auth now calls `AddBuildingBlocksQueryCache(configuration, "auth")`
   because the registration requires a service name. No Auth request has
