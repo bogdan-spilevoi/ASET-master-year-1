@@ -10,7 +10,7 @@ namespace SmartLost.MatchingService.Infrastructure.Persistence.Repositories;
 public sealed class VisualSuggestionSearch(MatchingDbContext context, MatchingOptions options) : IVisualSuggestionSearch
 {
     // A single PostgreSQL statement uses one snapshot for status, ranking and cursor validation.
-    private const string Sources = """
+    internal const string RepresentationCtes = """
         WITH active_crops AS NOT MATERIALIZED (
             SELECT selection."ListingId", selection."PhotoId", selection."PhotoRevision", job."RepresentationId" AS "Id",
                 job."Vector", job."ModelVersion", job."PreprocessingVersion"
@@ -28,7 +28,12 @@ public sealed class VisualSuggestionSearch(MatchingDbContext context, MatchingOp
             WHERE full_photo."ModelVersion" = @model AND full_photo."PreprocessingVersion" = @preprocessing
                 AND NOT EXISTS (SELECT 1 FROM active_crops crop WHERE crop."ListingId" = full_photo."ListingId"
                     AND crop."PhotoId" = full_photo."PhotoId" AND crop."PhotoRevision" = full_photo."PhotoRevision")
-        ), source AS (
+        )
+        """;
+
+    private const string Sources = RepresentationCtes + """
+
+        , source AS (
             SELECT l."Id", l."SourceRevision", l."Type", l."AuthorId", l."OccurredOn", l."Eligible",
                 l."CurrentPhotoId", l."CurrentPhotoRevision", l."CanonicalCategoryKeys",
                 md5(l."CanonicalCategoryKeys"::text)::uuid AS "CategoryStamp", e."Id" AS "EmbeddingId",
@@ -46,11 +51,11 @@ public sealed class VisualSuggestionSearch(MatchingDbContext context, MatchingOp
                 AND e."PreprocessingVersion" = @preprocessing
             WHERE l."Id" = @listing_id
         ), candidate_pool AS MATERIALIZED (
-            SELECT candidate."Id", candidate."SourceRevision", candidate."CurrentPhotoId", candidate."CurrentPhotoRevision"
+            SELECT candidate."Id", candidate."SourceRevision", candidate."CurrentPhotoId", candidate."CurrentPhotoRevision",
+                CASE WHEN candidate."CanonicalCategoryKeys" && s."CanonicalCategoryKeys" THEN @category_bonus ELSE 0 END AS "CategoryBonus"
             FROM source s
             JOIN "SearchListings" candidate ON candidate."Eligible" AND candidate."AuthorId" <> s."AuthorId"
                 AND candidate."Type" = CASE WHEN s."Type" = 'Lost' THEN 'Found' ELSE 'Lost' END
-                AND candidate."CanonicalCategoryKeys" && s."CanonicalCategoryKeys"
             WHERE s."Eligible" AND s."SourceRevision" = @source_revision AND s."EmbeddingId" IS NOT NULL
                 AND (NOT @has_cursor OR (s."EmbeddingId" = @cursor_embedding
                     AND s."SourceRevision" = @cursor_revision AND s."CategoryStamp" = @cursor_category))
@@ -62,7 +67,7 @@ public sealed class VisualSuggestionSearch(MatchingDbContext context, MatchingOp
     private const string Distances = """
         (
             SELECT candidate."Id" AS "ListingId", candidate."SourceRevision" AS "ListingRevision",
-                candidate."CurrentPhotoId" AS "PhotoId", candidate."CurrentPhotoRevision" AS "PhotoRevision",
+                candidate."CurrentPhotoId" AS "PhotoId", candidate."CurrentPhotoRevision" AS "PhotoRevision", candidate."CategoryBonus",
                 CASE WHEN cardinality(e."Vector") = cardinality(s."Vector")
                     THEN e."Vector"::vector <=> s."Vector"::vector END AS "Distance"
             FROM source s
@@ -76,8 +81,9 @@ public sealed class VisualSuggestionSearch(MatchingDbContext context, MatchingOp
             ) e
         )
         """;
-    private const string VisualOnly = Sources + ", distances AS " + Distances + """
-        , ranked AS (SELECT *, "Distance" AS "RankDistance" FROM distances)
+    // Materialize the raw distance once for both the returned similarity and the adjusted rank.
+    private const string VisualOnly = Sources + ", distances AS MATERIALIZED " + Distances + """
+        , ranked AS (SELECT *, "Distance" - "CategoryBonus" AS "RankDistance" FROM distances)
         """;
     private const string LabelAssisted = Sources + ", distances AS MATERIALIZED " + Distances + VisualSuggestionLabelSql.Ranking;
     private const string Page = """
@@ -103,6 +109,7 @@ public sealed class VisualSuggestionSearch(MatchingDbContext context, MatchingOp
             options.VisualLabelMaximumBonus > 0 ? LabelAssisted + Page : VisualOnly + Page,
             new NpgsqlParameter<int>("trait_kind", (int)DraftAnalysisKind.Traits),
             new NpgsqlParameter<double>("label_bonus", options.VisualLabelMaximumBonus),
+            new NpgsqlParameter<double>("category_bonus", MatchingOptions.VisualCategoryBonus),
             new NpgsqlParameter<string>("model", options.EmbeddingVersion.ModelVersion),
             new NpgsqlParameter<string>("preprocessing", options.EmbeddingVersion.PreprocessingVersion),
             new NpgsqlParameter<Guid>("listing_id", listingId),

@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using SmartLost.BuildingBlocks.AspNetCore.Results;
 using SmartLost.ListingsService.Api.Contracts;
+using SmartLost.ListingsService.Application.Commands.EditOpenListing;
 using SmartLost.ListingsService.Application.Commands.PatchDraft;
 using SmartLost.ListingsService.Application.Commands.PublishDraft;
 using SmartLost.ListingsService.Application.Commands.WithdrawListing;
@@ -36,6 +37,13 @@ public sealed class ListingLifecycleController(ISender sender) : ControllerBase
     public async Task<IActionResult> Publish(Guid id, ListingRevisionRequest body, CancellationToken token)
     {
         return this.ToActionResult(await sender.Send(new PublishDraftCommand(id, body.ExpectedRevision), token));
+    }
+
+    [HttpPut("{id:guid}")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    public async Task<IActionResult> Edit(Guid id, EditOpenListingDto edit, CancellationToken token)
+    {
+        return this.ToActionResult(await sender.Send(new EditOpenListingCommand(id, edit), token));
     }
 
     [HttpPost("{id:guid}/withdraw")]

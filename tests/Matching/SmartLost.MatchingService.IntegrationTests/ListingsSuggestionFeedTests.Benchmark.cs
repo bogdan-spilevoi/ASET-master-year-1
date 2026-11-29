@@ -17,6 +17,12 @@ public sealed partial class ListingsSuggestionFeedTests
     [SearchBenchmark]
     public async Task BenchmarkExactSearch()
     {
+        if (Environment.GetEnvironmentVariable("SMARTLOST_SEARCH_TEXT_BENCHMARK") == "1")
+        {
+            await BenchmarkTextFirstAsync();
+            return;
+        }
+
         if (Environment.GetEnvironmentVariable("SMARTLOST_SEARCH_LABEL_BENCHMARK") == "1")
         {
             await BenchmarkLabelRankingPlanAsync();
@@ -45,10 +51,11 @@ public sealed partial class ListingsSuggestionFeedTests
                 WHERE l."Id" > {BenchId(0, 1)} AND l."Id" <= {BenchId(Dismissals, 1)};
                 ANALYZE "SuggestionDismissals";
                 """);
-            await MeasureAsync(owner, metrics, candidates, "100-dismissals", null, Dismissals + 1, 2);
+            string dismissedCursor = await WalkPastNinetyDismissalsAsync(owner);
+            await MeasureAsync(owner, metrics, candidates, "100-dismissals-continuation", dismissedCursor, Dismissals + 1, 2);
             if (candidates == 10_000)
             {
-                await ExplainRankingAsync(owner, system, metrics);
+                await ExplainRankingAsync(owner, system, metrics, 2, dismissedCursor);
             }
             Assert.Equal((0, 0, 0), (system.Models.DinoCalls, system.Models.LocalizationCalls, system.Models.LabelCalls));
         }
@@ -89,27 +96,28 @@ public sealed partial class ListingsSuggestionFeedTests
                 WHERE l."Id" > {BenchId(0, 1)} AND l."Id" <= {BenchId(100, 1)};
                 ANALYZE "SuggestionDismissals";
                 """);
-            await CompareRankingModesAsync(owner, system, metrics, categoryCount, "100-dismissals", 101, 2);
+            string dismissedCursor = await WalkPastNinetyDismissalsAsync(owner);
+            await CompareRankingModesAsync(owner, system, metrics, categoryCount, "100-dismissals-continuation", 101, 2, dismissedCursor);
             Assert.Equal((0, 0, 0), (system.Models.DinoCalls, system.Models.LocalizationCalls, system.Models.LabelCalls));
         }
     }
 
     private static async Task CompareRankingModesAsync(HttpClient owner, SuggestionHosts system, SearchCommandTiming metrics,
-        int categoryCount, string scenario, int firstRank, int matchingQueries)
+        int categoryCount, string scenario, int firstRank, int matchingQueries, string? cursor = null)
     {
         foreach (bool exhaustive in new[] { false, true })
         {
             metrics.ExhaustiveLabels = exhaustive;
             string structure = exhaustive ? "exhaustive" : "optimized";
             Console.WriteLine($"CATEGORY PLAN {categoryCount} {scenario} {structure}");
-            await MeasureAsync(owner, metrics, categoryCount, $"{scenario}-{structure}", null, firstRank, matchingQueries);
-            await ExplainRankingAsync(owner, system, metrics, matchingQueries);
+            await MeasureAsync(owner, metrics, categoryCount, $"{scenario}-{structure}", cursor, firstRank, matchingQueries);
+            await ExplainRankingAsync(owner, system, metrics, matchingQueries, cursor);
         }
         metrics.ExhaustiveLabels = false;
     }
 
     [Fact]
-    public async Task FullyDismissedPoolIsCaughtUpAfterBoundedRefill()
+    public async Task FullyDismissedPoolEndsOnlyAfterContinuationExhaustsIt()
     {
         var metrics = new SearchCommandTiming();
         await using var system = new SuggestionHosts(metrics: metrics);
@@ -128,15 +136,22 @@ public sealed partial class ListingsSuggestionFeedTests
         metrics.Commands.Clear();
         long started = Stopwatch.GetTimestamp();
         SuggestionFeedDto page = await ReadAsync(owner, BenchId(0, 1));
-        ReportCommands("caught-up 35", started, metrics);
-        Assert.Equal(SuggestionFeedState.CaughtUp, page.Status);
+        ReportCommands("first page of 35 dismissals", started, metrics);
+        Assert.Equal(SuggestionFeedState.Ready, page.Status);
         Assert.Empty(page.Items);
-        Assert.Null(page.NextCursor);
+        Assert.NotNull(page.NextCursor);
         Assert.Equal(2, metrics.Commands.Count(command => command.Matching));
         Assert.Equal(3, metrics.Commands.Count(command => !command.Matching));
+        metrics.Commands.Clear();
+        SuggestionFeedDto end = await ReadAsync(owner, BenchId(0, 1), page.NextCursor);
+        Assert.Equal(SuggestionFeedState.EndOfResults, end.Status);
+        Assert.Empty(end.Items);
+        Assert.False(end.HasMoreCandidates);
+        Assert.Null(end.NextCursor);
+        Assert.Single(metrics.Commands, command => command.Matching);
     }
 
-    private static async Task ExplainRankingAsync(HttpClient owner, SuggestionHosts system, SearchCommandTiming metrics, int batches = 1)
+    private static async Task ExplainRankingAsync(HttpClient owner, SuggestionHosts system, SearchCommandTiming metrics, int batches = 1, string? cursor = null)
     {
         await using MatchingDbContext db = system.MatchingDb();
         var connection = (NpgsqlConnection)db.Database.GetDbConnection();
@@ -152,7 +167,7 @@ public sealed partial class ListingsSuggestionFeedTests
             }
         }
         metrics.NextMatchingCommand = Capture;
-        await ReadAsync(owner, BenchId(0, 1));
+        await ReadAsync(owner, BenchId(0, 1), cursor);
         Assert.Equal(batches, commands.Count);
         for (int index = 0; index < commands.Count; index++)
         {
@@ -166,6 +181,20 @@ public sealed partial class ListingsSuggestionFeedTests
                 Console.WriteLine("PLAN " + reader.GetString(0));
             }
         }
+    }
+
+    private static async Task<string> WalkPastNinetyDismissalsAsync(HttpClient owner)
+    {
+        string? cursor = null;
+        for (int page = 0; page < 3; page++)
+        {
+            SuggestionFeedDto batch = await ReadAsync(owner, BenchId(0, 1), cursor);
+            Assert.Empty(batch.Items);
+            Assert.True(batch.HasMoreCandidates);
+            cursor = batch.NextCursor;
+        }
+
+        return cursor!;
     }
 
     private static async Task MeasureAsync(HttpClient owner, SearchCommandTiming metrics, int candidates, string scenario,

@@ -177,7 +177,8 @@ public sealed partial class ListingsSuggestionFeedTests
     }
 
     private static async Task<JourneyPhoto> PublishPhotoAsync(SuggestionHosts system, JourneyImages images, ListingType type,
-        Guid category, int marker, float[] vector, bool busy = false)
+        Guid category, int marker, float[] vector, bool busy = false, string? categoryName = null,
+        string? broadClass = null, string[]? traits = null)
     {
         var owner = Guid.NewGuid();
         using HttpClient client = system.Client(owner);
@@ -192,7 +193,8 @@ public sealed partial class ListingsSuggestionFeedTests
         DraftCreatedDto draft = (await uploaded.Content.ReadFromJsonAsync<DraftCreatedDto>())!;
         string route = $"/api/listings/drafts/{draft.ListingId:D}";
         using HttpResponseMessage saved = await client.PatchAsJsonAsync(route, new DraftPatchDto(draft.Revision,
-            "Item " + marker, "Item from the verification fixture", "Campus", new DateOnly(2026, 11, 20), CategoryIds: [category]));
+            "Item " + marker, "Item from the verification fixture", "Campus", new DateOnly(2026, 11, 20), Traits: traits,
+            CategoryIds: categoryName is null ? [category] : null, CategoryName: categoryName, BroadClass: broadClass));
         saved.EnsureSuccessStatusCode();
         JsonElement details = await saved.Content.ReadFromJsonAsync<JsonElement>();
         Assert.Equal(type.ToString(), details.GetProperty("type").GetString());

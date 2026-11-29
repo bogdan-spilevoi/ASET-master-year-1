@@ -354,3 +354,5 @@ on `http://localhost:8025` through `./k8s.sh ui mailpit`.
 - Draft photo upload review: Listings validates tokens already issued by Auth. Compose adds photo-reader configuration only to Listings and Matching. Auth routes and outgoing calls are unchanged.
 
 - Draft inference review: Listings validates the JWT locally. Auth has no new call or message in the analysis flow.
+
+BuildingBlocks rate-limit review. Auth endpoints keep their existing authentication flow and opt into no rate-limit policy.

@@ -144,9 +144,9 @@ accuracy remain unverified.
 
 ## Repeat in Swagger
 
-The current owner feed returns up to three same-category results per page. The earlier
-journey measurements above used ten-result pages. See the
-[category-first evaluation](MATCHING_CATEGORY_EVALUATION.md) for the current behavior.
+The current owner feed returns up to three results per page and ranks eligible candidates
+across categories. The earlier journey measurements above used ten-result pages.
+See the [current ranking rules](MATCHING_TEXT_FIRST.md).
 
 1. Start the [local Kind environment](../deploy/kubernetes/README.md). Apply the
    current Listings and Matching migrations and check that Matching consumes

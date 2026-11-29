@@ -10,6 +10,7 @@ using SmartLost.MatchingService.Infrastructure.Demo;
 using SmartLost.MatchingService.Infrastructure.Mock;
 using SmartLost.MatchingService.Infrastructure.Persistence;
 using SmartLost.MatchingService.Infrastructure.Persistence.Repositories;
+using SmartLost.MatchingService.Infrastructure.TextMatching;
 
 namespace SmartLost.MatchingService.Infrastructure;
 
@@ -28,6 +29,8 @@ public static class DependencyInjection
         services.AddDbContext<MatchingDbContext>(options => options.UseNpgsql(connectionString));
         services.AddScoped<ISearchListingRepository, SearchListingRepository>();
         services.AddScoped<IVisualSuggestionSearch, VisualSuggestionSearch>();
+        services.AddScoped<ITextSuggestionSearch, TextSuggestionSearch>();
+        services.AddScoped<LexicalBackfill>();
         services.AddScoped<IImageEmbeddingRepository, ImageEmbeddingRepository>();
         services.AddScoped<IEmbeddingPreparationTaskRepository, EmbeddingPreparationTaskRepository>();
         services.AddScoped<IUnitOfWork, MatchingUnitOfWork>();
@@ -72,6 +75,10 @@ public static class DependencyInjection
         if (listingSnapshots)
         {
             services.AddHostedService<Projection.PublishedEmbeddingWorker>();
+            if (configuration.GetValue("Matching:UseTextFirstSuggestions", true))
+            {
+                services.AddHostedService<LexicalBackfillWorker>();
+            }
             services.AddRabbitMqQueueConsumer<Projection.ListingSnapshotInbox>(SmartLost.Contracts.Listings.ListingSearchSnapshot.Queue,
                 settings => configuration.GetSection("ListingSnapshots").Bind(settings));
         }

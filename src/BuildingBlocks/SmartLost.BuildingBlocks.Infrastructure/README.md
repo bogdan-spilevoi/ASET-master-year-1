@@ -91,3 +91,18 @@ Shared regressions use an independent plain context and a separate Outbox-enable
 for commit/rollback/disposal, deferred event cleanup, repeated saves and failed commit.
 The local workflow coverage gate passed at 95.74% overall and 100% of changed executable
 lines. Hosted GitHub Actions and cloud deployment were not run for this refactor.
+
+## Named token buckets
+
+Register the service with `AddBuildingBlocksRateLimiting(configuration, serviceName)`
+and opt into each name with `AddTokenBucketPolicy(configuration, name)`. Each policy uses
+`RateLimiting:Policies:{name}:Capacity` and `RefillInterval`. Capacity must be positive,
+and the refill interval must be a positive whole number of milliseconds with a total
+refill time of at most 30 days. Idle bucket state expires after the full refill time.
+
+Configured Redis uses one atomic script and the Redis clock across replicas. Keys are
+scoped by service, environment, policy and subject. Without Redis, the store uses a
+synchronized in-process bucket. Configured Redis failures report `Unavailable` so callers
+can defer work without granting a second local budget. ASP.NET Core can opt in per
+action with `[RateLimitPolicy("name")]`. Its resource filter runs after authorization
+and maps `Limited` to 429 and `Unavailable` to 503, both with `Retry-After`.

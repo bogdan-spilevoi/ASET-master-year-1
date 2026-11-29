@@ -57,6 +57,7 @@ public sealed class ListingSnapshotBroker : IAsyncLifetime
         {
             ["ConnectionStrings:MatchingDatabase"] = Database.GetConnectionString(),
             ["MockAdapters:Enabled"] = "true",
+            ["Matching:UseTextFirstSuggestions"] = "false",
             ["ListingsPhotos:ApiKey"] = "test-only-photo-key",
             ["ListingSnapshots:ConsumerEnabled"] = "true",
             ["ListingSnapshots:IdleDelay"] = "00:00:00.100",

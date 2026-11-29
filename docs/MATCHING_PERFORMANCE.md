@@ -1,6 +1,22 @@
 # Historical published suggestions performance
 
-The [category-first evaluation](MATCHING_CATEGORY_EVALUATION.md) reports the current three-result feed and query plan.
+The [category-first evaluation](MATCHING_CATEGORY_EVALUATION.md) reports the earlier hard-filter benchmark.
+See the [current ranking rules](MATCHING_TEXT_FIRST.md).
+
+The earlier cross-category visual query evaluated all 10,000 eligible vectors in each benchmark case. It reused
+each cosine distance for scoring and for the public similarity. The table compares HTTP
+p95 from separate local runs of the same fixture with the saved-trait shortlist enabled.
+
+| Candidates sharing the source category | Owner request | Earlier hard filter | Later global visual ranking |
+|---|---|---:|---:|
+| 500 of 10,000 | First page | 15.14 ms | 125.92 ms |
+| 500 of 10,000 | After 100 dismissals | 27.85 ms | 216.53 ms |
+| 10,000 of 10,000 | First page | 106.34 ms | 110.80 ms |
+| 10,000 of 10,000 | After 100 dismissals | 214.48 ms | 217.49 ms |
+
+The cross-category visual query used one Matching command and two Listings commands on the first page.
+The read after 100 dismissals used two Matching commands and three Listings commands.
+Both paths made zero inference calls during browsing.
 
 ## Reproduce locally
 
@@ -14,7 +30,7 @@ SMARTLOST_SEARCH_BENCHMARK=1 dotnet test tests/Matching/SmartLost.MatchingServic
   --logger 'console;verbosity=detailed'
 dotnet test tests/Matching/SmartLost.MatchingService.IntegrationTests \
   --configuration Release --no-build --no-restore \
-  --filter 'FullyQualifiedName~AuditBackfillAndOutboxCommands|FullyQualifiedName~AuditThumbnailColdAndWarmCommands|FullyQualifiedName~FullyDismissedPoolIsCaughtUpAfterBoundedRefill' \
+  --filter 'FullyQualifiedName~AuditBackfillAndOutboxCommands|FullyQualifiedName~AuditThumbnailColdAndWarmCommands|FullyQualifiedName~FullyDismissedPoolEndsOnlyAfterContinuationExhaustsIt' \
   --logger 'console;verbosity=detailed'
 ```
 
@@ -43,7 +59,7 @@ The UUIDs share the suffix `-0001-4000-8000-000000000001`. Both sizes returned
 `00000001`–`0000000a` on page one, `0000000b`–`00000014` on page two, and
 `00000065`–`0000006e` with 100 leading dismissals. Each benchmark request asserts
 the ten IDs in order. The fixture also asserts zero Qwen and DINOv3 calls while browsing.
-The separate 35-dismissal fixture returns `CaughtUp` with zero IDs and no cursor.
+The separate 35-dismissal fixture returns an empty `Ready` page with a cursor, then `EndOfResults` after that continuation.
 It used two Matching readers and three Listings readers, 7.23 ms in SQL and 18.00 ms
 in one HTTP sample.
 

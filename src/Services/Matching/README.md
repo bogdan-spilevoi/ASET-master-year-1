@@ -121,6 +121,7 @@ Matching owns the `matchingservice` PostgreSQL database. Only Matching accesses 
 | --- | --- | --- |
 | `PhotoAnalyses` | Durable work and per-operation state for a draft photo revision, Qwen suggestions in JSONB, DINO model and dimensions | Stable ID for operation and revision, optimistic lease token and due-work index. |
 | `SearchListings` | Projection of a published listing from Listings search snapshots; `Id` is the logical Listings ID | `CurrentPhotoId`/`CurrentPhotoRevision` both null or both set; `text[]` category/trait keys; `xmin` concurrency |
+| `LexicalDocuments`, `LexicalPostings`, `LexicalDocumentFrequency`, `LexicalCorpus` | Sparse text counts, index and corpus version | Inverted index on term and listing, document frequencies updated transactionally |
 | `ImageEmbeddings` | Cached `real[]` vectors; pgvector reads them through the `"Vector"::vector` cast | Unique `UX_ImageEmbeddings_Target` on listing, photo, revision, model and preprocessing version |
 | `EmbeddingPreparationTasks` | Durable embedding work, lease and retry state | Same unique target `UX_EmbeddingPreparationTasks_Target`; `xmin` optimistic concurrency for claims |
 
@@ -149,56 +150,31 @@ Pass the returned `nextCursor` as `cursor` on subsequent requests with the same 
 revision. A malformed cursor returns 400. A newer source revision or a stale or mismatched
 source cursor returns 409.
 
-PostgreSQL compares only current photos in the configured model and preprocessing version,
-with equal dimensions. Candidates must be eligible, opposite-type and from other authors.
-The actual Found date can precede the Lost date by at most one day by default. Candidates
-must share a canonical category with the source. PostgreSQL can use the eligible-row GIN
-index for category overlap. Colour and location contribute zero to the score. Results include listing and photo IDs and
-revisions and raw cosine similarity (`1 - distance`). The cursor carries the full PostgreSQL
-ordering key and listing UUID.
+Production suggestions select eligible opposite-type listings from other authors. The actual
+Found date can precede Lost by at most one day by default. Current photo revisions, active
+crops and compatible DINO versions remain required. PostgreSQL ranks eligible descriptions
+with TF-IDF cosine similarity, then evaluates saved DINO cosine distance within independent
+ten-candidate text batches. Matching orders each batch by the weighted score and listing ID.
+The API reports raw visual `similarity` and the separate ranking `matchScore`.
+The [ranking query](SmartLost.MatchingService.Infrastructure/TextMatching/TextSuggestionSearch.sql) contains
+the source checks, TF-IDF shortlist and within-batch visual ranking. Matching loads it from its assembly
+and prepends the shared photo representation query.
 
-#### Category assignment and hybrid ranking
+#### Lexical index and configuration
 
-The Listings Outbox already supplies the normalized catalog keys. Matching preserves
-specific owner-confirmed keys and normalizes known synonyms such as coffee mug and mug.
-When only broad keys are present, a reliable one-object Qwen result can refine them through a
-fixed vocabulary. Unknown or ambiguous results leave the confirmed keys in place. Empty
-catalog keys give an empty result pool. A photo belongs to its listing's current projection.
-Photo replacements and late labels are matched by the exact original photo ID and revision.
-The snapshot upsert and traits completion serialize on a transaction lock keyed by listing ID
-to protect the first-publication race.
-
-`CanonicalPhotoCategories` populates existing keys in ID batches and adds the GIN and traits
-target indexes. The analysis worker stages older published photos in batches of 100, using the
-same deterministic request IDs as draft traits. A publication stages missing traits alongside
-embedding work. Existing traits, embeddings and attempt states are reused. Inference failures
-do not block publication or browsing.
-
-`Matching:VisualLabelMaximumBonus` accepts values from 0 to 0.05 and defaults to 0.02.
-Set `Matching__VisualLabelMaximumBonus=0.02` in the Matching API process environment for
-a trial, or set the JSON value in Matching appsettings. For local Kind, set the value in
-[the Matching ConfigMap](../../../deploy/kubernetes/base/matching/configmap.yaml) and run
-`./k8s.sh deploy matching`. Set it back to 0 and restart or redeploy Matching for visual-only
-ranking. Use the same value on every Matching replica.
-
-Matching reads saved, successful Qwen traits for each exact current original photo revision.
-Only a single object with an empty uncertainty list is eligible. A current active crop has no
-attributed traits in this pipeline and contributes no label evidence. Shared specific legible
-text earns the full bonus. Shared distinctive marking phrases earn half. The rule normalizes
-case and whitespace, deduplicates observations and takes only the strongest evidence. Broad
-category, type and colour alone contribute zero. Missing evidence contributes zero.
-
-PostgreSQL filters by category before evaluating distance, then reads traits only
-for the source and candidates inside the maximum possible bonus margin. It orders by
-distance minus the bonus and then the listing UUID. Displayed similarity stays raw.
-Category-aware cursors bind the source category keys, source representation and cap.
-Older cursors and mismatches return 409. Start a fresh read without a cursor.
-Browsing makes zero inference calls. [Category and ranking evaluation](../../../docs/MATCHING_CATEGORY_EVALUATION.md)
+The additive v1 snapshot carries catalog keys, optional broad classes and selected traits.
+A PostgreSQL trigger computes normalized sparse term frequencies and updates corpus counts
+with the projection. A bounded worker backfills 100 old projections per transaction.
+Text-only edits and catalog refreshes reuse the existing photo vector.
+`Matching__TextSimilarityWeight` defaults to 0.35 and leaves 0.65 for image similarity.
+`Matching__UseTextFirstSuggestions=false` selects the earlier visual ranker for rollout comparisons.
+Cursor mismatches, including an incompatible corpus version, return 409. Browsing reads
+stored index data and compatible photo embeddings. [Formula, migrations and evaluation](../../../docs/MATCHING_TEXT_FIRST.md)
 
 | Status | Meaning |
 | --- | --- |
-| Pending | The requested projection is missing or behind, or the eligible current photo lacks its embedding |
-| Failed | The current photo's whole-photo preparation exhausted attempts and no compatible representation is ready |
+| Pending | The requested projection is missing or behind, or the eligible current source lacks its lexical document or photo vector |
+| Failed | Current photo preparation exhausted its attempts |
 | Unavailable | The current listing is ineligible or has no photo |
 | Ready | The source embedding is available. The result page may be empty |
 
@@ -439,7 +415,7 @@ connections continue using `matching-db:5432`; existing local settings must use 
 
 ## Owner-confirmed photo focus
 
-Apply migrations through `CanonicalPhotoCategories` before deploying Matching.
+Apply migrations through `SparseTextRetrieval` before deploying Matching.
 Focus jobs defer HTTP 429 using Retry-After or bounded backoff without spending a failure attempt. The service stores
 localization and crop jobs in `PhotoFocusJobs` and keeps the selected and active crop
 IDs for each original revision in `PhotoFocusSelections`. The worker starts when the

@@ -136,6 +136,12 @@ namespace SmartLost.MatchingService.Infrastructure.Persistence.Migrations
                     b.Property<Guid>("AuthorId")
                         .HasColumnType("uuid");
 
+                    b.PrimitiveCollection<string[]>("BroadClasses")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("text[]")
+                        .HasDefaultValueSql("ARRAY[]::text[]");
+
                     b.Property<string[]>("CanonicalCategoryKeys")
                         .IsRequired()
                         .ValueGeneratedOnAdd()
@@ -248,10 +254,10 @@ namespace SmartLost.MatchingService.Infrastructure.Persistence.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("State", "AvailableAt");
+
                     b.HasIndex("ListingId", "PhotoId", "PhotoRevision", "Kind")
                         .HasDatabaseName("IX_PhotoAnalyses_Target");
-
-                    b.HasIndex("State", "AvailableAt");
 
                     b.ToTable("PhotoAnalyses", (string)null);
                 });

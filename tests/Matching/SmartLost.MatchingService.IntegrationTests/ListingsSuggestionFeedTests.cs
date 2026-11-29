@@ -38,6 +38,7 @@ using SmartLost.MatchingService.Domain.ValueObjects;
 using SmartLost.MatchingService.Infrastructure.Ai;
 using SmartLost.MatchingService.Infrastructure.Focus;
 using SmartLost.MatchingService.Infrastructure.Persistence;
+using SmartLost.MatchingService.Infrastructure.TextMatching;
 using Testcontainers.PostgreSql;
 using Xunit;
 using ListingsProgram = SmartLost.ListingsService.Api.Program;
@@ -339,7 +340,7 @@ public sealed partial class ListingsSuggestionFeedTests
     }
 
     private sealed class SuggestionHosts(bool brokered = false, DbCommandInterceptor? metrics = null,
-        TimeProvider? clock = null, int maximumAttempts = 1, double labelBonus = 0) : IAsyncDisposable
+        TimeProvider? clock = null, int maximumAttempts = 1, double labelBonus = 0, bool textFirst = false) : IAsyncDisposable
     {
         private const string Key = "test-only-listings-matching-service-key";
         private readonly string _jwtKey = Guid.NewGuid().ToString("N") + Guid.NewGuid().ToString("N");
@@ -364,6 +365,12 @@ public sealed partial class ListingsSuggestionFeedTests
             await using AsyncServiceScope scope = _matching.Services.CreateAsyncScope();
             return await scope.ServiceProvider.GetRequiredService<SmartLost.MatchingService.Infrastructure.Analysis.DraftAnalysisProcessor>()
                 .ProcessNextAsync(CancellationToken.None);
+        }
+
+        public async Task<int> BackfillTextAsync()
+        {
+            await using AsyncServiceScope scope = _matching.Services.CreateAsyncScope();
+            return await scope.ServiceProvider.GetRequiredService<LexicalBackfill>().BackfillBatchAsync(CancellationToken.None);
         }
 
         public async Task<bool> RunFocusAsync()
@@ -392,8 +399,10 @@ public sealed partial class ListingsSuggestionFeedTests
             settings["ConnectionStrings:MatchingDatabase"] = _matchingConnection;
             settings["ListingsPhotos:ApiKey"] = Key;
             settings["MockAdapters:Enabled"] = "true";
+            // Text work is stepped explicitly in these tests.
+            settings["Matching:UseTextFirstSuggestions"] = "false";
             settings["PhotoFocus:WorkerEnabled"] = brokered ? "true" : "false";
-            _matching = new MatchingHost(settings, Models, () => new PrivatePhotoTransport(_listings.Server), metrics, clock, maximumAttempts, labelBonus);
+            _matching = new MatchingHost(settings, Models, () => new PrivatePhotoTransport(_listings.Server), metrics, clock, maximumAttempts, labelBonus, textFirst);
             _listings = new ListingsHost(_listingsConnection, _jwtKey, () =>
                 new AfterResponseHandler(_matching.Server.CreateHandler(), () => AfterRanking?.Invoke() ?? Task.CompletedTask), metrics);
             await using (ListingsDbContext context = ListingsDb())
@@ -464,7 +473,7 @@ public sealed partial class ListingsSuggestionFeedTests
             ListingSearchState state = listing.CaptureSearchState();
             var snapshot = new ListingSearchSnapshot(state.ListingId, state.AuthorId, state.Type, state.OccurredOn, state.Revision,
                 state.ChangeSequence, state.PhotoId, state.PhotoRevision, state.Eligible, state.CategoryKeys, state.Colour, state.Traits,
-                state.Location);
+                state.Location, state.BroadClasses);
             Assert.True((await scope.ServiceProvider.GetRequiredService<ISender>().Send(new ApplyListingSnapshotCommand(snapshot))).IsSuccess);
             if (vector is not null)
             {
@@ -504,7 +513,7 @@ public sealed partial class ListingsSuggestionFeedTests
         }
 
         private sealed class MatchingHost(Dictionary<string, string?> settings, FocusModels models, Func<HttpMessageHandler> photos,
-            DbCommandInterceptor? metrics, TimeProvider? clock, int maximumAttempts, double labelBonus) : WebApplicationFactory<Program>
+            DbCommandInterceptor? metrics, TimeProvider? clock, int maximumAttempts, double labelBonus, bool textFirst) : WebApplicationFactory<Program>
         {
             protected override IHost CreateHost(IHostBuilder builder)
             {
@@ -523,7 +532,8 @@ public sealed partial class ListingsSuggestionFeedTests
                     services.AddSingleton(new MatchingOptions
                     {
                         MaximumAttempts = maximumAttempts,
-                        VisualLabelMaximumBonus = labelBonus
+                        VisualLabelMaximumBonus = labelBonus,
+                        UseTextFirstSuggestions = textFirst
                     });
                     if (metrics is not null)
                     {
@@ -550,7 +560,8 @@ public sealed partial class ListingsSuggestionFeedTests
                 {
                     ["ConnectionStrings:ListingsDatabase"] = connectionString,
                     ["Jwt:SigningKey"] = jwtKey,
-                    ["ListingsPhotos:ApiKey"] = Key
+                    ["ListingsPhotos:ApiKey"] = Key,
+                    ["RateLimiting:Policies:listing-suggestions:Capacity"] = "10000"
                 }));
                 return base.CreateHost(builder);
             }

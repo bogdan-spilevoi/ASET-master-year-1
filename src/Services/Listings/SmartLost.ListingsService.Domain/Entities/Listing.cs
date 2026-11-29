@@ -34,6 +34,26 @@ public partial class Listing : AggregateRoot<Guid>
         get; private set;
     }
 
+    public string? DraftCategoryName
+    {
+        get; private set;
+    }
+
+    public string? DraftBroadClass
+    {
+        get; private set;
+    }
+
+    public double? Latitude
+    {
+        get; private set;
+    }
+
+    public double? Longitude
+    {
+        get; private set;
+    }
+
     public string? Colour
     {
         get; private set;
@@ -78,7 +98,8 @@ public partial class Listing : AggregateRoot<Guid>
     }
 
     public void UpdateDetails(Guid actorId, int expectedRevision, string title, string description,
-        string location, DateOnly occurredOn, DateTime changedAtUtc, string? colour = null, IEnumerable<string>? traits = null)
+        string location, DateOnly occurredOn, DateTime changedAtUtc, string? colour = null, IEnumerable<string>? traits = null,
+        IReadOnlyList<Category>? categories = null, double? latitude = null, double? longitude = null)
     {
         EnsureEditable(actorId, expectedRevision);
         string newTitle = ListingRules.Text(title);
@@ -87,6 +108,11 @@ public partial class Listing : AggregateRoot<Guid>
         ListingRules.Utc(changedAtUtc);
         Guard.Against(occurredOn == default || occurredOn > DateOnly.FromDateTime(changedAtUtc), ListingErrors.InvalidDate);
         string[] newTraits = traits?.Select(ListingRules.Text).Distinct(StringComparer.Ordinal).ToArray() ?? [];
+        UpdatePoint(latitude, longitude);
+        if (categories is not null)
+        {
+            ReplaceCategories(categories);
+        }
         Title = newTitle;
         Description = newDescription;
         Location = newLocation;
@@ -102,12 +128,27 @@ public partial class Listing : AggregateRoot<Guid>
     }
 
     public void PatchDraft(Guid actorId, int expectedRevision, DateTime changedAtUtc, string? title, string? description,
-        string? location, DateOnly? occurredOn, string? colour, IReadOnlyList<string>? traits, IReadOnlyList<Category>? categories)
+        string? location, DateOnly? occurredOn, string? colour, IReadOnlyList<string>? traits, IReadOnlyList<Category>? categories,
+        string? categoryName = null, string? broadClass = null, double? latitude = null, double? longitude = null)
     {
         EnsureEditable(actorId, expectedRevision);
         Guard.Against(State != ListingState.Draft, ListingErrors.InvalidState);
         Guard.Against(title is null && description is null && location is null && occurredOn is null &&
-            colour is null && traits is null && categories is null, ListingErrors.InvalidPatch);
+            colour is null && traits is null && categories is null && categoryName is null && latitude is null && longitude is null,
+            ListingErrors.InvalidPatch);
+        Guard.Against((categories is not null && categoryName is not null) ||
+            (broadClass is not null && string.IsNullOrWhiteSpace(categoryName)) ||
+            categoryName?.Length > 100 || broadClass?.Length > 100, ListingErrors.InvalidCategory);
+        UpdatePoint(latitude, longitude);
+        if (categories is not null || categoryName is not null)
+        {
+            DraftCategoryName = string.IsNullOrWhiteSpace(categoryName) ? null : Category.NormalizeName(categoryName);
+            DraftBroadClass = Category.NormalizeBroadClass(broadClass);
+            if (categoryName is not null && DraftCategoryName is null)
+            {
+                categories = [];
+            }
+        }
         ListingRules.Utc(changedAtUtc);
         Guard.Against(occurredOn.HasValue && (occurredOn == default(DateOnly) || occurredOn > DateOnly.FromDateTime(changedAtUtc)),
             ListingErrors.InvalidDate);
@@ -128,18 +169,33 @@ public partial class Listing : AggregateRoot<Guid>
         }
         if (categories is not null)
         {
-            var wanted = categories.Select(c => c.Id).ToHashSet();
-            foreach (ListingCategory assignment in _categories.Where(c => !wanted.Contains(c.CategoryId)).ToArray())
-            {
-                _categories.Remove(assignment);
-                assignment.Detach();
-            }
-            foreach (Category category in categories.Where(c => _categories.All(a => a.CategoryId != c.Id)))
-            {
-                _categories.Add(ListingCategory.Create(this, category));
-            }
+            ReplaceCategories(categories);
         }
         ContentChanged();
+    }
+
+    private void ReplaceCategories(IReadOnlyList<Category> categories)
+    {
+        var wanted = categories.Select(c => c.Id).ToHashSet();
+        foreach (ListingCategory assignment in _categories.Where(c => !wanted.Contains(c.CategoryId)).ToArray())
+        {
+            _categories.Remove(assignment);
+            assignment.Detach();
+        }
+        foreach (Category category in categories.Where(c => _categories.All(a => a.CategoryId != c.Id)))
+        {
+            _categories.Add(ListingCategory.Create(this, category));
+        }
+    }
+
+    private void UpdatePoint(double? latitude, double? longitude)
+    {
+        Guard.Against(latitude.HasValue != longitude.HasValue ||
+            (latitude.HasValue && (!double.IsFinite(latitude.Value) || latitude.Value is < -90 or > 90)) ||
+            (longitude.HasValue && (!double.IsFinite(longitude.Value) || longitude.Value is < -180 or > 180)),
+            ListingErrors.InvalidPatch);
+        Latitude = latitude ?? Latitude;
+        Longitude = longitude ?? Longitude;
     }
 
     public void AddCategory(Guid actorId, int expectedRevision, Category category)
@@ -191,14 +247,20 @@ public partial class Listing : AggregateRoot<Guid>
         }
     }
 
-    public void Publish(Guid actorId, int expectedRevision, DateTime publishedAtUtc)
+    public void Publish(Guid actorId, int expectedRevision, DateTime publishedAtUtc, Category? resolvedCategory = null)
     {
         ListingRules.Owner(AuthorId, actorId);
         EnsureRevision(expectedRevision);
         ListingRules.Utc(publishedAtUtc);
         Guard.Against(State != ListingState.Draft || PublishedAt.HasValue || ClosureReason.HasValue || ChangeSequence != 0,
             ListingErrors.InvalidState);
+        if (resolvedCategory is not null)
+        {
+            ReplaceCategories([resolvedCategory]);
+        }
         ValidatePublication(publishedAtUtc);
+        DraftCategoryName = null;
+        DraftBroadClass = null;
         State = ListingState.Open;
         PublishedAt = publishedAtUtc;
         AdvanceSequence();
@@ -256,7 +318,8 @@ public partial class Listing : AggregateRoot<Guid>
             .Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)];
         return new ListingSearchState(Id, AuthorId, Type, State, Revision, ChangeSequence, OccurredOn, Location, Colour,
             [.. _traits], categoryKeys, Photo?.Id, Photo?.Revision,
-            State == ListingState.Open && MatchingAvailability == MatchingAvailability.Available);
+            State == ListingState.Open && MatchingAvailability == MatchingAvailability.Available,
+            [.. _categories.Select(row => row.Category.BroadClass).OfType<string>().Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)]);
     }
 
     internal void Reserve()

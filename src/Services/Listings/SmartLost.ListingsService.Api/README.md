@@ -49,8 +49,10 @@ Kind enables the pipeline and sets broker credentials, routing and internal serv
    }
    ```
 
-   Omitted or null fields keep their current values. Supply `[]` to clear a collection or an empty string to clear colour. Each successful patch returns the saved draft and its new revision. A stale revision returns 409.
-3. Send `POST /api/listings/drafts/{id}/publish` with `{"expectedRevision": 3}`, substituting the latest revision. Publication requires title, description, location, a valid occurrence date and at least one catalog category. A 204 makes the listing available on the public detail route. The AI host may be offline.
+   To follow the named-category editor, replace `categoryIds` with `categoryName` and optional
+   `broadClass`. Optional `latitude` and `longitude` travel together. The published category resolves
+   against the catalog at publish time. Omitted or null fields keep their current values. Supply `[]` to clear a collection or an empty string to clear colour. Each successful patch returns the saved draft and its new revision. A stale revision returns 409.
+3. Send `POST /api/listings/drafts/{id}/publish` with `{"expectedRevision": 3}`, substituting the latest revision. Publication requires title, description, location, a valid occurrence date and at least one catalog category or a valid custom category name. A 204 makes the listing available on the public detail route. The AI host may be offline.
 4. For a manual match, publish an opposite-type listing using a second account. Read both public details for the current revisions. As the Lost owner, send `POST /api/listings/{lostId}/match-decisions` with `foundListingId`, `lostRevision`, `foundRevision` and `choice` ("Accept" or "Reject"). The response includes `decisionId`. A reservation conflict or stale revision returns 409. A rejected decision applies to that reviewed pair.
 5. With the same token, send `POST /api/match-decisions/{decisionId}/cancel-acceptance` to release a reservation, or `POST /api/match-decisions/{decisionId}/confirm-recovery` after the physical return. These operations take no body. Confirmation returns a recovery ID, closes Lost and credits the finder once. Found stays Open and becomes ineligible for another recovery.
 6. The owner of an Open listing can call `POST /api/listings/{id}/withdraw` with its expected revision. Withdrawal closes the listing and invalidates outstanding decisions without creating a recovery or award.
@@ -59,20 +61,75 @@ Kind enables the pipeline and sets broker credentials, routing and internal serv
 
 Use the source owner's bearer token for `GET /api/listings/{id}/suggestions`. The
 response includes `sourceRevision`, `sourcePhoto`, `items`, `nextCursor`, and
-`hasUnreviewed`. Each item includes the listing ID and revision, title, current photo metadata,
-similarity and a relative `thumbnailUrl`. Fetch the thumbnail with the same bearer
+`hasUnreviewed` and `hasMoreCandidates`. Each item includes the listing ID and revision, title, current photo metadata,
+visual `similarity`, a separate ranking `matchScore`, and a relative `thumbnailUrl`. Fetch the thumbnail with the same bearer
 token. A withdrawn listing or stale candidate photo reference returns 404. Every request
 checks current access. Warm requests read the rendered thumbnail from a per-replica cache.
 
-Pages contain up to three distinct, reviewable results in Matching’s same-category hybrid order. Pass `nextCursor` unchanged to continue.
-Start with no cursor on a fresh visit to discover embeddings that became ready since
-the last visit. `Ready` indicates results to review, `CaughtUp` means a fresh search has
-no unreviewed results, and `EndOfResults` means a continuation has reached the end.
-`Pending` means the source projection or embedding is still being prepared.
-`Failed` means preparation exhausted its attempts for the current photo and no
-compatible representation is ready. Already embedded listings remain searchable.
-`Unavailable` means the source cannot participate.
-A stale cursor or source revision returns 409.
+Pages contain zero to three distinct reviewable results in Matching’s TF-IDF and DINO
+order. The default work budget is three internal ten-candidate batches per public request,
+including refills after dismissals and withdrawals. Listings charges each batch requested
+in a Matching call. If three visible items are found before the end of a batch, their
+last per-item position determines where the next page starts.
+
+An HTTP 200 page may have `status: "Ready"`, `items: []`, `hasUnreviewed: false` and a
+non-null `nextCursor`. Show **Continue** whenever `hasMoreCandidates` is true (equivalently,
+whenever `nextCursor` is present). That means there are more ranked candidates to examine.
+It gives no guarantee of another visible suggestion. For example, with the first 30
+dismissed and candidate 31 eligible, the first page is empty and the next page can
+show candidate 31. Pass the cursor unchanged. Refresh without a cursor to discover newer
+listings. An exhausted empty search reports `CaughtUp` on a fresh visit or `EndOfResults`
+on continuation. Invalid and expired cursors return 400 and 409 respectively.
+
+The `listing-suggestions` token bucket applies only to this GET, including continuation
+requests. It runs after authorization and before reading the listing or calling Matching.
+An authenticated user’s stable ID shares a budget across listing IDs. These settings
+control the work budget and the rate limit.
+
+| Configuration key | Default | Meaning |
+| --- | --- | --- |
+| `ListingSuggestions:MaxBatchesPerRequest` | `3` | Internal 10-candidate batches per public request, 1–100 |
+| `RateLimiting:Policies:listing-suggestions:Capacity` | `5` | Burst tokens per owner |
+| `RateLimiting:Policies:listing-suggestions:RefillInterval` | `00:00:02` | Time between refills of one token |
+
+With `ConnectionStrings:Redis`, replicas of the same service and environment share
+one bucket per policy and user. The atomic operation uses Redis time. A Redis outage
+returns HTTP 503 with `Retry-After` and skips the feed work. When Redis is unconfigured,
+the bucket is process-local, suitable for single-process development. Configure all replicas
+with the same Redis database and policy values.
+
+A depleted bucket returns HTTP 429 with a Problem Details body and `Retry-After`
+in whole seconds, rounded up. The request does zero Listings and Matching reads.
+An Angular client should keep the current page and the exact requested cursor in its
+429 handler, then retry that same URL after the header delay. Budget exhaustion within an
+accepted request returns a 200 continuation.
+
+In the Angular client, enable **Continue** with `page.nextCursor !== null`. This
+condition applies even when `page.items.length === 0`. The request can be retried
+with the same immutable query parameters.
+
+```typescript
+// ListingsApi method. Import HttpErrorResponse and HttpParams from @angular/common/http,
+// and retry, throwError and timer from rxjs.
+suggestions(id: string, cursor: string | null) {
+  const params = cursor === null ? new HttpParams() : new HttpParams().set('cursor', cursor);
+  return this.http
+    .get<SuggestionFeed>(`/api/listings/${encodeURIComponent(id)}/suggestions`, { params })
+    .pipe(retry({
+      count: 1,
+      delay: (error: HttpErrorResponse) => {
+        const delay = Number(error.headers.get('Retry-After'));
+        return error.status === 429 && Number.isFinite(delay) && delay > 0
+          ? timer(delay * 1000)
+          : throwError(() => error);
+      }
+    }));
+}
+```
+
+`Pending` means the source projection, lexical index or photo vector is still being prepared.
+`Failed` means photo preparation exhausted its attempts. `Unavailable` means the source
+cannot participate.
 
 To dismiss a result, send `PUT /api/listings/{id}/suggestions/{candidateId}/dismissal`
 with `sourcePhotoId`, `sourcePhotoRevision`, `candidatePhotoId`, and
@@ -86,8 +143,9 @@ leaves review history unchanged. Match decisions and recoveries use their own en
 
 | Method | Route | Success | Other outcomes |
 | --- | --- | --- | --- |
-| GET | `/api/categories` | 200: array of `{id,name}`, sorted by name then ID | 500: unexpected failure |
+| GET | `/api/categories` | 200: array of `{id,name,broadClass}`, sorted by name then ID | 500: unexpected failure |
 | GET | `/api/listings` | 200: `{items,totalCount,currentPage,pageSize}` | 400: invalid filters/paging |
+| GET | `/api/listings/mine` | 200: owner-only paginated items | 401: missing or invalid token |
 | GET | `/api/listings/{id:guid}` | 200: listing details | 400: empty GUID; 404: malformed route GUID, missing, Draft or Closed |
 
 List query parameters: `type=Lost` or `Found`, optional `categoryId=<guid>`, zero-based

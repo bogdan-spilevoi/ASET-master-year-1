@@ -4,4 +4,6 @@ public sealed record SuggestionFeedDto(SuggestionFeedState Status, int SourceRev
     IReadOnlyList<SuggestedListingDto> Items, string? NextCursor)
 {
     public bool HasUnreviewed => Items.Count > 0;
+
+    public bool HasMoreCandidates => NextCursor is not null;
 }

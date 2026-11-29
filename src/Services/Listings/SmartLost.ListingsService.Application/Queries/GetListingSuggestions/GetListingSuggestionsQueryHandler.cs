@@ -10,12 +10,12 @@ using SmartLost.ListingsService.Domain.Errors;
 
 namespace SmartLost.ListingsService.Application.Queries.GetListingSuggestions;
 
-public sealed class GetListingSuggestionsQueryHandler(ICurrentUser user, ISuggestionStore store, IMatchingVisualReader matching)
+public sealed class GetListingSuggestionsQueryHandler(ICurrentUser user, ISuggestionStore store, IMatchingVisualReader matching,
+    ListingSuggestionOptions options)
     : IRequestHandler<GetListingSuggestionsQuery, Result<SuggestionFeedDto>>
 {
     private const int PageSize = 3;
-    private const int InitialBatchSize = 8;
-    private const int MaximumBatchSize = 100;
+    private const int BatchSize = VisualSuggestionLimits.TextBatchSize;
 
     public async Task<Result<SuggestionFeedDto>> Handle(GetListingSuggestionsQuery request, CancellationToken cancellationToken)
     {
@@ -41,9 +41,13 @@ public sealed class GetListingSuggestionsQueryHandler(ICurrentUser user, ISugges
 
         List<VisualSuggestion> ranked = [];
         List<SuggestedListingDto> items = [];
-        int batchSize = InitialBatchSize;
+        int remainingBatches = options.MaxBatchesPerRequest;
+        int requestedBatches = 1;
         do
         {
+            int usedBatches = Math.Min(requestedBatches, remainingBatches);
+            int batchSize = usedBatches * BatchSize;
+            remainingBatches -= usedBatches;
             VisualSuggestionsResponse batch;
             try
             {
@@ -101,7 +105,7 @@ public sealed class GetListingSuggestionsQueryHandler(ICurrentUser user, ISugges
             var candidates = snapshot.Candidates.ToDictionary(candidate => candidate.ListingId);
             ranked.RemoveAll(hit => !candidates.TryGetValue(hit.ListingId, out SuggestionCandidate? candidate) || candidate.Dismissed ||
                 candidate.Revision != hit.ListingRevision || candidate.Photo.Id != hit.PhotoId || candidate.Photo.Revision != hit.PhotoRevision);
-            items = [.. ranked.Take(PageSize).Select(hit => ToItem(request.ListingId, candidates[hit.ListingId], hit.Similarity))];
+            items = [.. ranked.Take(PageSize).Select(hit => ToItem(request.ListingId, candidates[hit.ListingId], hit.Similarity, hit.MatchScore))];
             cursor = batch.NextCursor;
             if (ranked.Count > PageSize)
             {
@@ -117,13 +121,14 @@ public sealed class GetListingSuggestionsQueryHandler(ICurrentUser user, ISugges
             {
                 int visibleInBatch = ranked.Count(hit => batchIds.Contains(hit.ListingId));
                 int remaining = PageSize - ranked.Count;
-                batchSize = visibleInBatch == 0 ? MaximumBatchSize :
-                    Math.Clamp(((remaining * batchSize) + visibleInBatch - 1) / visibleInBatch, InitialBatchSize, MaximumBatchSize);
+                int maxBatchesPerCall = VisualSuggestionLimits.MaximumCandidatesPerCall / BatchSize;
+                requestedBatches = visibleInBatch == 0 ? maxBatchesPerCall :
+                    Math.Clamp(((remaining * usedBatches) + visibleInBatch - 1) / visibleInBatch, 1, maxBatchesPerCall);
             }
         }
-        while (items.Count < PageSize && cursor is not null);
+        while (items.Count < PageSize && cursor is not null && remainingBatches > 0);
 
-        if (items.Count == 0)
+        if (items.Count == 0 && cursor is null)
         {
             return Page(request.Cursor is null ? SuggestionFeedState.CaughtUp : SuggestionFeedState.EndOfResults, source);
         }
@@ -131,12 +136,12 @@ public sealed class GetListingSuggestionsQueryHandler(ICurrentUser user, ISugges
         return Page(SuggestionFeedState.Ready, source, items, cursor);
     }
 
-    private static SuggestedListingDto ToItem(Guid listingId, SuggestionCandidate candidate, double similarity)
+    private static SuggestedListingDto ToItem(Guid listingId, SuggestionCandidate candidate, double similarity, double? matchScore)
     {
         PhotoDto photo = candidate.Photo;
         string thumbnail = FormattableString.Invariant(
             $"/api/listings/{listingId:D}/suggestions/{candidate.ListingId:D}/thumbnail?photoId={photo.Id:D}&photoRevision={photo.Revision}");
-        return new SuggestedListingDto(candidate.ListingId, candidate.Title, candidate.Revision, photo, similarity, thumbnail);
+        return new SuggestedListingDto(candidate.ListingId, candidate.Title, candidate.Revision, photo, similarity, thumbnail, matchScore);
     }
 
     private static Result<SuggestionFeedDto> Page(SuggestionFeedState state, SuggestionSource source,

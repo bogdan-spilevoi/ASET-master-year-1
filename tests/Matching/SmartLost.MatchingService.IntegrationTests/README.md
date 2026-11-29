@@ -93,8 +93,20 @@ owner directions and across a dismissed-page boundary. Run `BenchmarkExactSearch
 `SMARTLOST_SEARCH_LABEL_BENCHMARK=1` in addition to the usual opt-in flag to compare both
 ranking modes on the same 10,000-vector fixture with saved labels.
 
-Category-first coverage uses real pgvector and exercises the category migration,
+Category coverage uses real pgvector and exercises the category migration,
 exact-photo traits, Qwen outage fallback and exhaustive hybrid equivalence. Owner
-walks cover three-result pages, dismissals and stale category/crop cursors. The
-opt-in category benchmark compares bounded and exhaustive scoring in selective
-and large categories. [Measured results](../../../docs/MATCHING_CATEGORY_EVALUATION.md)
+walks cover miscategorized top matches, three-result pages, dismissals and stale
+category/crop cursors. The opt-in benchmark compares bounded and exhaustive scoring
+with different numbers of shared-category candidates.
+
+
+Text-first owner tests use the real Listings Outbox, RabbitMQ and pgvector with controlled
+DINO vectors and local TF-IDF. Coverage includes bilingual token normalization, full sparse
+cosine norms, zero overlap, corpus backfill, both owner directions, cross-batch dismissals,
+a later publication, catalog rename by stable ID and edits that reuse the image vector.
+See the [verification report](../../../docs/MATCHING_TEXT_FIRST.md) for the historical
+BGE-M3 comparison and opt-in query-plan benchmark.
+
+`BudgetCountsRealMatchingWindowsAndContinuesEvenFromAnEmptyOrPartialPage` records the actual
+SQL window sizes. It verifies the 30-candidate allowance, empty and partial continuation,
+and traversal order across real TF-IDF batches with zero inference calls.

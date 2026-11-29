@@ -49,24 +49,27 @@ public sealed class VisualSuggestionTests(VisualSuggestionTests.MatchingHost hos
         Assert.Equal([boundary.Id, laterFound.Id], result.Suggestions.Select(item => item.ListingId));
     }
 
-    [Fact]
-    public async Task ExcludesCloserWrongCategoryAndPaginatesFullPrecisionTies()
+    [Theory]
+    [InlineData(ListingType.Lost, ListingType.Found)]
+    [InlineData(ListingType.Found, ListingType.Lost)]
+    public async Task IncludesClosestAcrossCategoriesAndPaginatesFullPrecisionTies(ListingType direction, ListingType opposite)
     {
         await using AsyncServiceScope scope = host.Services.CreateAsyncScope();
         MatchingDbContext db = scope.ServiceProvider.GetRequiredService<MatchingDbContext>();
         await ClearAsync(db);
-        SearchListing source = Add(db, ListingType.Lost, _date, [1f, 0f]);
-        Add(db, ListingType.Found, _date, [1f, 0f], id: Id(8), category: "wallet");
-        SearchListing best = Add(db, ListingType.Found, _date, [1f, 0f], id: Id(9));
-        SearchListing firstTie = Add(db, ListingType.Found, _date, [1f, 0.004f], id: Id(1));
-        SearchListing secondTie = Add(db, ListingType.Found, _date, [1f, 0.004f], id: Id(2));
-        SearchListing negative = Add(db, ListingType.Found, _date, [-1f, 0f], id: Id(3));
-        SearchListing pending = Add(db, ListingType.Found, _date, null);
-        Add(db, ListingType.Found, _date, [1f, 0f], author: source.AuthorId);
-        Add(db, ListingType.Found, _date, [1f, 0f], eligible: false);
-        Add(db, ListingType.Found, _date, [1f, 0f], version: new("other-model", MatchingOptions.Dinov3Version.PreprocessingVersion));
-        Add(db, ListingType.Found, _date, [1f, 0f], version: new(MatchingOptions.Dinov3Version.ModelVersion, "other-preprocessing"));
-        Add(db, ListingType.Found, _date, [1f, 0f, 0f]);
+        SearchListing source = Add(db, direction, _date, [1f, 0f]);
+        SearchListing closest = Add(db, opposite, _date, [1f, 0f], id: Id(8), category: "wallet");
+        SearchListing firstTie = Add(db, opposite, _date, [1f, 0.004f], id: Id(1), category: "keys");
+        SearchListing secondTie = Add(db, opposite, _date, [1f, 0.004f], id: Id(2), category: "keys");
+        SearchListing categoryMatch = Add(db, opposite, _date, [MathF.Cos(0.12f), MathF.Sin(0.12f)], id: Id(9));
+        SearchListing nearby = Add(db, opposite, _date, [MathF.Cos(0.10f), MathF.Sin(0.10f)], category: "wallet");
+        SearchListing negative = Add(db, opposite, _date, [-1f, 0f], id: Id(3));
+        SearchListing pending = Add(db, opposite, _date, null);
+        Add(db, opposite, _date, [1f, 0f], author: source.AuthorId);
+        Add(db, opposite, _date, [1f, 0f], eligible: false);
+        Add(db, opposite, _date, [1f, 0f], version: new("other-model", MatchingOptions.Dinov3Version.PreprocessingVersion));
+        Add(db, opposite, _date, [1f, 0f], version: new(MatchingOptions.Dinov3Version.ModelVersion, "other-preprocessing"));
+        Add(db, opposite, _date, [1f, 0f, 0f]);
         db.Add(ImageEmbedding.Create(pending.Id, new PhotoReference(pending.CurrentPhotoId!.Value, 1), MatchingOptions.Dinov3Version, [1f, 0f]));
         db.Add(ImageEmbedding.Create(source.Id, new PhotoReference(source.CurrentPhotoId!.Value, 1), MatchingOptions.Dinov3Version, [-1f, 0f]));
         await db.SaveChangesAsync();
@@ -75,25 +78,30 @@ public sealed class VisualSuggestionTests(VisualSuggestionTests.MatchingHost hos
         VisualSuggestionsResponse first = await ReadAsync(client, source, pageSize: 2);
         Assert.Equal((source.Id, source.SourceRevision, source.CurrentPhotoId, source.CurrentPhotoRevision),
             (first.ListingId, first.SourceRevision, first.SourcePhotoId, first.SourcePhotoRevision));
-        Assert.Equal([best.Id, firstTie.Id], first.Suggestions.Select(item => item.ListingId));
-        Assert.Equal((best.SourceRevision, best.CurrentPhotoId, best.CurrentPhotoRevision, 1d),
+        Assert.Equal([closest.Id, firstTie.Id], first.Suggestions.Select(item => item.ListingId));
+        Assert.Equal((closest.SourceRevision, closest.CurrentPhotoId, closest.CurrentPhotoRevision, 1d),
             (first.Suggestions[0].ListingRevision, first.Suggestions[0].PhotoId, first.Suggestions[0].PhotoRevision, first.Suggestions[0].Similarity));
         Assert.True(first.Suggestions[1].Similarity < first.Suggestions[0].Similarity);
         Assert.Equal(Math.Round(first.Suggestions[0].Similarity, 4), Math.Round(first.Suggestions[1].Similarity, 4));
         Assert.NotNull(first.NextCursor);
 
         VisualSuggestionsResponse second = await ReadAsync(client, source, pageSize: 2, cursor: first.NextCursor);
-        Assert.Equal([secondTie.Id, negative.Id], second.Suggestions.Select(item => item.ListingId));
+        Assert.Equal([secondTie.Id, categoryMatch.Id], second.Suggestions.Select(item => item.ListingId));
         Assert.Equal(first.Suggestions[1].Similarity, second.Suggestions[0].Similarity);
-        Assert.Equal(-1d, second.Suggestions[1].Similarity);
-        Assert.Null(second.NextCursor);
+        Assert.NotNull(second.NextCursor);
+        VisualSuggestionsResponse third = await ReadAsync(client, source, pageSize: 2, cursor: second.NextCursor);
+        Assert.Equal([nearby.Id, negative.Id], third.Suggestions.Select(item => item.ListingId));
+        Assert.True(third.Suggestions[0].Similarity > second.Suggestions[1].Similarity);
+        Assert.Equal(-1d, third.Suggestions[1].Similarity);
+        Assert.Null(third.NextCursor);
 
         db.Add(ImageEmbedding.Create(pending.Id, pending.CurrentPhoto!, MatchingOptions.Dinov3Version, [0f, 1f]));
         await db.SaveChangesAsync();
         VisualSuggestionsResponse fresh = await ReadAsync(client, source);
-        Assert.Equal([best.Id, firstTie.Id, secondTie.Id, pending.Id, negative.Id], fresh.Suggestions.Select(item => item.ListingId));
+        Assert.Equal([closest.Id, firstTie.Id, secondTie.Id, categoryMatch.Id, nearby.Id, pending.Id, negative.Id],
+            fresh.Suggestions.Select(item => item.ListingId));
 
-        using HttpResponseMessage wrongSource = await client.GetAsync(Route(best, cursor: first.NextCursor));
+        using HttpResponseMessage wrongSource = await client.GetAsync(Route(closest, cursor: first.NextCursor));
         Assert.Equal(HttpStatusCode.Conflict, wrongSource.StatusCode);
         using HttpResponseMessage invalid = await client.GetAsync(Route(source, cursor: "garbage"));
         Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
@@ -206,7 +214,8 @@ public sealed class VisualSuggestionTests(VisualSuggestionTests.MatchingHost hos
             {
                 ["ConnectionStrings:MatchingDatabase"] = _database.GetConnectionString(),
                 ["ListingsPhotos:ApiKey"] = "test-only-visual-key",
-                ["MockAdapters:Enabled"] = "true"
+                ["MockAdapters:Enabled"] = "true",
+                ["Matching:UseTextFirstSuggestions"] = "false"
             }));
             return base.CreateHost(builder);
         }

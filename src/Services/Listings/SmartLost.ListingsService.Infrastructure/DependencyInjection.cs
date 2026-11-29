@@ -77,6 +77,9 @@ public static class DependencyInjection
     public static IServiceCollection AddListingsOutboxDelivery(this IServiceCollection services, IConfiguration configuration)
     {
         services.AddListingsDatabase(configuration);
+        services.AddScoped<ListingSnapshotBackfill>();
+        services.AddScoped<CatalogSnapshotRefresh>();
+        services.AddHostedService<CatalogSnapshotRefreshWorker>();
         services.AddBuildingBlocksOutboxDelivery<ListingsDbContext>(
             settings => configuration.GetSection("Outbox").Bind(settings),
             settings => configuration.GetSection("OutboxDelivery").Bind(settings));

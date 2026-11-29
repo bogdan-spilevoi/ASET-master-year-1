@@ -28,7 +28,7 @@ internal sealed class SearchCommandTiming : DbCommandInterceptor
         if (ExhaustiveLabels && eventData.Context is MatchingDbContext)
         {
             command.CommandText = command.CommandText.Replace(
-                "AND (bound.cutoff IS NULL OR d.\"Distance\" - @label_bonus <= bound.cutoff)", string.Empty, StringComparison.Ordinal);
+                "AND (bound.cutoff IS NULL OR d.\"CategoryDistance\" - @label_bonus <= bound.cutoff)", string.Empty, StringComparison.Ordinal);
         }
         return ValueTask.FromResult(result);
     }

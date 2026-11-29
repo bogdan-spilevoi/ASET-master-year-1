@@ -38,7 +38,7 @@ public sealed class ListingsOutboxIntegrationTests
         Listing listing = await context.Listings.SingleAsync(timeout.Token);
         Assert.Equal(draftId, listing.Id);
         Assert.Equal(MatchingAvailability.Available, listing.MatchingAvailability);
-        Assert.Equal(5, (await context.Database.GetAppliedMigrationsAsync(timeout.Token)).Count());
+        Assert.Equal(7, (await context.Database.GetAppliedMigrationsAsync(timeout.Token)).Count());
         DateTime now = new(2026, 11, 17, 12, 0, 0, DateTimeKind.Utc);
         listing.UpdateDetails(listing.AuthorId, listing.Revision, "Bag", "Blue bag", "Library", DateOnly.FromDateTime(now), now);
         listing.AddCategory(listing.AuthorId, listing.Revision, Category.Create("bag"));

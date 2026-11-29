@@ -4,15 +4,16 @@ using SmartLost.MatchingService.Application.Services;
 namespace SmartLost.MatchingService.Application.Contracts;
 
 public sealed record VisualSearchCursor(Guid SourceEmbeddingId, int SourceRevision, double Distance, Guid CandidateId,
-    double LabelMaximumBonus = 0, Guid? CategoryStamp = null)
+    double LabelMaximumBonus = 0, Guid? CategoryStamp = null, int RankingVersion = VisualSearchCursor.CurrentRankingVersion)
 {
     public const int MaximumLength = 180;
+    public const int CurrentRankingVersion = 4;
 
     public string Encode()
     {
         if (CategoryStamp is Guid stamp)
         {
-            return FormattableString.Invariant($"3:{SourceEmbeddingId:N}:{SourceRevision}:{Distance:R}:{CandidateId:N}:{LabelMaximumBonus:R}:{stamp:N}");
+            return FormattableString.Invariant($"{RankingVersion}:{SourceEmbeddingId:N}:{SourceRevision}:{Distance:R}:{CandidateId:N}:{LabelMaximumBonus:R}:{stamp:N}");
         }
 
         // Version 1 continues to use the exact visual-only key. Version 2 also binds the label rule and bonus.
@@ -32,7 +33,7 @@ public sealed record VisualSearchCursor(Guid SourceEmbeddingId, int SourceRevisi
         string[] fields = value.Split(':');
         double bonus = 0;
         Guid? categoryStamp = null;
-        if (fields is ["3", _, _, _, _, _, var category])
+        if (fields is ["3" or "4", _, _, _, _, _, var category])
         {
             if (!Guid.TryParseExact(category, "N", out Guid stamp) || stamp == Guid.Empty)
             {
@@ -55,16 +56,18 @@ public sealed record VisualSearchCursor(Guid SourceEmbeddingId, int SourceRevisi
             return false;
         }
 
+        int rankingVersion = fields[0][0] - '0';
+        double categoryBonus = rankingVersion == CurrentRankingVersion ? MatchingOptions.VisualCategoryBonus : 0;
         if (!Guid.TryParseExact(fields[1], "N", out Guid sourceId) || sourceId == Guid.Empty ||
             !int.TryParse(fields[2], NumberStyles.None, CultureInfo.InvariantCulture, out int revision) || revision <= 0 ||
             !double.TryParse(fields[3], NumberStyles.Float, CultureInfo.InvariantCulture, out double distance) ||
-            !double.IsFinite(distance) || distance < -bonus || distance > 2 ||
+            !double.IsFinite(distance) || distance < -categoryBonus - bonus || distance > 2 ||
             !Guid.TryParseExact(fields[4], "N", out Guid candidateId) || candidateId == Guid.Empty)
         {
             return false;
         }
 
-        cursor = new VisualSearchCursor(sourceId, revision, distance, candidateId, bonus, categoryStamp);
+        cursor = new VisualSearchCursor(sourceId, revision, distance, candidateId, bonus, categoryStamp, rankingVersion);
         return true;
     }
 }

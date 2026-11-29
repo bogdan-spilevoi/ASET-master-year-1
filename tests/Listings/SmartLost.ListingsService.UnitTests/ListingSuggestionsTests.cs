@@ -7,6 +7,7 @@ using System.Text;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.IdentityModel.Tokens;
 using SkiaSharp;
@@ -39,7 +40,12 @@ public sealed class ListingSuggestionsTests
         bool refill = false;
         HttpStatusCode upstream = HttpStatusCode.OK;
         VisualSuggestionStatus status = VisualSuggestionStatus.Ready;
-        using WebApplicationFactory<Program> host = factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+        using WebApplicationFactory<Program> host = factory.WithWebHostBuilder(builder => builder
+            .ConfigureAppConfiguration((_, configuration) => configuration.AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["RateLimiting:Policies:listing-suggestions:Capacity"] = "20"
+            }))
+            .ConfigureTestServices(services =>
         {
             services.AddHttpClient<IMatchingVisualReader, MatchingVisualReader>().ConfigurePrimaryHttpMessageHandler(() =>
                 new Ranker(request =>

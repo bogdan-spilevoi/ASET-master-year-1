@@ -8,18 +8,31 @@ using SmartLost.MatchingService.Domain.Errors;
 
 namespace SmartLost.MatchingService.Application.Queries.GetVisualSuggestions;
 
-public sealed class GetVisualSuggestionsQueryHandler(IVisualSuggestionSearch search, MatchingOptions options)
+public sealed class GetVisualSuggestionsQueryHandler(IVisualSuggestionSearch search, MatchingOptions options, ITextSuggestionSearch? textSearch = null)
     : IRequestHandler<GetVisualSuggestionsQuery, Result<VisualSuggestionsResponse>>
 {
     public async Task<Result<VisualSuggestionsResponse>> Handle(GetVisualSuggestionsQuery request, CancellationToken cancellationToken)
     {
+        if (options.UseTextFirstSuggestions)
+        {
+            return await (textSearch ?? throw new InvalidOperationException("Configure the text suggestion search."))
+                .SearchAsync(request.ListingId, request.ExpectedSourceRevision, request.PageSize, request.Cursor, cancellationToken);
+        }
+
+        if (request.Cursor is string continuation &&
+            (TextSuggestionCursor.TryDecode(continuation, out _) || TextSuggestionCursor.IsRetired(continuation)))
+        {
+            return Result<VisualSuggestionsResponse>.Failure(MatchingErrors.VisualCursorExpired);
+        }
+
         VisualSearchCursor? cursor = null;
         if (request.Cursor is not null && !VisualSearchCursor.TryDecode(request.Cursor, out cursor))
         {
             return Result<VisualSuggestionsResponse>.Failure(MatchingErrors.InvalidVisualCursor);
         }
 
-        if (cursor is not null && (cursor.CategoryStamp is null || cursor.LabelMaximumBonus != options.VisualLabelMaximumBonus))
+        if (cursor is not null && (cursor.RankingVersion != VisualSearchCursor.CurrentRankingVersion ||
+            cursor.CategoryStamp is null || cursor.LabelMaximumBonus != options.VisualLabelMaximumBonus))
         {
             return Result<VisualSuggestionsResponse>.Failure(MatchingErrors.VisualCursorExpired);
         }

@@ -30,7 +30,7 @@ public sealed class ApplyListingSnapshotCommandHandler(ISearchListingRepository 
             };
             projection = SearchListing.Create(snapshot.ListingId, snapshot.SourceRevision, snapshot.ChangeSequence, snapshot.Type,
                 snapshot.OwnerId, photo, snapshot.CategoryKeys ?? [], snapshot.Colour, snapshot.Traits ?? [], snapshot.OccurredOn,
-                snapshot.Location, snapshot.Eligible);
+                snapshot.Location, snapshot.Eligible, snapshot.BroadClasses);
         }
         catch (DomainException)
         {
@@ -43,7 +43,10 @@ public sealed class ApplyListingSnapshotCommandHandler(ISearchListingRepository 
         bool applied = await listings.UpsertIfNewerAsync(projection, cancellationToken);
         DateTime now = clock.GetUtcNow().UtcDateTime;
         await work.ScheduleAsync(snapshot.ListingId, options.EmbeddingVersion, now, cancellationToken);
-        await traits.StageCurrentAsync(snapshot.ListingId, now, cancellationToken);
+        if (!options.UseTextFirstSuggestions)
+        {
+            await traits.StageCurrentAsync(snapshot.ListingId, now, cancellationToken);
+        }
         await transaction.CommitAsync(cancellationToken);
         return Result<ListingSnapshotOutcome>.Success(applied ? ListingSnapshotOutcome.Applied : ListingSnapshotOutcome.Stale);
     }

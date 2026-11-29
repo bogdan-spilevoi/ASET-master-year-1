@@ -75,7 +75,7 @@ public sealed class VisualSuggestionQueryTests
     {
         IVisualSuggestionSearch search = Substitute.For<IVisualSuggestionSearch>();
         var projected = new VisualSearchPage(2, true, _photoId, 3, _embeddingId, []);
-        var cursor = new VisualSearchCursor(Guid.NewGuid(), 2, 1d, Guid.NewGuid());
+        var cursor = new VisualSearchCursor(_embeddingId, 2, 1d, Guid.NewGuid(), CategoryStamp: _photoId, RankingVersion: 3);
         search.SearchAsync(_sourceId, 1, 20, null, CancellationToken.None).Returns(projected);
         search.SearchAsync(_sourceId, 2, 20, cursor, CancellationToken.None).Returns(projected);
         var handler = new GetVisualSuggestionsQueryHandler(search, new MatchingOptions());
@@ -96,7 +96,7 @@ public sealed class VisualSuggestionQueryTests
     public async Task AContinuationFromDifferentRankingSettingsRequiresRestart(double cursorBonus, double configuredBonus)
     {
         IVisualSuggestionSearch search = Substitute.For<IVisualSuggestionSearch>();
-        var cursor = new VisualSearchCursor(_embeddingId, 2, 0.00001, _photoId, cursorBonus);
+        var cursor = new VisualSearchCursor(_embeddingId, 2, 0.00001, _photoId, cursorBonus, _photoId);
         var handler = new GetVisualSuggestionsQueryHandler(search, new MatchingOptions
         {
             VisualLabelMaximumBonus = configuredBonus
@@ -111,9 +111,10 @@ public sealed class VisualSuggestionQueryTests
     [Fact]
     public async Task RequiresTheServiceKeyAndRejectsInvalidPageSizeBeforeSearching()
     {
-        IVisualSuggestionSearch search = Substitute.For<IVisualSuggestionSearch>();
+        ITextSuggestionSearch search = Substitute.For<ITextSuggestionSearch>();
         search.SearchAsync(_sourceId, 2, 20, null, Arg.Any<CancellationToken>())
-            .Returns(new VisualSearchPage(null, false, null, null, null, []));
+            .Returns(Result<VisualSuggestionsResponse>.Success(
+                new VisualSuggestionsResponse(VisualSuggestionStatus.Pending, _sourceId, null, null, null, [], null)));
         using var factory = new MatchingApiFactory(overrides: new Dictionary<string, string?> { ["ListingsPhotos:ApiKey"] = "test-only-key" });
         using WebApplicationFactory<Program> host = factory.WithWebHostBuilder(builder =>
             builder.ConfigureTestServices(services => services.AddSingleton(search)));

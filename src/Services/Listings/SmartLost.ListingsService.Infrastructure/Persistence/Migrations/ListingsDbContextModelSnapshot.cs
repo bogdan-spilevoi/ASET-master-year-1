@@ -104,6 +104,9 @@ namespace SmartLost.ListingsService.Infrastructure.Persistence.Migrations
                     b.Property<Guid>("Id")
                         .HasColumnType("uuid");
 
+                    b.Property<string>("BroadClass")
+                        .HasColumnType("text");
+
                     b.Property<string>("NormalizedName")
                         .IsRequired()
                         .HasColumnType("text");
@@ -167,9 +170,21 @@ namespace SmartLost.ListingsService.Infrastructure.Persistence.Migrations
                         .IsRequired()
                         .HasColumnType("text");
 
+                    b.Property<string>("DraftBroadClass")
+                        .HasColumnType("text");
+
+                    b.Property<string>("DraftCategoryName")
+                        .HasColumnType("text");
+
+                    b.Property<double?>("Latitude")
+                        .HasColumnType("double precision");
+
                     b.Property<string>("Location")
                         .IsRequired()
                         .HasColumnType("text");
+
+                    b.Property<double?>("Longitude")
+                        .HasColumnType("double precision");
 
                     b.Property<int>("MatchingAvailability")
                         .HasColumnType("integer");

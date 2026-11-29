@@ -9,18 +9,20 @@ internal static class VisualSuggestionLabelSql
     // The full join permits a hash or merge even when the vector join estimates one row.
     // The materialized page input keeps that plan; the page filters out rows without a distance.
     internal const string Ranking = """
-        , anchors AS MATERIALIZED (
-            SELECT d."Distance"
-            FROM distances d
-            WHERE d."Distance" IS NOT NULL AND (NOT @has_cursor OR d."Distance" - @label_bonus > @cursor_distance)
-            ORDER BY d."Distance", d."ListingId"
+        , category_ranked AS NOT MATERIALIZED (
+            SELECT d.*, d."Distance" - d."CategoryBonus" AS "CategoryDistance" FROM distances d
+        ), anchors AS MATERIALIZED (
+            SELECT d."CategoryDistance"
+            FROM category_ranked d
+            WHERE d."CategoryDistance" IS NOT NULL AND (NOT @has_cursor OR d."CategoryDistance" - @label_bonus > @cursor_distance)
+            ORDER BY d."CategoryDistance", d."ListingId"
             LIMIT @page_limit
         ), bound AS (
-            SELECT CASE WHEN count(*) = @page_limit THEN max("Distance") END AS cutoff FROM anchors
+            SELECT CASE WHEN count(*) = @page_limit THEN max("CategoryDistance") END AS cutoff FROM anchors
         ), shortlist AS MATERIALIZED (
-            SELECT d.* FROM distances d CROSS JOIN bound
-            WHERE d."Distance" IS NOT NULL AND (NOT @has_cursor OR d."Distance" >= @cursor_distance)
-                AND (bound.cutoff IS NULL OR d."Distance" - @label_bonus <= bound.cutoff)
+            SELECT d.* FROM category_ranked d CROSS JOIN bound
+            WHERE d."CategoryDistance" IS NOT NULL AND (NOT @has_cursor OR d."CategoryDistance" >= @cursor_distance)
+                AND (bound.cutoff IS NULL OR d."CategoryDistance" - @label_bonus <= bound.cutoff)
         ), label_targets AS MATERIALIZED (
             SELECT "ListingId", "PhotoId", "PhotoRevision" FROM shortlist
             UNION ALL
@@ -75,7 +77,7 @@ internal static class VisualSuggestionLabelSql
                 AND (candidate_labels.inscriptions && source_labels.inscriptions
                     OR candidate_labels.markings && source_labels.markings)
         ), ranked AS MATERIALIZED (
-            SELECT d.*, d."Distance" - coalesce(b.bonus, 0) AS "RankDistance"
+            SELECT d.*, d."CategoryDistance" - coalesce(b.bonus, 0) AS "RankDistance"
             FROM shortlist d
             FULL JOIN bonuses b ON b."ListingId" = d."ListingId"
         )

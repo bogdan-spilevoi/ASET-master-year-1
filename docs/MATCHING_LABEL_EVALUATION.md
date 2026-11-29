@@ -1,6 +1,7 @@
 # Historical global label tie-breaker
 
-The [category-first evaluation](MATCHING_CATEGORY_EVALUATION.md) describes the current owner feed and deployment settings.
+The [category-first evaluation](MATCHING_CATEGORY_EVALUATION.md) covers a later experiment.
+See the [current ranking rules](MATCHING_TEXT_FIRST.md).
 
 The production owner feed still uses exact DINOv3 cosine ranking by default. Matching
 can subtract a small bonus from a candidate's cosine distance when both exact current

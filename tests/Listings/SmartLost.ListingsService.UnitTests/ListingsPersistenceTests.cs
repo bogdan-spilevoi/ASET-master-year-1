@@ -21,7 +21,7 @@ public sealed class ListingsPersistenceTests
         Assert.Equal("Npgsql.EntityFrameworkCore.PostgreSQL", context.Database.ProviderName);
         Assert.False(context.Database.HasPendingModelChanges());
         IMigrationsAssembly assembly = context.GetService<IMigrationsAssembly>();
-        Assert.Equal(5, assembly.Migrations.Count);
+        Assert.Equal(7, assembly.Migrations.Count);
         KeyValuePair<string, System.Reflection.TypeInfo> entry = Assert.Single(assembly.Migrations, item => item.Key.EndsWith("_InitialCreate", StringComparison.Ordinal));
         Assert.EndsWith("_InitialCreate", entry.Key, StringComparison.Ordinal);
         Migration migration = assembly.CreateMigration(entry.Value, context.Database.ProviderName!);
@@ -62,6 +62,13 @@ public sealed class ListingsPersistenceTests
         Assert.Contains(table.Columns, column => column.Name == "SourcePhotoRevision");
         Assert.Contains(table.Columns, column => column.Name == "CandidatePhotoRevision");
         Assert.Equal("SuggestionDismissals", Assert.Single(dismissals.DownOperations.OfType<DropTableOperation>()).Name);
+
+        KeyValuePair<string, System.Reflection.TypeInfo> publishEntry = Assert.Single(assembly.Migrations,
+            item => item.Key.EndsWith("_PublishedCategoryMetadata", StringComparison.Ordinal));
+        Migration publish = assembly.CreateMigration(publishEntry.Value, context.Database.ProviderName!);
+        string[] added = [.. publish.UpOperations.OfType<AddColumnOperation>().Select(column => column.Name).Order(StringComparer.Ordinal)];
+        Assert.Equal(["BroadClass", "DraftBroadClass", "DraftCategoryName", "Latitude", "Longitude"], added);
+        Assert.Equal(added, publish.DownOperations.OfType<DropColumnOperation>().Select(column => column.Name).Order(StringComparer.Ordinal));
     }
 
     [Fact]

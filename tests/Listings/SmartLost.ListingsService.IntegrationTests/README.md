@@ -79,3 +79,7 @@ dotnet test tests/Listings/SmartLost.ListingsService.IntegrationTests/SmartLost.
 ```
 
 ReservationConcurrencyTests stages competing reservations in two PostgreSQL transactions and verifies that the losing write rolls back its decision and Outbox messages.
+
+`ListingSuggestionRateLimitTests` starts two separate API hosts with one Redis container.
+It verifies an atomic shared user budget across listing IDs and replicas, retries the same
+cursor after HTTP 429, and verifies that both rejections and Redis outages stop feed work.

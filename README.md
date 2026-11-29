@@ -685,9 +685,10 @@ through its transactional commands.
 [checked-in migrations](src/Services/Matching/SmartLost.MatchingService.Infrastructure/Persistence/Migrations/)
 include `InitialCreate`, `AddDraftPhotoAnalyses`, `EnablePgvector`,
 `AddPublicationEmbeddingWork`, `AddPhotoFocus`, `TrackFocusCapacityResponses`, and
-`CanonicalPhotoCategories`.
-They define six tables:
+`CanonicalPhotoCategories`, `ListingTextRetrieval` and `SparseTextRetrieval`.
+The matching data includes:
 - `SearchListings`
+- `LexicalDocuments`, `LexicalPostings`, `LexicalDocumentFrequency` and `LexicalCorpus` for TF-IDF
 - `ImageEmbeddings`, with a `real[]` vector column
 - `EmbeddingPreparationTasks`
 - `PhotoFocusJobs`
@@ -768,12 +769,14 @@ Listings exposes draft uploads and public reads.
 | GET | `/api/listings/drafts/{listingId}/analysis` | Owner reads per-operation status, suggestions and embedding metadata. [Test from Swagger](src/Services/Listings/SmartLost.ListingsService.Api/README.md#analyze-the-uploaded-draft) |
 | GET | `/api/categories` | Category IDs/names, ordered by normalized name |
 | GET | `/api/listings` | Open listings, optional type/category filters and zero-based pagination |
+| GET | `/api/listings/mine` | Owner-only paginated listings with optional state, type and closure filters |
 | GET / PATCH | `/api/listings/drafts/{id}` | Owner reads or partially edits a private draft, including confirmed traits and categories. |
 | POST | `/api/listings/drafts/{id}/publish` | Owner publishes the reviewed revision. |
 | POST | `/api/listings/{id}/withdraw` | Owner closes an Open listing without a recovery award. |
 | POST | `/api/listings/{lostId}/match-decisions` | Lost owner accepts or rejects a manually identified Found listing at the reviewed revisions. |
 | POST | `/api/match-decisions/{id}/cancel-acceptance` or `/api/match-decisions/{id}/confirm-recovery` | Release the reservation or record the recovery and one finder award. [Swagger walkthrough](src/Services/Listings/SmartLost.ListingsService.Api/README.md#publish-and-recover-from-swagger) |
-| GET | `/api/listings/{id}/suggestions` | Owner's same-category ranked feed, up to 3 unreviewed results per page |
+| PUT | `/api/listings/{id}` | Edit an owned Open listing at its current revision |
+| GET | `/api/listings/{id}/suggestions` | Owner’s ranked feed, up to 3 results and a resumable cursor. Uses the shared per-owner `listing-suggestions` policy. |
 | PUT | `/api/listings/{id}/suggestions/{candidateId}/dismissal` | Owner's idempotent “Not my item” action for the displayed photo pair |
 | GET | `/api/listings/{id}/suggestions/{candidateId}/thumbnail` | Owner's thumbnail read for a current, visible photo revision |
 | GET | `/api/listings/{id}/focus/{photoId}/{revision}` or `/photo` under the same route | Owner's focus status or upright original preview |
@@ -802,11 +805,12 @@ Trusted services can call `GET /internal/matching/listings/{listingId}/visual-su
 with `X-Listings-Photo-Key` and an expected source revision. It returns a paginated pgvector
 ranking with similarity scores and listing/photo revisions. Listings calls it for the
 owner's suggestions feed and rechecks the ranked results against its own database.
-Matching filters by canonical object category before ranking. A bounded saved-trait bonus
-defaults to 0.02. Set `Matching:VisualLabelMaximumBonus` to 0 for same-category visual-only ranking. [Internal request and response contract](src/Services/Matching/README.md#internal-visual-suggestions)
+Matching selects ten eligible photos by local TF-IDF cosine similarity and reranks each batch with saved DINO vectors.
+The published category, broad class and owner-saved traits supply the text. The feed exposes raw visual
+`similarity` and a separate ranking `matchScore`. The PostgreSQL lexical index refreshes from listing snapshots and catalog updates. [Internal request and response contract](src/Services/Matching/README.md#internal-visual-suggestions)
 
 Owners can use [the focus endpoints](src/Services/Listings/SmartLost.ListingsService.Api/README.md#focus-on-my-item)
-from drafts or suggestions. Apply Matching's migrations through `CanonicalPhotoCategories` before rollout.
+from drafts or suggestions. Apply Listings migrations through `CatalogSearchRefresh` and Matching migrations through `SparseTextRetrieval` before rollout.
 
 The laptop API accepts authenticated `POST /embeddings`, `POST /photo-analysis` and
 `POST /photo-localization` with a raw JPEG/PNG. The laptop runs up to two DINO requests and one Qwen request concurrently. Up to 16 DINO requests can wait for up to 30 seconds. Matching uses these routes when `AiRuntime:BaseUrl` is configured. Swagger is available at `http://localhost:8081/swagger` in Development
@@ -965,7 +969,9 @@ change as code/configuration, using relative links and verified, secret-safe exa
 
 - [Matching journey verification, exact-search latency, real ONNX retrieval and Swagger walkthrough](docs/MATCHING_VALIDATION.md)
 - [Published suggestions performance](docs/MATCHING_PERFORMANCE.md)
-- [Category-first and hybrid suggestions evaluation](docs/MATCHING_CATEGORY_EVALUATION.md)
+- [Published text-first matching and frontend handoff](docs/MATCHING_TEXT_FIRST.md)
+- [Suggestions work budget, rate limiting and client behavior](src/Services/Listings/SmartLost.ListingsService.Api/README.md#suggestions-and-not-my-item)
+- [Earlier category-first and hybrid suggestions evaluation](docs/MATCHING_CATEGORY_EVALUATION.md)
 - [Earlier global label tie-breaker evaluation](docs/MATCHING_LABEL_EVALUATION.md)
 - [Attribute-driven query cache: implementation, flow, AOP explanation and observation commands](docs/QUERY_CACHING.md)
 - [Local Kubernetes Listings/Matching/PostgreSQL/Redis setup, migration Jobs and lifecycle](deploy/kubernetes/README.md)

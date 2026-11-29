@@ -47,7 +47,7 @@ public sealed class ListingSnapshotBackfill(ListingsDbContext db, TimeProvider c
         return new ListingSnapshotBackfillResult(scanned, staged);
     }
 
-    private Task<int> StageBatchAsync(List<Listing> batch, CancellationToken token)
+    internal Task<int> StageBatchAsync(List<Listing> batch, CancellationToken token)
     {
         var sql = new StringBuilder("""
             INSERT INTO "OutboxMessages" ("Id", "Type", "Version", "Payload", "OccurredOn", "AttemptCount")

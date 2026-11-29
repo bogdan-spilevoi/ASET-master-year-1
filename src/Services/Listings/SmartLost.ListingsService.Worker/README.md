@@ -94,3 +94,9 @@ The non-root worker Deployment has one replica, no Service/port, ConfigMap JSON 
 Secret-backed database/Rabbit credentials. The [Kubernetes runbook](../../../../deploy/kubernetes/README.md)
 covers the broker StatefulSet/PVC, patched broker image, migration ordering and startup.
 Existing CI builds/scans the worker image; configured CI is distinct from a successful run.
+
+
+In Publish mode the catalog refresh worker also drains committed category-name and
+broad-class changes. It reads assigned open listings by stable category ID and atomically
+stages their snapshots with the resume position. Neither the worker nor Matching regenerates
+a compatible photo vector for a catalog metadata change.

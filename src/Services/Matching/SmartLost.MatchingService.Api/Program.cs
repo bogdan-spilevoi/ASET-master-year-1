@@ -20,7 +20,9 @@ MatchingProfilingOptions profiling = builder.Configuration.GetSection("Matching:
     ?? new MatchingProfilingOptions();
 var matching = new MatchingOptions
 {
-    VisualLabelMaximumBonus = builder.Configuration.GetValue("Matching:VisualLabelMaximumBonus", 0.02d)
+    VisualLabelMaximumBonus = builder.Configuration.GetValue("Matching:VisualLabelMaximumBonus", 0.02d),
+    UseTextFirstSuggestions = builder.Configuration.GetValue("Matching:UseTextFirstSuggestions", true),
+    TextSimilarityWeight = builder.Configuration.GetValue("Matching:TextSimilarityWeight", 0.35d)
 };
 if (!string.IsNullOrWhiteSpace(builder.Configuration["AiRuntime:BaseUrl"]))
 {

@@ -7,6 +7,25 @@ decorators. The HTTP adapter calls the laptop runtime with mounted test images. 
 
 
 
+## Published lexical preparation
+
+```mermaid
+sequenceDiagram
+    participant L as Listings Outbox
+    participant B as RabbitMQ
+    participant M as Matching snapshot consumer
+    participant DB as Matching PostgreSQL
+    participant W as Lexical backfill worker
+    L->>B: 1. Publish committed search snapshot with confirmed metadata
+    B->>M: 2. Deliver snapshot
+    M->>DB: 3. Apply newer sequence and update sparse postings and DF in the same transaction
+    M-->>B: 4. Acknowledge after commit
+    W->>DB: 5. Backfill a bounded batch and commit the indexed markers
+    alt Storage failure
+        W->>W: 6. Wait before retrying the uncommitted rows
+    end
+```
+
 ## On-demand analysis of private drafts
 
 ```mermaid
@@ -266,8 +285,9 @@ sequenceDiagram
     C->>A: 1. GET visual suggestions with service key, revision and optional cursor
     A->>A: 2. Verify X-Listings-Photo-Key
     A->>Q: 3. Validate page request and read source with ranked candidates
-    Q->>DB: 4. Apply eligibility, dates and canonical category overlap; evaluate distance on survivors
-    Q->>DB: 4.1 Within the same statement read saved evidence inside the bounded margin and order by hybrid distance and UUID
+    Q->>DB: 4. Execute one search statement with the source revision and cursor
+    DB->>DB: 4.1 Apply eligibility and dates, shortlist by TF-IDF cosine in batches of ten
+    DB->>DB: 4.2 Within each batch compare DINO vectors and order by weighted text and image score then UUID
     DB-->>Q: 5. Source metadata, ranked revisions, raw distances and full-precision ordering keys
     Q-->>A: 6. Return status, similarities and per-hit continuations for ready rows
     A-->>C: 7. Return the status and page
@@ -279,9 +299,9 @@ vector return Pending. Candidates awaiting vectors are omitted until a fresh sea
 read their ready embeddings. Exhausted current-photo work reports Failed when there is no
 compatible stored representation. Listings calls the route from its owner feed and rechecks each
 batch against its own state. Matching reads only its own database for this query.
-Each continuation carries the exact ordering key, listing ID and source representation.
-Continuations carry the source category signature and bonus cap. Version 1 and 2 cursors
-return 409. Enabled ranking reads exact-revision original-photo traits inside the bounded shortlist. There are no inference calls.
+Each continuation binds the source text fingerprint, photo representation, weights, corpus version and
+revision, plus the text batch and the consumed position within its final order.
+Browsing reads only saved embeddings and makes zero inference calls.
 
 ## Local Kubernetes alternative
 
@@ -488,3 +508,5 @@ sequenceDiagram
 
 Shared Outbox processor review. Matching consumes broker messages and does not host the
 shared Outbox publisher. The updated claim and drain behavior applies to Auth and Listings.
+
+BuildingBlocks rate-limit review. Matching keeps its internal request and response contract. Listings charges the public user budget and caps the number of text batches in each internal request.

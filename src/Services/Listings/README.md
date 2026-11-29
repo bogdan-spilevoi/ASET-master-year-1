@@ -15,7 +15,7 @@ retains generated ModelElements, metamodel metadata and XMI samples.
 [Infrastructure](SmartLost.ListingsService.Infrastructure/README.md) now implements
 ListingsDbContext, entity configurations, a design-time factory, scoped DI registration
 and the InitialCreate, AddListingsOutbox, AddPhotoPayloads, AddListingMatchingAvailability
-and AddSuggestionDismissals migrations. [Root Compose](../../../docker-compose.yml) manages
+AddSuggestionDismissals, PublishedCategoryMetadata and CatalogSearchRefresh migrations. [Root Compose](../../../docker-compose.yml) manages
 its local PostgreSQL container alongside the Auth and Matching databases. The executable [API](SmartLost.ListingsService.Api/README.md)
 now exposes public category/listing/detail reads through [Application CQRS](SmartLost.ListingsService.Application/README.md).
 Its [Dockerfile](SmartLost.ListingsService.Api/Dockerfile) and the root Compose file
@@ -146,10 +146,17 @@ Owners can request Qwen localization and confirm manual or proposed crops on dra
 and open listings. The original remains the display photo, and personal dismissals
 keep their original-photo scope. [Focus API and Swagger steps](SmartLost.ListingsService.Api/README.md#focus-on-my-item)
 
-The owner suggestions feed requests bounded ranking batches of 8–100, and returns up to
-three results. Overfetched results remain reachable through the public cursor. The API
+My listings reads the authenticated owner’s listings at `GET /api/listings/mine`.
+
+The owner suggestions feed defaults to three internal ten-candidate batches per request and returns up to
+three results. An empty page can carry a continuation. The feed GET uses a named per-owner Redis-backed policy when Redis is configured. Matching shortlists across categories using TF-IDF over saved catalog categories and traits, then reranks each batch visually. Overfetched results remain reachable through the public cursor. The API
 rechecks thumbnail access on every request and caches rendered bytes per replica by
 original photo ID, photo revision and rendering version. See [local performance validation](../../../docs/MATCHING_PERFORMANCE.md).
 
 Listings forwards Matching’s ranking cursors unchanged for owner suggestions. When Matching’s
 trait bonus, source category, or active crop changes, a 409 tells the client to restart with no cursor.
+
+
+Category renames and broad-class edits enqueue refresh work by category ID. The Outbox Publish
+worker stages new snapshots in bounded batches without changing listing/photo revisions.
+Apply the `CatalogSearchRefresh` migration before starting the updated worker.

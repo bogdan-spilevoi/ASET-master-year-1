@@ -36,17 +36,18 @@ public sealed class SearchListingRepository(MatchingDbContext context) : ISearch
                 SELECT pg_advisory_xact_lock(641807, (hashtextextended(CAST({listing.Id} AS text), 0) & 1023)::integer)
             )
             INSERT INTO "SearchListings" ("Id", "SourceRevision", "ChangeSequence", "Type", "AuthorId", "CurrentPhotoId",
-                "CurrentPhotoRevision", "CategoryKeys", "Colour", "Traits", "OccurredOn", "Location", "Eligible")
+                "CurrentPhotoRevision", "CategoryKeys", "Colour", "Traits", "OccurredOn", "Location", "Eligible", "BroadClasses")
             SELECT {listing.Id}, {listing.SourceRevision}, {listing.ChangeSequence}, {listing.Type.ToString()}, {listing.AuthorId},
                 CAST({listing.CurrentPhotoId} AS uuid), CAST({listing.CurrentPhotoRevision} AS integer), {categories},
                 CAST({listing.Colour} AS text), {traits},
-                {listing.OccurredOn}, {listing.Location}, {listing.Eligible}
+                {listing.OccurredOn}, {listing.Location}, {listing.Eligible}, {listing.BroadClasses}
             FROM category_lock WHERE TRUE
             ON CONFLICT ("Id") DO UPDATE SET
                 "SourceRevision" = EXCLUDED."SourceRevision", "ChangeSequence" = EXCLUDED."ChangeSequence",
                 "Type" = EXCLUDED."Type", "AuthorId" = EXCLUDED."AuthorId", "CurrentPhotoId" = EXCLUDED."CurrentPhotoId",
                 "CurrentPhotoRevision" = EXCLUDED."CurrentPhotoRevision", "CategoryKeys" = EXCLUDED."CategoryKeys",
                 "Colour" = EXCLUDED."Colour", "Traits" = EXCLUDED."Traits", "OccurredOn" = EXCLUDED."OccurredOn",
+                "BroadClasses" = EXCLUDED."BroadClasses",
                 "Location" = EXCLUDED."Location", "Eligible" = EXCLUDED."Eligible"
             WHERE "SearchListings"."ChangeSequence" < EXCLUDED."ChangeSequence"
             """, cancellationToken);

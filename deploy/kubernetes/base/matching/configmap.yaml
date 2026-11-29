@@ -21,6 +21,8 @@ data:
       },
       "Matching": {
         "VisualLabelMaximumBonus": 0.02,
+        "UseTextFirstSuggestions": true,
+        "TextSimilarityWeight": 0.35,
         "Profiling": {
           "SlowOperationThreshold": "00:00:02",
           "SlowAiCallThreshold": "00:00:02",

@@ -26,6 +26,7 @@ public sealed class SearchListingConfiguration(bool usePostgreSqlArrays) : IEnti
         ConfigureKeys(builder.Property(listing => listing.CanonicalCategoryKeys));
         if (usePostgreSqlArrays)
         {
+            builder.Property(listing => listing.BroadClasses).HasDefaultValueSql("ARRAY[]::text[]");
             builder.Property(listing => listing.CanonicalCategoryKeys).HasDefaultValueSql("ARRAY[]::text[]");
             builder.HasIndex(listing => listing.CanonicalCategoryKeys).HasMethod("gin").HasFilter("\"Eligible\"");
         }

@@ -1,4 +1,7 @@
-# Category-first owner suggestions
+# Historical category-first owner suggestions
+
+This report captures the hard-filter experiment. The later visual ranker searched across categories and gave shared keys a small bonus. The measurements below
+apply to the earlier implementation. [Current ranking rules](MATCHING_TEXT_FIRST.md)
 
 Matching projects the normalized catalog keys supplied by Listings. Specific owner-confirmed
 keys take precedence. Broad keys can be refined by an unambiguous, recognized Qwen object

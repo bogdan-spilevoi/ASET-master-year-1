@@ -18,8 +18,10 @@ namespace SmartLost.MatchingService.IntegrationTests;
 
 public sealed partial class ListingsSuggestionFeedTests
 {
-    [Fact]
-    public async Task CanonicalCategoriesFollowOnlyCurrentReliableTraitsAndPreserveVectors()
+    [Theory]
+    [InlineData(ListingType.Lost, ListingType.Found)]
+    [InlineData(ListingType.Found, ListingType.Lost)]
+    public async Task CanonicalCategoriesFavorNearTiesWithoutHidingMiscategorizedMatches(ListingType direction, ListingType opposite)
     {
         await using var system = new SuggestionHosts();
         await system.StartAsync();
@@ -29,16 +31,16 @@ public sealed partial class ListingsSuggestionFeedTests
         var dog = Category.Create("dog collar");
         var mug = Category.Create("coffee mug");
         var tea = Category.Create("tea set");
-        Listing source = Add(listings, ListingType.Lost, broad, "Source");
-        Listing candidate = Add(listings, ListingType.Found, mug, "Near", publish: false);
+        Listing source = Add(listings, direction, broad, "Source");
+        Listing candidate = Add(listings, opposite, mug, "Near", publish: false);
         candidate.AddCategory(candidate.AuthorId, candidate.Revision, tea);
         candidate.Publish(candidate.AuthorId, candidate.Revision, _now);
-        Listing wrong = Add(listings, ListingType.Found, dog, "Wrong but closer");
-        Listing[] fallbacks = [.. Enumerable.Range(0, 4).Select(index => Add(listings, ListingType.Found, broad, $"Fallback {index}"))];
+        Listing miscategorized = Add(listings, opposite, dog, "Miscategorized match");
+        Listing[] fallbacks = [.. Enumerable.Range(0, 4).Select(index => Add(listings, opposite, broad, $"Fallback {index}"))];
         await listings.SaveChangesAsync();
         await system.ProjectAsync(source, [1f, 0f]);
-        await system.ProjectAsync(wrong, [1f, 0f]);
-        await system.ProjectAsync(candidate, UnitVector(0.25f));
+        await system.ProjectAsync(miscategorized, [1f, 0f]);
+        await system.ProjectAsync(candidate, UnitVector(0.405f));
         foreach (Listing fallback in fallbacks)
         {
             await system.ProjectAsync(fallback, UnitVector(0.40f));
@@ -46,9 +48,10 @@ public sealed partial class ListingsSuggestionFeedTests
         await system.ProjectAsync(source, null); // Repeat delivery shares the same scheduled trait work.
 
         using HttpClient owner = system.Client(source.AuthorId);
+        Guid[] broadOrder = [miscategorized.Id, .. fallbacks.Select(item => item.Id).Order(), candidate.Id];
+        Guid[] refinedOrder = [miscategorized.Id, candidate.Id, .. fallbacks.Select(item => item.Id).Order()];
         SuggestionFeedDto broadPage = await ReadAsync(owner, source.Id);
-        Assert.Equal(fallbacks.Select(item => item.Id).Order(), (await WalkOwnerItemsAsync(owner, source.Id, broadPage))
-            .Select(item => item.ListingId));
+        Assert.Equal(broadOrder, (await WalkOwnerItemsAsync(owner, source.Id, broadPage)).Select(item => item.ListingId));
         Assert.NotNull(broadPage.NextCursor);
         var target = new DraftPhotoTarget(source.Id, source.Photo!.Id, source.Photo.Revision);
         PhotoAnalysisWork work = await matching.Set<PhotoAnalysisWork>().SingleAsync(row => row.ListingId == source.Id);
@@ -59,7 +62,8 @@ public sealed partial class ListingsSuggestionFeedTests
         work.ModelVersion = ready.ModelVersion;
         work.State = "Ready";
         await matching.SaveChangesAsync();
-        Assert.Equal(candidate.Id, Assert.Single((await ReadAsync(owner, source.Id)).Items).ListingId);
+        Assert.Equal(refinedOrder, (await WalkOwnerItemsAsync(owner, source.Id, await ReadAsync(owner, source.Id)))
+            .Select(item => item.ListingId));
         using HttpResponseMessage stale = await owner.GetAsync(Feed(source.Id) + "?cursor=" + Uri.EscapeDataString(broadPage.NextCursor));
         Assert.Equal(HttpStatusCode.Conflict, stale.StatusCode);
 
@@ -67,7 +71,7 @@ public sealed partial class ListingsSuggestionFeedTests
             UPDATE "SearchListings" SET "CategoryKeys" = ARRAY['mug','tea set']::text[] WHERE "Id" = {source.Id}
             """);
         SuggestionFeedDto deduplicated = await ReadAsync(owner, source.Id);
-        Assert.Equal(candidate.Id, Assert.Single(deduplicated.Items).ListingId);
+        Assert.Equal(refinedOrder, (await WalkOwnerItemsAsync(owner, source.Id, deduplicated)).Select(item => item.ListingId));
         Assert.Single(await matching.ImageEmbeddings.Where(row => row.ListingId == source.Id).ToListAsync());
 
         int oldRevision = source.Photo.Revision;
@@ -83,8 +87,7 @@ public sealed partial class ListingsSuggestionFeedTests
         SearchListing projection = await matching.SearchListings.AsNoTracking().SingleAsync(row => row.Id == source.Id);
         Assert.Equal(["drinkware"], projection.CanonicalCategoryKeys);
         SuggestionFeedDto fresh = await ReadAsync(owner, source.Id);
-        Assert.Equal(fallbacks.Select(item => item.Id).Order(), (await WalkOwnerItemsAsync(owner, source.Id, fresh))
-            .Select(item => item.ListingId));
+        Assert.Equal(broadOrder, (await WalkOwnerItemsAsync(owner, source.Id, fresh)).Select(item => item.ListingId));
         Assert.Equal(2, await matching.Set<PhotoAnalysisWork>().CountAsync(row => row.ListingId == source.Id));
 
         var scheduler = new PublishedTraitsScheduler(matching);
@@ -166,8 +169,10 @@ public sealed partial class ListingsSuggestionFeedTests
         await using ListingsDbContext listings = system.ListingsDb();
         await using MatchingDbContext matching = system.MatchingDb();
         var category = Category.Create("backpack");
+        var differentCategory = Category.Create("wallet");
         Listing source = Add(listings, direction, category, "Source");
-        Listing[] candidates = [.. Enumerable.Range(0, 36).Select(i => Add(listings, opposite, category, $"Candidate {i}"))];
+        Listing[] candidates = [.. Enumerable.Range(0, 36).Select(i => Add(listings, opposite,
+            i % 2 == 0 ? category : differentCategory, $"Candidate {i}"))];
         await listings.SaveChangesAsync();
         await system.ProjectAsync(source, [1f, 0f]);
         var text = new DetectedObject(null, null, [], null, null, null, ["Matching fixture 42"], ["floral print"], []);
@@ -194,7 +199,7 @@ public sealed partial class ListingsSuggestionFeedTests
         await matching.SaveChangesAsync();
         var baseline = new VisualSuggestionSearch(matching, new MatchingOptions());
         VisualSearchPage raw = await baseline.SearchAsync(source.Id, source.Revision, 100, null, CancellationToken.None);
-        Guid[] expected = [.. raw.Hits.OrderBy(hit => hit.Distance - bonuses.GetValueOrDefault(hit.ListingId))
+        Guid[] expected = [.. raw.Hits.OrderBy(hit => hit.RankDistance - bonuses.GetValueOrDefault(hit.ListingId))
             .ThenBy(hit => hit.ListingId).Select(hit => hit.ListingId)];
         var assisted = new VisualSuggestionSearch(matching, new MatchingOptions
         {

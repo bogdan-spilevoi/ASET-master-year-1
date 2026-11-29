@@ -18,4 +18,5 @@ public sealed record ListingSearchState(
     IReadOnlyList<string> CategoryKeys,
     Guid? PhotoId,
     int? PhotoRevision,
-    bool Eligible);
+    bool Eligible,
+    IReadOnlyList<string>? BroadClasses = null);

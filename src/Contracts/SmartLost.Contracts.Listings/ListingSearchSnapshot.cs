@@ -21,7 +21,8 @@ public sealed record ListingSearchSnapshot(
     IReadOnlyList<string> CategoryKeys,
     string? Colour,
     IReadOnlyList<string> Traits,
-    string Location)
+    string Location,
+    IReadOnlyList<string>? BroadClasses = null)
 {
     public const string RoutingKey = "listings.listing.search-snapshot";
     public const int Version = 1;

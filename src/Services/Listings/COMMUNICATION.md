@@ -7,6 +7,22 @@ Modeling is a separate NMF representation; runtime projects do not reference it.
 
 
 
+## Catalog metadata refresh
+
+```mermaid
+sequenceDiagram
+    participant C as Catalog writer
+    participant DB as Listings PostgreSQL
+    participant R as Catalog snapshot refresh worker
+    participant P as Listings Outbox publisher
+    participant M as Matching
+    C->>DB: 1. Rename category or change broad class, enqueue its stable ID
+    R->>DB: 2. Lock next job and read assigned open listings in UUID batches
+    R->>DB: 3. Commit newer snapshot sequences, Outbox messages and resume position together
+    P->>M: 4. Deliver refreshed search snapshots through RabbitMQ
+    M->>M: 5. Update lexical postings and reuse compatible photo vectors
+```
+
 ## Draft publication and manual recovery
 
 ```mermaid
@@ -36,14 +52,22 @@ sequenceDiagram
     participant DB as Listings PostgreSQL
     participant M as Matching internal visual search
     participant T as Per-replica thumbnail cache
+    participant R as Shared Redis token bucket
+    Owner->>L: 0. GET My listings with JWT to reopen an owned listing
+    L->>DB: 0.1 Read paginated metadata scoped to the JWT owner
     Owner->>L: 1. GET suggestions with JWT and optional cursor
-    L->>DB: 2. Check source ownership, availability and current photo
-    loop While the page needs more results and the ranking has more rows
-        L->>M: 3. Request 8 to 100 same-category ranked hits with the service key
-        M-->>L: 4. Return ranked batch and a continuation per hit
-        L->>DB: 5. Recheck source and batch visibility, revisions, decisions and dismissals
+    L->>R: 1.1 After authorization debit listing-suggestions for the JWT subject
+    alt Budget depleted or Redis unavailable
+        L-->>Owner: 1.2 Return 429 or 503 with Retry-After before any feed read
+    else Rate limit admitted
+        L->>DB: 2. Check source ownership, availability and current photo
+        loop While more results are needed and request budget remains
+            L->>M: 3. Request ten-item batches within the remaining work budget
+            M-->>L: 4. Return visually reranked text batches, scores and a continuation per hit
+            L->>DB: 5. Recheck source and batch visibility, revisions, decisions and dismissals
+        end
+        L-->>Owner: 6. Return zero to three results with continuation if candidates remain
     end
-    L-->>Owner: 6. Return up to three results and feed status
     Owner->>L: 7. Fetch a revision-specific thumbnail with JWT
     L->>DB: 8. Recheck ownership, current photos and visibility
     L->>T: 8.1 Look up original photo ID, revision and rendering version

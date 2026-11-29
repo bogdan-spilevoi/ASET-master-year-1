@@ -1,6 +1,7 @@
 using MediatR;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using SmartLost.BuildingBlocks.AspNetCore.RateLimiting;
 using SmartLost.BuildingBlocks.AspNetCore.Results;
 using SmartLost.BuildingBlocks.Core.Results;
 using SmartLost.ListingsService.Api.Contracts;
@@ -17,7 +18,12 @@ namespace SmartLost.ListingsService.Api.Controllers;
 [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
 public sealed class ListingSuggestionsController(ISender sender) : ControllerBase
 {
+    internal const string ReadPolicy = "listing-suggestions";
+
     [HttpGet]
+    [RateLimitPolicy(ReadPolicy)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status429TooManyRequests)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status503ServiceUnavailable)]
     [ProducesResponseType<SuggestionFeedDto>(StatusCodes.Status200OK)]
     public async Task<IActionResult> Get(Guid id, [FromQuery] string? cursor, CancellationToken token)
     {
