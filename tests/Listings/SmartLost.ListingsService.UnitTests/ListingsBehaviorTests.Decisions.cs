@@ -196,10 +196,11 @@ public sealed partial class ListingsBehaviorTests
         Assert.Equal(recovery.Id, confirmed.RecoveryId);
         Assert.Equal(MatchDecisionState.Confirmed, confirmed.State);
         ListingChanged snapshot = Assert.IsType<Domain.Events.ListingChanged>(lost.DomainEvents.Last());
-        Assert.Equal(lost.Id, snapshot.ListingId);
-        Assert.Equal(lost.Revision, snapshot.Revision);
-        Assert.Equal(lost.ChangeSequence, snapshot.ChangeSequence);
-        Assert.Equal(ListingState.Closed, snapshot.State);
+        Assert.Equal(lost.Id, snapshot.Snapshot.ListingId);
+        Assert.Equal(lost.Revision, snapshot.Snapshot.Revision);
+        Assert.Equal(lost.ChangeSequence, snapshot.Snapshot.ChangeSequence);
+        Assert.Equal(ListingState.Closed, snapshot.Snapshot.State);
+        Assert.False(snapshot.Snapshot.Eligible);
         Assert.NotEqual(Guid.Empty, snapshot.Id);
         Assert.NotEqual(default, snapshot.OccurredOn);
         Assert.NotEqual(Guid.Empty, confirmed.Id);

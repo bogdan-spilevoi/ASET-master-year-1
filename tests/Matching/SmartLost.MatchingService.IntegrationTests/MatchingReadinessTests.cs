@@ -12,7 +12,7 @@ public sealed class MatchingReadinessTests
     [Fact]
     public async Task ReadinessFailsUntilMigratedAndNeverCreatesTheSchema()
     {
-        await using PostgreSqlContainer database = new PostgreSqlBuilder("postgres:16-alpine")
+        await using PostgreSqlContainer database = new PostgreSqlBuilder(MatchingPostgreSqlImages.Current)
             .WithDatabase("matching_readiness_tests").WithUsername("matching_tests").WithPassword("test-only-database-password").Build();
         await database.StartAsync();
         DbContextOptions<MatchingDbContext> options = new DbContextOptionsBuilder<MatchingDbContext>()

@@ -8,8 +8,10 @@ demo requests have no authorization attributes: their routes remain Development-
 and suggestion eligibility is reevaluated on every request. Only the input-only
 AnalyzePhotoContentQuery is cacheable; the outer AnalyzeListingPhotoQuery reads the
 permitted photo on every request before dispatching it. Profiling remains active.
-Matching Domain uses `ListingType` from the shared [Listings contract](../../Contracts/SmartLost.Contracts.Listings/README.md);
-there is no runtime Listings-to-Matching synchronization yet.
+Matching Domain uses `ListingType` from the shared [Listings contract](../../Contracts/SmartLost.Contracts.Listings/README.md).
+Matching consumes published listing snapshots through RabbitMQ when the consumer is enabled.
+[Journey tests](../../../docs/MATCHING_VALIDATION.md) ·
+[Published suggestions performance](../../../docs/MATCHING_PERFORMANCE.md)
 
 ## Location evidence
 
@@ -24,8 +26,8 @@ in its review notes. CI checks document changes; reviewers check diagram accurac
 | Layer | Implemented |
 | --- | --- |
 | Domain | `Entities/`: `SearchListing`, `ImageEmbedding` (finite L2-normalized vectors, cosine similarity only for compatible versions), `EmbeddingPreparationTask` (lease, retry, Failed/Obsolete transitions). `ValueObjects/`: `PhotoReference`, `EmbeddingVersion`. `Enums/`: `EmbeddingPreparationState`; shared `ListingType` comes from Contracts.Listings. `Suggestions/`: `CandidatePolicy`, `RelevanceScorer`, `RankingPolicy`, `MatchSuggestion`. `Errors/`: `MatchingErrors` |
-| Application | Same layout as Auth. `Commands/PrepareImageEmbedding/` and `Queries/GetMatchSuggestions/`, `Queries/AnalyzeListingPhoto/` each hold their request, handler and validator. `Contracts/` holds responses and AI data; `Interfaces/` holds repository, photo, AI, selector and ranker ports; `Services/` holds `CandidateSelector`, `RelevanceRanker` and `MatchingOptions`; `Exceptions/` holds `AiInferenceException`; `Profiling/` holds `MatchingProfiler`, AI options, stage names and the decorators; the common behavior lives in BuildingBlocks |
-| Infrastructure | `MatchingDbContext` (EF Core/Npgsql) with the `InitialCreate` migration, three repositories, `MatchingUnitOfWork` and the read-only `MatchingDatabaseHealthCheck`. HTTP inference and read-only test image directory, or demo adapters (`Mock/`), plus the development `MatchingDemoSeeder` (`Demo/`) |
+| Application | Same layout as Auth. `Commands/PrepareImageEmbedding/`, `Commands/ApplyListingSnapshot/` and `Queries/GetMatchSuggestions/`, `Queries/AnalyzeListingPhoto/` each hold their request, handler and validator. `Contracts/` holds responses and AI data; `Interfaces/` holds repository, photo, AI, selector and ranker ports; `Services/` holds `CandidateSelector`, `RelevanceRanker` and `MatchingOptions`; `Exceptions/` holds `AiInferenceException`; `Profiling/` holds `MatchingProfiler`, AI options, stage names and the decorators; the common behavior lives in BuildingBlocks |
+| Infrastructure | `MatchingDbContext` (EF Core/Npgsql) with the `InitialCreate`, `AddDraftPhotoAnalyses` and `EnablePgvector` migrations, three repositories (`SearchListingRepository` includes the atomic newer-sequence upsert), `MatchingUnitOfWork` and the read-only `MatchingDatabaseHealthCheck`. `Projection/ListingSnapshotInbox` handles snapshot deliveries for the shared RabbitMQ queue consumer. HTTP inference and read-only test image directory, or demo adapters (`Mock/`), plus the development `MatchingDemoSeeder` (`Demo/`) |
 | Api | ASP.NET Core entry point, development-only test endpoints, `/health/live` and `/health/ready`, OpenAPI/Swagger in Development, Dockerfile with a default `runtime` and an opt-in `migrations` target |
 
 Matching selects eligible opposite-type projections sharing an exact category first. When none qualify, it considers projections with the same nonempty broader class. Existing projections without a broader class still match by exact category.
@@ -39,10 +41,7 @@ objects. Runtime layers do not reference Modeling.
 
 Rules that are not yet implemented:
 
-- application of snapshot `ChangeSequence` checkpoints
-- revision-specific pair rejections
 - category synonym normalization (D01)
-- automatic processing of the older search-projection EmbeddingPreparationTasks (draft work uses the separate PhotoAnalyses worker)
 
 The ranking weights and threshold in `RankingPolicy.Baseline` are an uncalibrated
 baseline, not validated values.
@@ -127,14 +126,109 @@ Matching owns the `matchingservice` PostgreSQL database. Only Matching accesses 
 | Table | Contents | Key constraints |
 | --- | --- | --- |
 | `PhotoAnalyses` | Durable work and per-operation state for a draft photo revision, Qwen suggestions in JSONB, DINO model and dimensions | Stable ID for operation and revision, optimistic lease token and due-work index. |
-| `SearchListings` | Projection of a confirmed listing; `Id` is the logical Listings ID | `CurrentPhotoId`/`CurrentPhotoRevision` both null or both set; `text[]` category/trait keys; `xmin` concurrency |
-| `ImageEmbeddings` | Cached `real[]` vectors | Unique `UX_ImageEmbeddings_Target` on listing, photo, revision, model and preprocessing version |
+| `SearchListings` | Projection of a published listing from Listings search snapshots; `Id` is the logical Listings ID | `CurrentPhotoId`/`CurrentPhotoRevision` both null or both set; `text[]` category/trait keys; `xmin` concurrency |
+| `LexicalDocuments`, `LexicalPostings`, `LexicalDocumentFrequency`, `LexicalCorpus` | Sparse text counts, index and corpus version | Inverted index on term and listing, document frequencies updated transactionally |
+| `ImageEmbeddings` | Cached `real[]` vectors; pgvector reads them through the `"Vector"::vector` cast | Unique `UX_ImageEmbeddings_Target` on listing, photo, revision, model and preprocessing version |
 | `EmbeddingPreparationTasks` | Durable embedding work, lease and retry state | Same unique target `UX_EmbeddingPreparationTasks_Target`; `xmin` optimistic concurrency for claims |
 
-There are no foreign keys to Listings or Auth. The projection will be derived from
-confirmed Listings data through explicit contracts, and photo access will go through
-Listings using the `IListingPhotoReader` port. The standalone
-[AI experiments](../../../AIModels/README.md) remain a separate solution, and there are
+The database runs PostgreSQL 16.16 with pgvector 0.8.7 from the digest-pinned
+`pgvector/pgvector:0.8.7-pg16-trixie` image in Compose, Kubernetes and the integration
+tests. Auth and Listings keep their own `postgres:16-alpine` databases without pgvector.
+The `EnablePgvector` migration creates the `vector` extension (superuser required; the local
+`matchingservice` user is one) and does not change the `real[]` column, so existing DINOv3
+embeddings remain usable without re-uploading photos or rerunning inference. Cosine distance
+is `"Vector"::vector <=> @query::real[]::vector`. The migration also runs `REINDEX TABLE`
+on the five Matching tables (including `__EFMigrationsHistory`): text indexes built by the
+former Alpine (musl) image are misordered under the Debian (glibc) collation, and without the
+rebuild an existing embedding is no longer found by its photo/model index. Its `Down` drops the
+extension without `CASCADE` and keeps the vectors. Visual search ranks inside PostgreSQL.
+The development hybrid demo reads vectors for its in-process scoring.
+
+There are no foreign keys to Listings or Auth. Photo access goes through Listings using the
+`IListingPhotoReader` port.
+
+### Internal visual suggestions
+
+`GET /internal/matching/listings/{listingId}/visual-suggestions?expectedSourceRevision=3&pageSize=20`
+requires the `X-Listings-Photo-Key` service key configured as `ListingsPhotos:ApiKey`. It is
+available outside Development and excluded from OpenAPI. The page size defaults to 20 (1–100).
+Pass the returned `nextCursor` as `cursor` on subsequent requests with the same listing and
+revision. A malformed cursor returns 400. A newer source revision or a stale or mismatched
+source cursor returns 409.
+
+Production suggestions select eligible opposite-type listings from other authors. The actual
+Found date can precede Lost by at most one day by default. Current photo revisions, active
+crops and compatible DINO versions remain required. PostgreSQL ranks eligible descriptions
+with TF-IDF cosine similarity, then evaluates saved DINO cosine distance within independent
+ten-candidate text batches. Matching orders each batch by the weighted score and listing ID.
+The API reports raw visual `similarity` and the separate ranking `matchScore`.
+The [ranking query](SmartLost.MatchingService.Infrastructure/TextMatching/TextSuggestionSearch.sql) contains
+the source checks, TF-IDF shortlist and within-batch visual ranking. Matching loads it from its assembly
+and prepends the shared photo representation query.
+
+#### Lexical index and configuration
+
+The additive v1 snapshot carries catalog keys, optional broad classes and selected traits.
+A PostgreSQL trigger computes normalized sparse term frequencies and updates corpus counts
+with the projection. A bounded worker backfills 100 old projections per transaction.
+Text-only edits and catalog refreshes reuse the existing photo vector.
+`Matching__TextSimilarityWeight` defaults to 0.35 and leaves 0.65 for image similarity.
+`Matching__UseTextFirstSuggestions=false` selects the earlier visual ranker for rollout comparisons.
+Cursor mismatches, including an incompatible corpus version, return 409. Browsing reads
+stored index data and compatible photo embeddings. [Formula, migrations and evaluation](../../../docs/MATCHING_TEXT_FIRST.md)
+
+| Status | Meaning |
+| --- | --- |
+| Pending | The requested projection is missing or behind, or the eligible current source lacks its lexical document or photo vector |
+| Failed | Current photo preparation exhausted its attempts |
+| Unavailable | The current listing is ineligible or has no photo |
+| Ready | The source embedding is available. The result page may be empty |
+
+Candidates with pending embeddings are skipped and can appear on a fresh search once
+embedded. The Listings owner feed applies authoritative visibility, pair decisions and personal dismissals. Each page reads the current projection and embeddings. The development
+`POST /api/matching/suggestions` route continues to use hybrid ranking.
+
+### Listing snapshot projection
+
+Listings publishes a version-1 [`ListingSearchSnapshot`](../../Contracts/SmartLost.Contracts.Listings/ListingSearchSnapshot.cs)
+(`listings.listing.search-snapshot`) for every change sequence of a published listing. With
+`ListingSnapshots:ConsumerEnabled=true`, each API replica polls `smartlost.matching.listing-snapshots`
+through the shared `RabbitMqQueueConsumer` (`IdleDelay` default 2 s, `RetryDelay` 5 s under the same
+section). `ListingSnapshotInbox` checks the envelope type and version and sends
+`ApplyListingSnapshotCommand`. The handler builds `SearchListing` and calls
+`ISearchListingRepository.UpsertIfNewerAsync`, a single `INSERT ... ON CONFLICT DO UPDATE ... WHERE`
+statement that replaces the row only when the stored `ChangeSequence` is older. The delivery is
+acknowledged after the projection and any required preparation task commit together.
+
+| Outcome | Meaning |
+| --- | --- |
+| Applied | Newer sequence; the projection was created or replaced |
+| Stale | Equal or older sequence; retain the stored projection and check it for missing embedding work |
+| Suppressed | Newer sequence with values the projection rejects, such as a colour above 50 characters; stored as ineligible at that sequence so older snapshots stay blocked |
+
+Messages with another type or version, malformed JSON, empty listing/owner IDs, an undefined
+type, or revision/sequence below 1 are rejected without requeue. A database or broker error
+leaves the delivery unacknowledged for redelivery. Kubernetes enables the consumer and its
+binding; Compose has no broker, so it is off there.
+
+### Automatic published-photo embeddings
+
+When `ListingSnapshots:ConsumerEnabled=true`, Matching also runs the publication embedding
+worker. An eligible snapshot with a current photo schedules one durable task when its exact
+listing, photo revision, model and preprocessing target lacks a vector. Publication completes
+before inference. Title edits and duplicate snapshots reuse compatible vectors or pending work.
+
+The worker reads the exact revision through the authenticated Listings photo client
+(`ListingsPhotos:BaseUrl` / `ListingsPhotos:ApiKey`) and calls the embedding generator, without
+running photo labeling. A PostgreSQL advisory lock coordinates the draft and publication
+workers for that target. Busy inference and competing work defer without spending a retry.
+Other failures follow the bounded preparation-task retry policy. At completion, the worker
+locks and rechecks the projection before storing a vector. Ineligible or replaced targets
+become obsolete. Real HTTP inference uses the `onnx:` model namespace, separate from
+synthetic embeddings. Apply the `AddPublicationEmbeddingWork` migration before rollout.
+Resend existing listings with the Listings snapshot backfill to enqueue older eligible photos.
+
+The standalone [AI experiments](../../../AIModels/README.md) remain a separate solution, and there are
 no project references to them.
 
 ## Local development
@@ -150,7 +244,9 @@ The first file is for local `dotnet run`/EF commands (`Host=localhost;Port=5434`
 is mounted into the Compose container (`Host=matching-db`). The database password is the
 documented development-only placeholder that also appears in `docker-compose.yml`.
 
-Start the database, apply the migration, then start the API:
+Start the database, apply the migrations, then start the API. An existing
+`matching-db-data` volume created by the former `postgres:16-alpine` image is reused as is;
+apply the migrations before starting the API so `EnablePgvector` rebuilds its indexes:
 
 ```sh
 docker compose up -d --wait matching-db
@@ -256,8 +352,14 @@ The [unit suite](../../../tests/Matching/SmartLost.MatchingService.UnitTests/REA
 model, Domain, Application, Infrastructure (EF InMemory, migration model, readiness check) and the HTTP
 endpoints through `WebApplicationFactory`. It needs no database or Docker. The
 [integration suite](../../../tests/Matching/SmartLost.MatchingService.IntegrationTests/README.md)
-uses disposable PostgreSQL 16 to verify concurrent claims through HTTP, persisted
-attempt-limit recovery and that readiness fails until migration without creating tables. Both suites are included in Matching.slnx and the root solution.
+uses disposable PostgreSQL 16 with pgvector to verify concurrent claims through HTTP, persisted
+attempt-limit recovery, that readiness fails until migration without creating tables, fresh and
+upgraded pgvector migrations, exact cosine distances for known vectors, and the snapshot consumer
+against real RabbitMQ (duplicates, out-of-order and racing backfill deliveries, two replicas,
+acknowledgement after commit, rejection and suppression). Both suites are included in Matching.slnx and the root solution.
+
+The required Linux CI run excludes the opt-in `BenchmarkExactSearch`. The integration
+suite guide has the CI command and links to the benchmark instructions.
 
 Infrastructure translates EF concurrency failures to `matching.concurrent_update`
 (HTTP 409) without adding EF dependencies to Application. Before another claim, expired
@@ -265,6 +367,23 @@ work at MaximumAttempts becomes Failed with `matching.attempts_exhausted`; activ
 remain protected. No schema migration is needed for these behavior changes.
 
 ## Local verification
+
+On 2026-11-28, the Listings snapshot projection was checked locally (not in hosted CI): the
+Matching unit suite (123 tests) and PostgreSQL/RabbitMQ integration suite (12 tests, including
+four `ListingSnapshotConsumerTests`) passed, as did the Listings, Auth and BuildingBlocks suites.
+Removing the newer-sequence `WHERE` clause made three consumer tests fail. No Kind cluster was
+started, so the Kubernetes consumer, bindings and backfill `kubectl exec` were only rendered and
+inspected.
+
+On 2026-11-28, pgvector enablement was checked locally (not in hosted CI): the Matching unit
+suite (118 tests) and PostgreSQL integration suite (8 tests, including the three
+`PgvectorMigrationTests`) passed, with every executable line of the changed DbContext and
+migration covered. Aset.slnx locked restore, Release build and format verification passed,
+`has-pending-model-changes` reported no drift, `docker compose config`, the Kustomize render
+and the CI-pinned Trivy 0.74.0 misconfiguration scan of `deploy/kubernetes` passed. A manual
+Docker run with UID 70, a read-only root filesystem and `PGDATA` in a subdirectory started the
+pinned image on a fresh volume and on a volume initialized by `postgres:16-alpine`. No Kind
+cluster or Compose stack was started.
 
 On 2026-11-20, the Kubernetes setup was verified on a local Kind cluster: migration Job
 reruns, the active-Job guard, readiness, Swagger through the port-forward, suggestions
@@ -302,3 +421,22 @@ values are unchanged, so no database migration is required.
 
 The host database port is 5434, leaving 5433 for Listings and 5432 for Auth. Container
 connections continue using `matching-db:5432`; existing local settings must use 5434.
+
+## Owner-confirmed photo focus
+
+Apply migrations through `SparseTextRetrieval` before deploying Matching.
+Focus jobs defer HTTP 429 using Retry-After or bounded backoff without spending a failure attempt. The service stores
+localization and crop jobs in `PhotoFocusJobs` and keeps the selected and active crop
+IDs for each original revision in `PhotoFocusSelections`. The worker starts when the
+Listings service key is configured. Set `PhotoFocus:WorkerEnabled=false` to stop it.
+Operations use the existing authenticated Listings/Matching HTTP link.
+
+Qwen proposals are independent of the labels operation and do not select a crop.
+A confirmation uses the current selection ID to prevent lost updates, then schedules
+DINOv3 on a rendered crop. The completed vector and active pointer commit together,
+provided the job still owns the lease and selection. The pgvector query chooses the
+active compatible representation for both sides and uses the whole-photo vector
+when there is no compatible active crop. The cursor includes the source
+representation ID. Visual paging only uses persisted evidence.
+
+Publication snapshots accept a map pin without landmark text. Matching persists the pin alongside category metadata when it applies a newer sequence.

@@ -15,6 +15,39 @@ namespace SmartLost.ListingsService.IntegrationTests;
 
 public sealed class ListingsOutboxIntegrationTests
 {
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task EitherPublishedSchemaPreservesItsDraftAndPin(bool frontendSchema)
+    {
+        await using PostgreSqlContainer database = new PostgreSqlBuilder("postgres:16-alpine").Build();
+        await database.StartAsync();
+        await using ListingsDbContext context = new(new DbContextOptionsBuilder<ListingsDbContext>()
+            .UseNpgsql(database.GetConnectionString()).Options);
+        IMigrator migrator = context.GetService<IMigrator>();
+        await migrator.MigrateAsync(frontendSchema ? "20261128115314_MapCoordinates" : "20261122133403_AddPhotoPayloads");
+        if (!frontendSchema)
+        {
+            // Schema already shipped on main before the earlier frontend migrations were introduced.
+            await context.Database.ExecuteSqlRawAsync("""
+                ALTER TABLE "Categories" ADD COLUMN "BroadClass" text;
+                ALTER TABLE "Listings" ADD COLUMN "DraftCategoryName" text, ADD COLUMN "DraftBroadClass" text,
+                    ADD COLUMN "Latitude" double precision, ADD COLUMN "Longitude" double precision;
+                INSERT INTO "__EFMigrationsHistory" VALUES ('20261129102347_PublishedCategoryMetadata', '10.0.0');
+                """);
+        }
+        var id = Guid.NewGuid();
+        await context.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO "Listings" ("Id", "AuthorId", "Type", "Title", "Description", "Location", "OccurredOn",
+                "Traits", "State", "Revision", "ChangeSequence", "DraftCategoryName", "Latitude", "Longitude")
+            VALUES ({id}, {Guid.NewGuid()}, 0, '', '', '', DATE '0001-01-01', ARRAY[]::text[], 0, 1, 0, 'camera', 46.77, 23.59)
+            """);
+        await context.Database.MigrateAsync();
+        Listing draft = await context.Listings.SingleAsync(row => row.Id == id);
+        Assert.Equal(("camera", 46.77, 23.59), (draft.DraftCategoryName, draft.Latitude, draft.Longitude));
+        Assert.Empty(await context.Database.GetPendingMigrationsAsync());
+    }
+
     [Fact]
     public async Task ExistingDatabaseUpgradesWithoutDataLossAndInspectionLeavesMessagesPending()
     {
@@ -44,6 +77,7 @@ public sealed class ListingsOutboxIntegrationTests
         Assert.Equal(canonical, await context.Set<ListingCategory>().Select(c => c.CategoryId).SingleAsync(timeout.Token));
         listing = await context.Listings.SingleAsync(row => row.Id == listing.Id, timeout.Token);
         Assert.Equal(context.Database.GetMigrations(), await context.Database.GetAppliedMigrationsAsync(timeout.Token));
+        Assert.Equal(MatchingAvailability.Available, listing.MatchingAvailability);
         DateTime now = new(2026, 11, 17, 12, 0, 0, DateTimeKind.Utc);
         listing.UpdateDetails(listing.AuthorId, listing.Revision, "Bag", "Blue bag", "Library", DateOnly.FromDateTime(now), now);
         listing.AddCategory(listing.AuthorId, listing.Revision, Category.Create("bag"));

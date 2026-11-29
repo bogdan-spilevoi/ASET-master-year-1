@@ -15,23 +15,11 @@ public partial class ReusableCategoryCatalog : Migration
             name: "IX_Categories_NormalizedName",
             table: "Categories");
 
-        migrationBuilder.AddColumn<string>(
-            name: "DraftBroadClass",
-            table: "Listings",
-            type: "text",
-            nullable: true);
+        migrationBuilder.Sql("""ALTER TABLE "Listings" ADD COLUMN IF NOT EXISTS "DraftBroadClass" text;""");
 
-        migrationBuilder.AddColumn<string>(
-            name: "DraftCategoryName",
-            table: "Listings",
-            type: "text",
-            nullable: true);
+        migrationBuilder.Sql("""ALTER TABLE "Listings" ADD COLUMN IF NOT EXISTS "DraftCategoryName" text;""");
 
-        migrationBuilder.AddColumn<string>(
-            name: "BroadClass",
-            table: "Categories",
-            type: "text",
-            nullable: true);
+        migrationBuilder.Sql("""ALTER TABLE "Categories" ADD COLUMN IF NOT EXISTS "BroadClass" text;""");
 
         migrationBuilder.AddColumn<Guid>(
             name: "MergedIntoId",
@@ -55,7 +43,7 @@ public partial class ReusableCategoryCatalog : Migration
         migrationBuilder.InsertData(
             table: "CategoryCatalogState",
             columns: ["Id", "Version"],
-            values: new object[] { 1, 0L });
+            values: [1, 0L]);
 
         // Older databases permitted duplicate names. Preserve every distinct listing assignment.
         migrationBuilder.Sql("""

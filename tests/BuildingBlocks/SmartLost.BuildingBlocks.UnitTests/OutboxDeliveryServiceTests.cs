@@ -35,6 +35,26 @@ public sealed class OutboxDeliveryServiceTests
         Assert.Contains("2 messages published", Assert.Single(logger.Messages), StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task FullBatchImmediatelyOpensAnotherScopeThenIdleWaits()
+    {
+        State state = new()
+        {
+            FullFirst = true
+        };
+        RecordingLogger logger = new();
+        using ServiceProvider provider = Provider(state);
+        using OutboxDeliveryService service = new(provider.GetRequiredService<IServiceScopeFactory>(),
+            Options.Create(new OutboxDeliveryOptions { PollInterval = TimeSpan.FromHours(1) }), TimeProvider.System,
+            logger, Options.Create(new OutboxOptions { BatchSize = 2 }));
+        await service.StartAsync(CancellationToken.None);
+        await state.Completed.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        await service.StopAsync(CancellationToken.None);
+        Assert.Equal(2, state.Calls);
+        Assert.Equal(2, state.Disposals);
+        Assert.Single(logger.Messages);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -89,6 +109,10 @@ public sealed class OutboxDeliveryServiceTests
 
     private sealed class State
     {
+        public bool FullFirst
+        {
+            get; init;
+        }
         public bool FailFirst
         {
             get; init;
@@ -134,7 +158,8 @@ public sealed class OutboxDeliveryServiceTests
                 throw new InvalidOperationException("Transient batch failure.");
             }
 
-            return state.Calls == 1 ? 0 : 2;
+            bool firstCall = state.Calls == 1;
+            return firstCall == state.FullFirst ? 2 : 0;
         }
 
         public ValueTask DisposeAsync()

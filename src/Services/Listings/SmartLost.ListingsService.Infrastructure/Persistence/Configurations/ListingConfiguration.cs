@@ -27,6 +27,9 @@ public sealed class ListingConfiguration : IEntityTypeConfiguration<Listing>
             .HasForeignKey(assignment => assignment.ListingId).OnDelete(DeleteBehavior.Cascade);
         builder.Navigation(listing => listing.Categories).HasField("_categories")
             .UsePropertyAccessMode(PropertyAccessMode.Field);
+        // Every loaded aggregate is complete, so each ListingChanged snapshot sees its photo and categories.
+        builder.Navigation(listing => listing.Photo).AutoInclude();
+        builder.Navigation(listing => listing.Categories).AutoInclude();
         builder.HasIndex(listing => listing.AuthorId);
         builder.HasIndex(listing => new { listing.State, listing.Type });
     }

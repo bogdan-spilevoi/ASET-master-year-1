@@ -24,6 +24,13 @@ public sealed class SearchListingConfiguration(bool usePostgreSqlArrays) : IEnti
         builder.Property(listing => listing.Colour).HasMaxLength(SearchListing.MaximumColourLength);
         ConfigureKeys(builder.Property(listing => listing.CategoryKeys));
         ConfigureKeys(builder.Property(listing => listing.Traits));
+        ConfigureKeys(builder.Property(listing => listing.CanonicalCategoryKeys));
+        if (usePostgreSqlArrays)
+        {
+            builder.Property(listing => listing.BroadClasses).HasDefaultValueSql("ARRAY[]::text[]");
+            builder.Property(listing => listing.CanonicalCategoryKeys).HasDefaultValueSql("ARRAY[]::text[]");
+            builder.HasIndex(listing => listing.CanonicalCategoryKeys).HasMethod("gin").HasFilter("\"Eligible\"");
+        }
         builder.Property<uint>("RowVersion").IsRowVersion();
         builder.ToTable(table => table.HasCheckConstraint("CK_SearchListings_CurrentPhoto",
             "(\"CurrentPhotoId\" IS NULL) = (\"CurrentPhotoRevision\" IS NULL)"));

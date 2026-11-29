@@ -10,12 +10,19 @@ data:
       "AiRuntime": { "BaseUrl": "https://slightly-violin-handmade.ngrok-free.dev/", "PhotoDirectory": "/app/ai-photos", "CallTimeout": "00:02:00" },
       "MockAdapters": { "SlowDelay": "00:00:03" },
       "DraftAnalysis": { "WorkerEnabled": true },
+      "ListingSnapshots": { "ConsumerEnabled": true },
       "RabbitMq": {
         "HostName": "rabbitmq", "Port": 5672, "VirtualHost": "smartlost",
         "Exchange": "smartlost.events", "ConnectionName": "matching-draft-analysis",
-        "Bindings": { "smartlost.matching.draft-analysis": ["listings.draft.analysis-requested"] }
+        "Bindings": {
+          "smartlost.matching.draft-analysis": ["listings.draft.analysis-requested"],
+          "smartlost.matching.listing-snapshots": ["listings.listing.search-snapshot"]
+        }
       },
       "Matching": {
+        "VisualLabelMaximumBonus": 0.02,
+        "UseTextFirstSuggestions": true,
+        "TextSimilarityWeight": 0.35,
         "Profiling": {
           "SlowOperationThreshold": "00:00:02",
           "SlowAiCallThreshold": "00:00:02",

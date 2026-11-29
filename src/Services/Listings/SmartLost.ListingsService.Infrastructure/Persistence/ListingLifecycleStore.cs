@@ -16,11 +16,34 @@ public sealed class ListingLifecycleStore(ListingsDbContext db) : IListingLifecy
             ?? throw new DomainException(ListingErrors.NotFound);
     }
 
+    public async Task<Listing> GetOwnedDraftForPublicationAsync(Guid id, Guid authorId, CancellationToken token)
+    {
+        await LockAssignedCatalogAsync(id, authorId, ListingState.Draft, token);
+        return await GetOwnedDraftAsync(id, authorId, token);
+    }
+
     public async Task<Listing> GetOwnedOpenAsync(Guid id, Guid authorId, CancellationToken token)
     {
-        return await db.Listings.Include(l => l.Categories)
-            .SingleOrDefaultAsync(l => l.Id == id && l.AuthorId == authorId && l.State == ListingState.Open, token)
+        await LockAssignedCatalogAsync(id, authorId, ListingState.Open, token);
+        return await db.Listings.Include(listing => listing.Photo).Include(listing => listing.Categories).ThenInclude(row => row.Category)
+            .SingleOrDefaultAsync(listing => listing.Id == id && listing.AuthorId == authorId && listing.State == ListingState.Open, token)
             ?? throw new DomainException(ListingErrors.NotFound);
+    }
+
+    private async Task LockAssignedCatalogAsync(Guid id, Guid authorId, ListingState state, CancellationToken token)
+    {
+        if (db.Database.IsNpgsql() && db.Database.CurrentTransaction is not null)
+        {
+            // Hold assigned catalog entries until publication commits. A pending named category is locked by the category catalog.
+            await db.Database.ExecuteSqlInterpolatedAsync($"""
+                SELECT category."Id" FROM "Listings" listing
+                JOIN "ListingCategories" assignment ON assignment."ListingId" = listing."Id"
+                JOIN "Categories" category ON category."Id" = assignment."CategoryId"
+                WHERE listing."Id" = {id} AND listing."AuthorId" = {authorId} AND listing."State" = {(int)state}
+                    AND listing."DraftCategoryName" IS NULL
+                ORDER BY category."Id" FOR SHARE OF category
+                """, token);
+        }
     }
 
     public async Task<Listing> GetOpenAsync(Guid id, CancellationToken token)
@@ -31,11 +54,14 @@ public sealed class ListingLifecycleStore(ListingsDbContext db) : IListingLifecy
 
     public async Task<List<Category>> GetCategoriesAsync(Guid[] ids, CancellationToken token)
     {
-        // Hold the catalog stable until the ID-based draft assignment commits.
-        IQueryable<Category> requested = db.Database.IsNpgsql()
-            ? db.Categories.FromSqlInterpolated($"""SELECT * FROM "Categories" WHERE "Id" = ANY ({ids}) FOR SHARE""")
-            : db.Categories.Where(c => ids.Contains(c.Id));
-        List<Category> categories = await requested.ToListAsync(token);
+        if (db.Database.IsNpgsql() && db.Database.CurrentTransaction is not null)
+        {
+            await db.Database.ExecuteSqlInterpolatedAsync($"""
+                SELECT "Id" FROM "Categories" WHERE "Id" = ANY ({ids}) ORDER BY "Id" FOR SHARE
+                """, token);
+        }
+
+        List<Category> categories = await db.Categories.Where(c => ids.Contains(c.Id)).ToListAsync(token);
         if (categories.Count != ids.Length)
         {
             throw new DomainException(ListingErrors.InvalidCategory);

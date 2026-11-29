@@ -7,6 +7,10 @@ using Microsoft.Extensions.DependencyInjection;
 using NSubstitute;
 using RabbitMQ.Client;
 using SmartLost.Contracts.Listings;
+using SmartLost.MatchingService.Application.Interfaces;
+using SmartLost.MatchingService.Application.Services;
+using SmartLost.MatchingService.Domain.Entities;
+using SmartLost.MatchingService.Domain.ValueObjects;
 using SmartLost.MatchingService.Infrastructure.Ai;
 using SmartLost.MatchingService.Infrastructure.Analysis;
 using SmartLost.MatchingService.Infrastructure.Persistence;
@@ -16,6 +20,45 @@ namespace SmartLost.MatchingService.UnitTests.Runtime;
 
 public sealed class DraftAnalysisTests
 {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task DraftEmbeddingDefersOrReusesAStoredVectorWithoutReadingThePhoto(bool acquired)
+    {
+        var target = new DraftPhotoTarget(Guid.NewGuid(), Guid.NewGuid(), 1);
+        var photo = new PhotoReference(target.PhotoId, 1);
+        EmbeddingVersion version = MatchingOptions.Dinov3Version;
+        IEmbeddingTargetLock targetLock = Substitute.For<IEmbeddingTargetLock>();
+        targetLock.TryAcquireAsync(target.ListingId, photo, version, CancellationToken.None)
+            .Returns(acquired ? Substitute.For<IAsyncDisposable>() : null);
+        using var factory = new MatchingApiFactory(overrides: new Dictionary<string, string?>
+        {
+            ["ListingsPhotos:ApiKey"] = "test-only-key"
+        });
+        using WebApplicationFactory<Program> host = factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+        {
+            services.AddSingleton(targetLock);
+        }));
+        await using AsyncServiceScope scope = host.Services.CreateAsyncScope();
+        MatchingDbContext db = scope.ServiceProvider.GetRequiredService<MatchingDbContext>();
+        var work = new PhotoAnalysisWork
+        {
+            Id = target.RequestId(DraftAnalysisKind.Embedding),
+            ListingId = target.ListingId,
+            PhotoId = target.PhotoId,
+            PhotoRevision = 1,
+            Kind = DraftAnalysisKind.Embedding
+        };
+        db.Add(work);
+        db.Add(ImageEmbedding.Create(target.ListingId, photo, version, [1f]));
+        await db.SaveChangesAsync();
+
+        Assert.True(await scope.ServiceProvider.GetRequiredService<DraftAnalysisProcessor>().ProcessNextAsync(CancellationToken.None));
+        Assert.Equal(acquired ? "Ready" : "Pending", work.State);
+        Assert.Equal(acquired ? 1 : 0, work.Attempt);
+        Assert.Equal(acquired ? 1 : null, work.Dimensions);
+    }
+
     [Fact]
     public async Task WorkerAnalyzesUploadedPhotoAndReturnsPrivateDurableResults()
     {

@@ -75,7 +75,87 @@ Kind enables the pipeline and sets broker credentials, routing and internal serv
 5. With the same token, send `POST /api/match-decisions/{decisionId}/cancel-acceptance` to release a reservation, or `POST /api/match-decisions/{decisionId}/confirm-recovery` after the physical return. These operations take no body. Confirmation returns a recovery ID, closes Lost and credits the finder once. Found stays Open and becomes ineligible for another recovery.
 6. The owner of an Open listing can call `POST /api/listings/{id}/withdraw` with its expected revision. Withdrawal closes the listing and invalidates outstanding decisions without creating a recovery or award.
 
-`GET /api/listings/{id}/suggestions` requires a bearer token and returns **501 Not Implemented**. The manual decision endpoints accept the two listing IDs without requiring a generated suggestion.
+## Suggestions and Not my item
+
+Use the source owner's bearer token for `GET /api/listings/{id}/suggestions`. The
+response includes `sourceRevision`, `sourcePhoto`, `items`, `nextCursor`, and
+`hasUnreviewed` and `hasMoreCandidates`. Each item includes the listing ID and revision, title, current photo metadata,
+visual `similarity`, a separate ranking `matchScore`, and a relative `thumbnailUrl`. Fetch the thumbnail with the same bearer
+token. A withdrawn listing or stale candidate photo reference returns 404. Every request
+checks current access. Warm requests read the rendered thumbnail from a per-replica cache.
+
+Pages contain zero to three distinct reviewable results in Matching’s TF-IDF and DINO
+order. The default work budget is three internal ten-candidate batches per public request,
+including refills after dismissals and withdrawals. Listings charges each batch requested
+in a Matching call. If three visible items are found before the end of a batch, their
+last per-item position determines where the next page starts.
+
+An HTTP 200 page may have `status: "Ready"`, `items: []`, `hasUnreviewed: false` and a
+non-null `nextCursor`. Show **Continue** whenever `hasMoreCandidates` is true (equivalently,
+whenever `nextCursor` is present). That means there are more ranked candidates to examine.
+It gives no guarantee of another visible suggestion. For example, with the first 30
+dismissed and candidate 31 eligible, the first page is empty and the next page can
+show candidate 31. Pass the cursor unchanged. Refresh without a cursor to discover newer
+listings. An exhausted empty search reports `CaughtUp` on a fresh visit or `EndOfResults`
+on continuation. Invalid and expired cursors return 400 and 409 respectively.
+
+The `listing-suggestions` token bucket applies only to this GET, including continuation
+requests. It runs after authorization and before reading the listing or calling Matching.
+An authenticated user’s stable ID shares a budget across listing IDs. These settings
+control the work budget and the rate limit.
+
+| Configuration key | Default | Meaning |
+| --- | --- | --- |
+| `ListingSuggestions:MaxBatchesPerRequest` | `3` | Internal 10-candidate batches per public request, 1–100 |
+| `RateLimiting:Policies:listing-suggestions:Capacity` | `5` | Burst tokens per owner |
+| `RateLimiting:Policies:listing-suggestions:RefillInterval` | `00:00:02` | Time between refills of one token |
+
+With `ConnectionStrings:Redis`, replicas of the same service and environment share
+one bucket per policy and user. The atomic operation uses Redis time. A Redis outage
+returns HTTP 503 with `Retry-After` and skips the feed work. When Redis is unconfigured,
+the bucket is process-local, suitable for single-process development. Configure all replicas
+with the same Redis database and policy values.
+
+A depleted bucket returns HTTP 429 with a Problem Details body and `Retry-After`
+in whole seconds, rounded up. The request does zero Listings and Matching reads.
+An Angular client should keep the current page and the exact requested cursor in its
+429 handler, then retry that same URL after the header delay. Budget exhaustion within an
+accepted request returns a 200 continuation.
+
+In the Angular client, enable **Continue** with `page.nextCursor !== null`. This
+condition applies even when `page.items.length === 0`. The request can be retried
+with the same immutable query parameters.
+
+```typescript
+// ListingsApi method. Import HttpErrorResponse and HttpParams from @angular/common/http,
+// and retry, throwError and timer from rxjs.
+suggestions(id: string, cursor: string | null) {
+  const params = cursor === null ? new HttpParams() : new HttpParams().set('cursor', cursor);
+  return this.http
+    .get<SuggestionFeed>(`/api/listings/${encodeURIComponent(id)}/suggestions`, { params })
+    .pipe(retry({
+      count: 1,
+      delay: (error: HttpErrorResponse) => {
+        const delay = Number(error.headers.get('Retry-After'));
+        return error.status === 429 && Number.isFinite(delay) && delay > 0
+          ? timer(delay * 1000)
+          : throwError(() => error);
+      }
+    }));
+}
+```
+
+`Pending` means the source projection, lexical index or photo vector is still being prepared.
+`Failed` means photo preparation exhausted its attempts. `Unavailable` means the source
+cannot participate.
+
+To dismiss a result, send `PUT /api/listings/{id}/suggestions/{candidateId}/dismissal`
+with `sourcePhotoId`, `sourcePhotoRevision`, `candidatePhotoId`, and
+`candidatePhotoRevision` from the feed. A successful call or retry of the same
+current photo pair returns 204. The action applies to the owner and ordered pair.
+Crop refinements that retain the original photo identity preserve the dismissal.
+Replacing either original lets the owner review the pair again. Reading the feed
+leaves review history unchanged. Match decisions and recoveries use their own endpoints.
 
 ## Edit an open report
 
@@ -85,8 +165,9 @@ Read the current details and revision with `GET /api/listings/{id}`. Send `PUT /
 
 | Method | Route | Success | Other outcomes |
 | --- | --- | --- | --- |
-| GET | `/api/categories` | 200: array of `{id,name}`, sorted by name then ID | 500: unexpected failure |
+| GET | `/api/categories` | 200: array of `{id,name,broadClass}`, sorted by name then ID | 500: unexpected failure |
 | GET | `/api/listings` | 200: `{items,totalCount,currentPage,pageSize}` | 400: invalid filters/paging |
+| GET | `/api/listings/mine` | 200: owner-only paginated items | 401: missing or invalid token |
 | GET | `/api/listings/{id:guid}` | 200: listing details | 400: empty GUID; 404: malformed route GUID, missing, Draft or Closed |
 
 List query parameters: `type=Lost` or `Found`, optional `categoryId=<guid>`, zero-based
@@ -331,3 +412,38 @@ with no HIGH/CRITICAL vulnerabilities or secrets, and the repository filesystem 
 passed without HIGH/CRITICAL dependency/configuration findings. Swagger/OpenAPI returned
 200 from a temporary container on loopback 5082, which was removed afterward. The
 temporary check did not connect to an application database. Hosted CI validation is separate.
+
+## Focus on my item
+
+These owner-only operations are available in Development Swagger for both Lost and
+Found listings, including drafts and published listings after reviewing suggestions.
+Use the bearer token and the current photo ID and revision from the draft details or
+suggestions response. The base path below is
+`/api/listings/{listingId}/focus/{photoId}/{revision}`.
+
+| Method and suffix | Use |
+| --- | --- |
+| GET `/photo` | Open the correctly oriented original preview. Its visible bounds define the coordinates. |
+| POST `/proposals` | Submit an optional Qwen localization job with a client-generated `operationId` and a `hint` of up to 160 characters. |
+| GET `?operationId={id}` | Poll the job. A successful proposal returns up to three boxes. `Failed` and an empty box list both allow manual selection. Omit the parameter to read the selected and active crop IDs. |
+| PUT `/selection` | Confirm a suggested, adjusted, or manually drawn box with a new `operationId`. Supply the current `selectedCropId` as `expectedSelectionId`, or `null` on the first confirmation. |
+
+Coordinates are **integer edges from 0 to 1000** on each axis, measured from the
+top left of the upright image. Right and bottom are exclusive. A confirmation body
+can look like this. Generate a new UUID for a new selection.
+
+```json
+{
+  "operationId": "0b554ff1-d8ca-4aff-ada2-e94f65368199",
+  "expectedSelectionId": null,
+  "box": { "left": 250, "top": 150, "right": 800, "bottom": 875 }
+}
+```
+
+Poll the same operation until it is `Ready` and its ID equals `activeCropId`.
+While work is pending or failed, suggestions continue with the last ready representation,
+or the whole photo when there is no active crop. The preview and thumbnails display
+the original. A 409 on confirmation means the selected crop changed. Reload the
+status before submitting a different confirmation. Resend the identical confirmation
+and operation ID to retry a failed job. Once the crop is active, refresh suggestions
+without the old cursor. Prior dismissals for the same original photos still apply.

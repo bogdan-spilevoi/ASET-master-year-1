@@ -11,7 +11,7 @@ import { apiError } from '../../../shared/api-error';
   template: `
     <section class="form-page"><a routerLink="/">← Item board</a><h1>Sign in</h1>
       <form #form="ngForm" (ngSubmit)="submit()">
-        
+
         <label>Email<input type="email" name="email" autocomplete="email" [(ngModel)]="email" required email></label>
         <label>Password<input type="password" name="password" autocomplete="current-password" [(ngModel)]="password" required></label>
         @if (error()) { <p role="alert">{{ error() }}</p> }

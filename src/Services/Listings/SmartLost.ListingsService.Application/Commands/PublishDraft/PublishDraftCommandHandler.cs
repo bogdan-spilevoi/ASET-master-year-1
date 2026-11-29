@@ -12,7 +12,7 @@ public sealed class PublishDraftCommandHandler(IListingLifecycleStore store, ICa
     public async Task<Result> Handle(PublishDraftCommand request, CancellationToken cancellationToken)
     {
         Guid authorId = user.GetRequiredUserId();
-        Listing draft = await store.GetOwnedDraftAsync(request.ListingId, authorId, cancellationToken);
+        Listing draft = await store.GetOwnedDraftForPublicationAsync(request.ListingId, authorId, cancellationToken);
         if (draft.Latitude is null)
         {
             return Result.Failure(SmartLost.ListingsService.Domain.Errors.ListingErrors.InvalidPin);

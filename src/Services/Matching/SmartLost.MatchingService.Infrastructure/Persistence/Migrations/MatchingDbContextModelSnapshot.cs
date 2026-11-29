@@ -20,6 +20,7 @@ namespace SmartLost.MatchingService.Infrastructure.Persistence.Migrations
                 .HasAnnotation("ProductVersion", "10.0.12")
                 .HasAnnotation("Relational:MaxIdentifierLength", 63);
 
+            NpgsqlModelBuilderExtensions.HasPostgresExtension(modelBuilder, "vector");
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
 
             modelBuilder.Entity("SmartLost.MatchingService.Domain.Entities.EmbeddingPreparationTask", b =>
@@ -29,6 +30,9 @@ namespace SmartLost.MatchingService.Infrastructure.Persistence.Migrations
 
                     b.Property<int>("AttemptCount")
                         .HasColumnType("integer");
+
+                    b.Property<bool>("IsPublicationWork")
+                        .HasColumnType("boolean");
 
                     b.Property<string>("LastError")
                         .HasMaxLength(100)
@@ -134,6 +138,17 @@ namespace SmartLost.MatchingService.Infrastructure.Persistence.Migrations
 
                     b.Property<string>("BroadClass")
                         .HasColumnType("text");
+                    b.PrimitiveCollection<string[]>("BroadClasses")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("text[]")
+                        .HasDefaultValueSql("ARRAY[]::text[]");
+
+                    b.Property<string[]>("CanonicalCategoryKeys")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("text[]")
+                        .HasDefaultValueSql("ARRAY[]::text[]");
 
                     b.Property<string[]>("CategoryKeys")
                         .IsRequired()
@@ -188,6 +203,11 @@ namespace SmartLost.MatchingService.Infrastructure.Persistence.Migrations
                         .HasColumnType("character varying(10)");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("CanonicalCategoryKeys")
+                        .HasFilter("\"Eligible\"");
+
+                    NpgsqlIndexBuilderExtensions.HasMethod(b.HasIndex("CanonicalCategoryKeys"), "gin");
 
                     b.HasIndex("Type", "Eligible");
 
@@ -246,7 +266,98 @@ namespace SmartLost.MatchingService.Infrastructure.Persistence.Migrations
 
                     b.HasIndex("State", "AvailableAt");
 
+                    b.HasIndex("ListingId", "PhotoId", "PhotoRevision", "Kind")
+                        .HasDatabaseName("IX_PhotoAnalyses_Target");
+
                     b.ToTable("PhotoAnalyses", (string)null);
+                });
+
+            modelBuilder.Entity("SmartLost.MatchingService.Infrastructure.Focus.PhotoFocusJob", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("Attempt")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("BusyResponses")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime>("DueAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("ErrorCode")
+                        .HasColumnType("text");
+
+                    b.Property<Guid>("Lease")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("ListingId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("ModelVersion")
+                        .HasColumnType("text");
+
+                    b.Property<Guid>("PhotoId")
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("PhotoRevision")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("PreprocessingVersion")
+                        .HasColumnType("text");
+
+                    b.Property<string>("ProposalsJson")
+                        .HasColumnType("text");
+
+                    b.Property<Guid?>("RepresentationId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("RequestJson")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<uint>("RowVersion")
+                        .IsConcurrencyToken()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("xid")
+                        .HasColumnName("xmin");
+
+                    b.Property<string>("State")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.PrimitiveCollection<float[]>("Vector")
+                        .HasColumnType("real[]");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("State", "DueAt");
+
+                    b.ToTable("PhotoFocusJobs", (string)null);
+                });
+
+            modelBuilder.Entity("SmartLost.MatchingService.Infrastructure.Focus.PhotoFocusSelection", b =>
+                {
+                    b.Property<Guid>("ListingId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("PhotoId")
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("PhotoRevision")
+                        .HasColumnType("integer");
+
+                    b.Property<Guid?>("ActiveCropId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("SelectedCropId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("ListingId", "PhotoId", "PhotoRevision");
+
+                    b.ToTable("PhotoFocusSelections", (string)null);
                 });
 #pragma warning restore 612, 618
         }

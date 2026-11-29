@@ -22,6 +22,9 @@ public sealed class MatchingRankingTests
         Assert.Equal([exact], CandidatePolicy.Select(source, [broader, exact]));
         Assert.Equal([broader], CandidatePolicy.Select(source, [unrelated, broader, Item(ListingType.Found, "headphones", "electronics", false)]));
         Assert.Empty(CandidatePolicy.Select(source, [unrelated]));
+        var multiClass = SearchListing.Create(Guid.NewGuid(), 1, 1, ListingType.Found, Guid.NewGuid(), null,
+            ["tablet"], null, [], MatchingData.Day, "campus", true, broadClasses: ["computers", "electronics"]);
+        Assert.Equal([multiClass], CandidatePolicy.Select(source, [multiClass]));
     }
 
     [Fact]

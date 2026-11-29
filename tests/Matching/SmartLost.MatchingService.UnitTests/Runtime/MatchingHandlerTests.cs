@@ -1,3 +1,5 @@
+using System.Net;
+using NSubstitute;
 using SmartLost.BuildingBlocks.Core.Results;
 using SmartLost.Contracts.Listings;
 using SmartLost.MatchingService.Application.Commands.PrepareImageEmbedding;
@@ -75,6 +77,45 @@ public sealed class MatchingHandlerTests
         Assert.Equal(EmbeddingPreparationState.Ready,
             (await fixture.Handler(generator).Handle(new(task.Id), CancellationToken.None)).Value);
         Assert.Equal(1, generator.Calls);
+    }
+
+    [Fact]
+    public async Task PreparationDefersWhileTheAiRuntimeIsBusyWithoutSpendingAnAttempt()
+    {
+        Fixture fixture = new();
+        EmbeddingPreparationTask task = fixture.AddTask();
+        var generator = new FakeGenerator(_ => throw new AiInferenceException("busy",
+            new HttpRequestException("busy", null, HttpStatusCode.TooManyRequests)));
+
+        Result<EmbeddingPreparationState> result = await fixture.Handler(generator).Handle(new(task.Id), CancellationToken.None);
+
+        Assert.Equal(EmbeddingPreparationState.Pending, result.Value);
+        Assert.Equal("ai.busy", task.LastError);
+        Assert.Equal(0, task.AttemptCount);
+        Assert.Null(task.LeaseId);
+        Assert.False(task.IsDue(DateTime.UtcNow));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task PreparationReusesTheExactVectorOnceItOwnsTheTargetLock(bool acquired)
+    {
+        Fixture fixture = new();
+        EmbeddingPreparationTask task = fixture.AddTask();
+        fixture.Embeddings.Items.Add(ImageEmbedding.Create(task.ListingId, task.Photo, task.Version, [1f]));
+        IEmbeddingTargetLock targetLock = Substitute.For<IEmbeddingTargetLock>();
+        IAsyncDisposable? lease = acquired ? Substitute.For<IAsyncDisposable>() : null;
+        targetLock.TryAcquireAsync(task.ListingId, task.Photo, task.Version, CancellationToken.None)
+            .Returns(lease);
+        var generator = new FakeGenerator(_ => throw new InvalidOperationException());
+
+        Assert.Equal(acquired ? EmbeddingPreparationState.Ready : EmbeddingPreparationState.Pending,
+            (await fixture.Handler(generator, targetLock).Handle(new(task.Id), CancellationToken.None)).Value);
+        Assert.Equal(acquired ? null : "matching.embedding_target_busy", task.LastError);
+        Assert.Equal(acquired ? 1 : 0, task.AttemptCount);
+        Assert.Single(fixture.Embeddings.Items);
+        Assert.Equal(0, generator.Calls);
     }
 
     [Fact]
@@ -188,10 +229,10 @@ public sealed class MatchingHandlerTests
             return task;
         }
 
-        public PrepareImageEmbeddingCommandHandler Handler(IImageEmbeddingGenerator generator)
+        public PrepareImageEmbeddingCommandHandler Handler(IImageEmbeddingGenerator generator, IEmbeddingTargetLock? targetLock = null)
         {
             return new PrepareImageEmbeddingCommandHandler(Tasks, Listings, Embeddings, Photos, generator, UnitOfWork, _options,
-                TimeProvider.System);
+                TimeProvider.System, targetLock: targetLock);
         }
     }
 }

@@ -239,7 +239,7 @@ The linked PlantUML sources and current hosting proposal describe the latest des
 | [`src/Services/Auth/SmartLost.AuthService.Worker/`](src/Services/Auth/SmartLost.AuthService.Worker/) | Auth Outbox worker with RabbitMQ profile publication (`Publish`), confirmation delivery over SMTP (`Email`), and an alternative bounded HTTP transport (`Batch`) | [Worker README](src/Services/Auth/SmartLost.AuthService.Worker/README.md) |
 | [`src/Services/Listings/`](src/Services/Listings/) | Manually maintained Domain aggregates/entities with guarded listing, decision, recovery and credibility behavior; separate NMF/XMI models; EF migrations and atomic Outbox persistence; public GET categories/listings/details through CQRS | [Module README](src/Services/Listings/README.md), [API](src/Services/Listings/SmartLost.ListingsService.Api/README.md), [Application](src/Services/Listings/SmartLost.ListingsService.Application/README.md), [NMF model](src/Services/Listings/SmartLost.ListingsService.Modeling/README.md), [Domain and behavior](src/Services/Listings/SmartLost.ListingsService.Domain/README.md), [Infrastructure](src/Services/Listings/SmartLost.ListingsService.Infrastructure/README.md) |
 | [`src/Services/Listings/SmartLost.ListingsService.Worker/`](src/Services/Listings/SmartLost.ListingsService.Worker/) | Inspect/Publish host for service-owned Outbox; Kubernetes uses persistent RabbitMQ publishing with confirms and retries | [Worker README](src/Services/Listings/SmartLost.ListingsService.Worker/README.md) |
-| [`src/Services/Matching/`](src/Services/Matching/) | Suggestion ranking, embedding preparation and photo-analysis use cases with `ProfilingBehavior` and AI-call profiling decorators, a Matching-only PostgreSQL database, optional laptop HTTP inference, demo photo adapters and development-only endpoints; private Listings photo client; automatic preparation pending | [Module README](src/Services/Matching/README.md), [NMF model](src/Services/Matching/SmartLost.MatchingService.Modeling/README.md), [Communication](src/Services/Matching/COMMUNICATION.md), [Kubernetes](deploy/kubernetes/README.md#matching-api-and-postgresql) |
+| [`src/Services/Matching/`](src/Services/Matching/) | Suggestion ranking, embedding preparation and photo-analysis use cases with `ProfilingBehavior` and AI-call profiling decorators, a Matching-only PostgreSQL database, optional laptop HTTP inference, demo photo adapters and development-only endpoints; private Listings photo client and automatic published-photo preparation | [Module README](src/Services/Matching/README.md), [NMF model](src/Services/Matching/SmartLost.MatchingService.Modeling/README.md), [Communication](src/Services/Matching/COMMUNICATION.md), [Kubernetes](deploy/kubernetes/README.md#matching-api-and-postgresql) |
 | [`SmartLost.BuildingBlocks.*`](src/BuildingBlocks/SmartLost.BuildingBlocks.Core/) | Reusable domain/event/result/pagination primitives, application behaviors, HTTP adapters and opt-in EF Core Outbox | [Building blocks guide](docs/BUILDING_BLOCKS.md) |
 | [`AIModels/`](AIModels/) | Standalone `AIModels.slnx`; Qwen labels and DINO embeddings on CPU or NVIDIA CUDA, with an [authenticated laptop API](AIModels/SmartLost.Ai.Api/README.md) | [AI solution](AIModels/README.md), [Qwen guide](AIModels/Qwen3-VL-4B-Instruct-ONNX/README.md), [DINO guide](AIModels/DINOv3-ViTL16-ONNX/README.md) |
 
@@ -256,7 +256,7 @@ will be logical references, without foreign keys between service databases.
 | `SmartLost.BuildingBlocks.Application` | Sequential FluentValidation pipeline, reusable `BasePaginatedValidator<T>`/`IPaginatedRequest`, explicit domain-exception mapping, optional transaction/cache/authorization/profiling behaviors and shared profiling contexts, query cache metadata/contract, transaction/Outbox contracts, `EmailMessage`/`IEmailSender` contract and `ICurrentUser` |
 | `SmartLost.BuildingBlocks.AspNetCore` | `ToActionResult`, HTTP `ProblemDetails`, sanitized unexpected-error handler, scoped HTTP current-user adapter and API registration |
 | `SmartLost.BuildingBlocks.Infrastructure` | Generic EF unit-of-work/transaction adapters, optional OutboxDbContext with separate event coordinator; Redis-backed query cache with service/environment-scoped keys and a process-local store when Redis is unconfigured; `SmtpEmailOptions`/`SmtpEmailSender`; EF Outbox mapping/staging, leased delivery/retry/dead letters with `OutboxOptions.MessageTypes` filtering, and opt-in read-only inspection/continuous delivery hosts; each service owns its table and delivery adapter |
-| [`SmartLost.BuildingBlocks.Messaging.RabbitMq`](src/BuildingBlocks/SmartLost.BuildingBlocks.Messaging.RabbitMq/README.md) | Opt-in persistent mandatory publishing, durable topic topology and publisher confirms; no database dependency |
+| [`SmartLost.BuildingBlocks.Messaging.RabbitMq`](src/BuildingBlocks/SmartLost.BuildingBlocks.Messaging.RabbitMq/README.md) | Opt-in persistent mandatory publishing, durable topic topology and publisher confirms, plus a manual-acknowledgement queue consumer; no database dependency |
 
 The root, Listings and Matching solutions include the contracts project. Both runtime
 Domain models use its ListingType. Generated NMF enums remain separate, with tests checking
@@ -377,6 +377,10 @@ without an exposed port. Matching setup, migration and test-flow commands are in
 `appsettings*.example.json` files before starting `matching-service`. The Matching
 Dockerfile's default `runtime` target is the Compose image; its opt-in `migrations`
 target builds an EF bundle used only by the local Kubernetes Job.
+`auth-db` and `listings-db` use `postgres:16-alpine`. `matching-db` uses the digest-pinned
+`pgvector/pgvector:0.8.7-pg16-trixie` image (PostgreSQL 16.16 with pgvector 0.8.7), and
+Kubernetes uses the same pin. An existing `matching-db-data` volume is reused; apply the
+Matching migrations before starting `matching-service` (see [Database and migrations](#database-and-migrations)).
 Listings uses its own [API Dockerfile](src/Services/Listings/SmartLost.ListingsService.Api/Dockerfile)
 and the same root Compose file. There is no separate Listings Compose stack.
 The API image uses locked restore and excludes local settings from its build context.
@@ -589,8 +593,9 @@ The broker image runs RabbitMQ directly and removes the unused Pebble executable
 Matching runs [two API pods and its own PostgreSQL StatefulSet](deploy/kubernetes/README.md#matching-api-and-postgresql)
 in the same `smartlost-local` cluster and `smartlost` namespace. The API has an internal
 ClusterIP Service (port 80 to container port 8080). PostgreSQL is internal at
-`matching-db:5432`, with PVC `database-data-matching-db-0`. A `matching-migrate` Job must
-succeed before the API rolls out. The local overlay enables `Development` and
+`matching-db:5432`, with PVC `database-data-matching-db-0`, and runs the same pinned pgvector
+image as Compose under UID/GID 70, so PVCs created by the former Alpine image stay readable.
+A `matching-migrate` Job must succeed before the API rolls out. The local overlay enables `Development` and
 `MockAdapters__Enabled=true`. Readiness uses `/health/ready` and liveness uses
 `/health/live`. Swagger and the Development-only routes are reached through the
 port-forward at `http://localhost:5083/swagger`, so Kind port mappings are unchanged. The
@@ -609,12 +614,17 @@ Auth publishes `auth.user.created` and `auth.user.identity_changed` to the share
 requests go directly from the email worker to Mailpit.
 
 The Listings worker polls due Outbox rows in bounded batches, publishes persistent mandatory
-messages to topic exchange `smartlost.events` / durable queue
-`smartlost.listings.notifications`, and marks them processed only after broker confirms.
-Failures use existing retry/lease/dead-letter fields. `ProcessedOn` means broker acceptance;
-Matching consumes draft-analysis requests from its dedicated queue. Existing payloads are notification metadata, not full
-Matching snapshots. Duplicate delivery is possible. Local worker startup defaults to
-read-only Inspect; see [settings/modes](src/Services/Listings/SmartLost.ListingsService.Worker/README.md).
+messages to topic exchange `smartlost.events`, and marks them processed only after broker confirms.
+Decision notifications go to `smartlost.listings.notifications`. Every change sequence of a
+published listing produces a version-1 [`ListingSearchSnapshot`](src/Contracts/SmartLost.Contracts.Listings/ListingSearchSnapshot.cs)
+(`listings.listing.search-snapshot`), staged in the same transaction as the change and routed to
+`smartlost.matching.listing-snapshots`. Matching consumes that queue and draft-analysis requests
+from their own queues. It applies a snapshot only when its `ChangeSequence` is newer and
+acknowledges after the projection commits, so duplicates and late or backfilled snapshots cannot
+reopen a withdrawn listing. Failures use existing retry/lease/dead-letter fields. `ProcessedOn`
+means broker acceptance. Local worker startup defaults to read-only Inspect; the finite Backfill
+mode stages snapshots for listings published earlier. See
+[settings/modes and backfill](src/Services/Listings/SmartLost.ListingsService.Worker/README.md).
 
 ## Database and migrations
 
@@ -669,21 +679,38 @@ The [module guide](src/Services/Listings/SmartLost.ListingsService.Infrastructur
 has offline inspection, new migration and SQL generation commands. Selected local domain
 notifications are staged through the shared OutboxDbContext atomically with business saves;
 event collections are ignored as EF columns. The seed uses the shared EF unit of work.
-The migration adds one table to the same database and does not backfill historical events.
-The worker supports Inspect and broker-confirmed RabbitMQ Publish modes. Complete Matching
-snapshot delivery and suggestion ranking remain future work. Listings commits draft publication, decisions and recovery through its transactional commands.
+AddListingsOutbox adds the Outbox table. AddListingMatchingAvailability adds
+`Listings.MatchingAvailability` and derives Reserved/Consumed from existing Accepted/Confirmed
+decisions with hand-written SQL in the migration. Migrations do not backfill historical
+messages; run the worker's Backfill mode once after deploying this change. The worker supports
+Inspect, broker-confirmed RabbitMQ Publish and Backfill modes. AddSuggestionDismissals creates
+owner-scoped photo review records. Listings commits draft publication, decisions and recovery
+through its transactional commands.
 
 `SmartLost.MatchingService.Api` owns the separate `matchingservice` PostgreSQL database
 (connection string `MatchingDatabase`). It is reachable only from Matching. Its
-[`InitialCreate` migration](src/Services/Matching/SmartLost.MatchingService.Infrastructure/Persistence/Migrations/)
-creates three tables:
+[checked-in migrations](src/Services/Matching/SmartLost.MatchingService.Infrastructure/Persistence/Migrations/)
+include `InitialCreate`, `AddDraftPhotoAnalyses`, `EnablePgvector`,
+`AddPublicationEmbeddingWork`, `AddPhotoFocus`, `TrackFocusCapacityResponses`, and
+`CanonicalPhotoCategories`, `ListingTextRetrieval` and `SparseTextRetrieval`.
+The matching data includes:
 - `SearchListings`
+- `LexicalDocuments`, `LexicalPostings`, `LexicalDocumentFrequency` and `LexicalCorpus` for TF-IDF
 - `ImageEmbeddings`, with a `real[]` vector column
 - `EmbeddingPreparationTasks`
+- `PhotoFocusJobs`
+- `PhotoFocusSelections`
+- `PhotoAnalyses`
 
-It also creates the unique photo/model target indexes. Listing IDs are logical
-references; there are no foreign keys to Listings or Auth. Apply it explicitly after
-starting `matching-db`:
+They also create the unique photo/model target indexes. `EnablePgvector` runs
+`CREATE EXTENSION IF NOT EXISTS vector` and leaves `ImageEmbeddings.Vector` as `real[]`.
+Vector queries cast it with `"Vector"::vector`, so stored DINOv3 embeddings stay usable
+without re-uploading photos or rerunning inference. The migration also rebuilds the Matching
+indexes, because text indexes written by the former Alpine (musl) image are misordered under
+the Debian (glibc) image. `CREATE EXTENSION vector` needs a superuser; the local Compose and
+Kubernetes `matchingservice` user is one. Only Matching's database has pgvector. Listing IDs
+are logical references; there are no foreign keys to Listings or Auth. Apply the migrations
+explicitly after starting `matching-db` and before starting the API:
 
 ```sh
 dotnet ef database update --project src/Services/Matching/SmartLost.MatchingService.Infrastructure --startup-project src/Services/Matching/SmartLost.MatchingService.Infrastructure --context MatchingDbContext
@@ -691,7 +718,8 @@ dotnet ef database update --project src/Services/Matching/SmartLost.MatchingServ
 
 In local Kubernetes, Matching owns a separate `matchingservice` database in the
 `matching-db` StatefulSet. It is not the Compose volume. `./k8s.sh migrate matching` applies the
-same checked-in migrations through the `matching-migrate` bundle Job.
+same checked-in migrations through the `matching-migrate` bundle Job; `./k8s.sh deploy matching`
+runs that Job before rolling out the API.
 
 See [Matching tables and migration commands](src/Services/Matching/README.md#data-and-integration-ownership).
 
@@ -742,7 +770,7 @@ token, 401 invalid credentials). Malformed request bodies use ASP.NET validation
 Unexpected exceptions return a sanitized 500 problem and are logged server-side.
 
 
-Listings exposes draft uploads and public reads.
+Listings exposes public report reads, private draft management and owner-only suggestions.
 
 | Method | Route | Description |
 | --- | --- | --- |
@@ -761,7 +789,11 @@ Listings exposes draft uploads and public reads.
 | POST | `/api/listings/{id}/withdraw` | Owner closes an Open listing without a recovery award. |
 | POST | `/api/listings/{lostId}/match-decisions` | Lost owner accepts or rejects a manually identified Found listing at the reviewed revisions. |
 | POST | `/api/match-decisions/{id}/cancel-acceptance` or `/api/match-decisions/{id}/confirm-recovery` | Release the reservation or record the recovery and one finder award. [Swagger walkthrough](src/Services/Listings/SmartLost.ListingsService.Api/README.md#publish-and-recover-from-swagger) |
-| GET | `/api/listings/{id}/suggestions` | Authenticated placeholder, responds 501. |
+| GET | `/api/listings/{id}/suggestions` | Owner’s ranked feed, up to 3 results and a resumable cursor. Uses the shared per-owner `listing-suggestions` policy. |
+| PUT | `/api/listings/{id}/suggestions/{candidateId}/dismissal` | Owner's idempotent “Not my item” action for the displayed photo pair |
+| GET | `/api/listings/{id}/suggestions/{candidateId}/thumbnail` | Owner's thumbnail read for a current, visible photo revision |
+| GET | `/api/listings/{id}/focus/{photoId}/{revision}` or `/photo` under the same route | Owner's focus status or upright original preview |
+| POST / PUT | `/proposals` or `/selection` under the same focus route | Request localization or explicitly confirm a crop |
 | GET | `/api/listings/{id:guid}` | Open listing details, author ID and safe optional photo metadata; hidden/missing records return 404 |
 
 `pageIndex` defaults to 0 and `pageSize` to 10 (1..100); optional `type=Lost`/`Found`
@@ -777,11 +809,23 @@ Development and have no service authentication. They are not the final Listings-
 | `POST` | `/api/matching/demo/seed` | Deletes all Matching rows and seeds the fixed demo scenario |
 | `POST` | `/api/matching/demo/listings/{listingId}/embedding/process` | Processes the embedding task of a listing's current photo |
 | `POST` | `/api/matching/embedding-tasks/{taskId}/process` | Processes one embedding preparation task |
-| `POST` | `/api/matching/suggestions` | Ranked suggestion pool or Pending/Unavailable status |
+| `POST` | `/api/matching/suggestions` | Development hybrid-ranked suggestion pool or Pending/Unavailable status |
 | `POST` | `/api/matching/photo-analysis` | Qwen labels for a test photo (mock by default) |
 | `GET` | `/api/matching/demo/logs?count=10` | Last Matching log entries (in-memory, newest first) |
 
-The laptop API accepts authenticated `POST /embeddings` and `POST /photo-analysis` with a raw JPEG/PNG. Matching uses these routes when `AiRuntime:BaseUrl` is configured. Swagger is available at `http://localhost:8081/swagger` in Development
+Trusted services can call `GET /internal/matching/listings/{listingId}/visual-suggestions`
+with `X-Listings-Photo-Key` and an expected source revision. It returns a paginated pgvector
+ranking with similarity scores and listing/photo revisions. Listings calls it for the
+owner's suggestions feed and rechecks the ranked results against its own database.
+Matching selects ten eligible photos by local TF-IDF cosine similarity and reranks each batch with saved DINO vectors.
+The published category, broad class and owner-saved traits supply the text. The feed exposes raw visual
+`similarity` and a separate ranking `matchScore`. The PostgreSQL lexical index refreshes from listing snapshots and catalog updates. [Internal request and response contract](src/Services/Matching/README.md#internal-visual-suggestions)
+
+Owners can use [the focus endpoints](src/Services/Listings/SmartLost.ListingsService.Api/README.md#focus-on-my-item)
+from drafts or suggestions. Apply Listings migrations through `RefreshMergedCategories` and Matching migrations through `SparseTextRetrieval` before rollout.
+
+The laptop API accepts authenticated `POST /embeddings`, `POST /photo-analysis` and
+`POST /photo-localization` with a raw JPEG/PNG. The laptop runs up to two DINO requests and one Qwen request concurrently. Up to 16 DINO requests can wait for up to 30 seconds. Matching uses these routes when `AiRuntime:BaseUrl` is configured. Swagger is available at `http://localhost:8081/swagger` in Development
 with Compose, or at `http://localhost:5083/swagger` while `./k8s.sh ui matching` forwards the local Kubernetes Service.
 Matching also exposes health endpoints in every environment:
 
@@ -848,10 +892,12 @@ dotnet test tests/Matching/SmartLost.MatchingService.UnitTests/SmartLost.Matchin
 dotnet test tests/Auth/SmartLost.AuthService.IntegrationTests/SmartLost.AuthService.IntegrationTests.csproj --no-build --no-restore --configuration Release --logger trx --results-directory artifacts/tests/integration/SmartLost.AuthService.IntegrationTests
 dotnet test tests/Listings/SmartLost.ListingsService.IntegrationTests/SmartLost.ListingsService.IntegrationTests.csproj --no-build --no-restore --configuration Release --logger trx --results-directory artifacts/tests/integration/SmartLost.ListingsService.IntegrationTests
 
-dotnet test tests/Matching/SmartLost.MatchingService.IntegrationTests/SmartLost.MatchingService.IntegrationTests.csproj --no-build --no-restore --configuration Release --logger trx --results-directory artifacts/tests/integration/SmartLost.MatchingService.IntegrationTests
+dotnet test tests/Matching/SmartLost.MatchingService.IntegrationTests/SmartLost.MatchingService.IntegrationTests.csproj --no-build --no-restore --configuration Release --logger trx --results-directory artifacts/tests/integration/SmartLost.MatchingService.IntegrationTests --filter 'FullyQualifiedName!=SmartLost.MatchingService.IntegrationTests.ListingsSuggestionFeedTests.BenchmarkExactSearch'
 ```
 
-All three APIs enable the shared BuildingBlocks profiling, authorization and caching behaviors; the shared registration defaults remain opt-in. Only attributed requests require authorization or use query caching. Matching photo analysis caches successful immutable labels for five minutes after every photo-access check; suggestions and Auth identity remain uncached. Cached results are stored in Redis when `ConnectionStrings:Redis` is set; unit tests use the process-local store, and the Listings/Matching integration suites start a real Redis 8.8 container to verify cross-instance hits, expiry, unreadable entries, outages and photo-access checks on hits (see [query caching](docs/QUERY_CACHING.md)). Stage/AI decorators and AI policies stay in Matching. The [PostgreSQL integration suite](tests/Matching/SmartLost.MatchingService.IntegrationTests/README.md) verifies HTTP 409 for competing xmin claims and durable failure after an exhausted lease. AI deadlines reject late results; real adapters must still cooperate with cancellation to stop underlying work. No database schema changes are required.
+The required Matching run excludes the opt-in [exact-search benchmark](docs/MATCHING_VALIDATION.md#exact-search-latency).
+
+All three APIs enable the shared BuildingBlocks profiling, authorization and caching behaviors; the shared registration defaults remain opt-in. Only attributed requests require authorization or use query caching. Matching photo analysis caches successful immutable labels for five minutes after every photo-access check; suggestions and Auth identity remain uncached. Cached results are stored in Redis when `ConnectionStrings:Redis` is set; unit tests use the process-local store, and the Listings/Matching integration suites start a real Redis 8.8 container to verify cross-instance hits, expiry, unreadable entries, outages and photo-access checks on hits (see [query caching](docs/QUERY_CACHING.md)). Stage/AI decorators and AI policies stay in Matching. The [PostgreSQL integration suite](tests/Matching/SmartLost.MatchingService.IntegrationTests/README.md) runs on the pinned pgvector image. It verifies HTTP 409 for competing xmin claims, durable failure after an exhausted lease, pgvector on a fresh database, an upgrade of a `postgres:16-alpine` volume holding a DINOv3 embedding, exact `<=>` cosine distances for known vectors, and the listing snapshot consumer against real RabbitMQ (duplicate, out-of-order and racing-backfill delivery, two replicas, acknowledgement after commit). The Listings suite verifies snapshot staging, routing, a backfill racing a withdrawal and the availability migration. AI deadlines reject late results; real adapters must still cooperate with cancellation to stop underlying work. Query caching needs no database schema change.
 
 Coverlet configuration and the inline coverage/test gates are documented in the
 [CI guide](.github/README.md#local-net-commands).
@@ -939,6 +985,12 @@ change as code/configuration, using relative links and verified, secret-safe exa
 
 ## Further reading
 
+- [Matching journey verification, exact-search latency, real ONNX retrieval and Swagger walkthrough](docs/MATCHING_VALIDATION.md)
+- [Published suggestions performance](docs/MATCHING_PERFORMANCE.md)
+- [Published text-first matching and frontend handoff](docs/MATCHING_TEXT_FIRST.md)
+- [Suggestions work budget, rate limiting and client behavior](src/Services/Listings/SmartLost.ListingsService.Api/README.md#suggestions-and-not-my-item)
+- [Earlier category-first and hybrid suggestions evaluation](docs/MATCHING_CATEGORY_EVALUATION.md)
+- [Earlier global label tie-breaker evaluation](docs/MATCHING_LABEL_EVALUATION.md)
 - [Attribute-driven query cache: implementation, flow, AOP explanation and observation commands](docs/QUERY_CACHING.md)
 - [Local Kubernetes Listings/Matching/PostgreSQL/Redis setup, migration Jobs and lifecycle](deploy/kubernetes/README.md)
 

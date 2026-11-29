@@ -140,3 +140,9 @@ CPU setting at CUDA files or the CUDA setting at CPU files. `DeviceId` is a zero
 CUDA device index. The program fails rather than falling back to CPU if CUDA cannot be
 loaded. The locked GPU package supports Windows and Linux; CPU remains the portable
 default for macOS. See [ONNX Runtime CUDA requirements](https://onnxruntime.ai/docs/execution-providers/CUDA-ExecutionProvider.html).
+
+Use `QwenVision <upright-image-path> --localize "blue backpack"` to request boxes
+instead of labels. The separate localization prompt returns up to three normalized
+integer boxes in `{"boxes":[{"left":100,"top":150,"right":450,"bottom":600}]}`.
+Each axis runs from 0 to 1000 in the supplied upright image. Invalid JSON, coordinates,
+or ordering cause the localization operation to fail.

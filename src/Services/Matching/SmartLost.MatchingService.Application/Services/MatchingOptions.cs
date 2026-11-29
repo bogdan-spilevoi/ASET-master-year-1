@@ -20,6 +20,24 @@ public sealed record MatchingOptions
 
     public int FoundBeforeLostToleranceDays { get; init; } = CandidatePolicy.DefaultFoundBeforeLostToleranceDays;
 
+    public const double VisualLabelBonusLimit = 0.05;
+    public const double VisualCategoryBonus = 0.005;
+
+    public double VisualLabelMaximumBonus
+    {
+        get; init;
+    }
+
+    public bool UseTextFirstSuggestions
+    {
+        get; init;
+    }
+
+    public double TextSimilarityWeight
+    {
+        get; init;
+    } = 0.35d;
+
     public TimeSpan LeaseDuration { get; init; } = TimeSpan.FromMinutes(5);
 
     public TimeSpan RetryDelay { get; init; } = TimeSpan.FromMinutes(1);
@@ -29,6 +47,16 @@ public sealed record MatchingOptions
     public void Validate(MatchingProfilingOptions profiling)
     {
         ArgumentNullException.ThrowIfNull(profiling);
+        if (!double.IsFinite(VisualLabelMaximumBonus) || VisualLabelMaximumBonus is < 0 or > VisualLabelBonusLimit)
+        {
+            throw new InvalidOperationException("Matching:VisualLabelMaximumBonus must be between 0 and 0.05.");
+        }
+
+        if (!double.IsFinite(TextSimilarityWeight) || TextSimilarityWeight is < 0 or > 1)
+        {
+            throw new InvalidOperationException("Matching:TextSimilarityWeight must be between 0 and 1.");
+        }
+
         if (EmbeddingVersion is null || FoundBeforeLostToleranceDays < 0 || RetryDelay <= TimeSpan.Zero || MaximumAttempts < 1 ||
             LeaseDuration <= profiling.AiCallTimeout)
         {

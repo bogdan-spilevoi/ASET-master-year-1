@@ -7,6 +7,25 @@ decorators. The HTTP adapter calls the laptop runtime with mounted test images. 
 
 
 
+## Published lexical preparation
+
+```mermaid
+sequenceDiagram
+    participant L as Listings Outbox
+    participant B as RabbitMQ
+    participant M as Matching snapshot consumer
+    participant DB as Matching PostgreSQL
+    participant W as Lexical backfill worker
+    L->>B: 1. Publish committed search snapshot with confirmed metadata
+    B->>M: 2. Deliver snapshot
+    M->>DB: 3. Apply newer sequence and update sparse postings and DF in the same transaction
+    M-->>B: 4. Acknowledge after commit
+    W->>DB: 5. Backfill a bounded batch and commit the indexed markers
+    alt Storage failure
+        W->>W: 6. Wait before retrying the uncommitted rows
+    end
+```
+
 ## On-demand analysis of private drafts
 
 ```mermaid
@@ -100,9 +119,9 @@ flowchart LR
     AnalysisCache -->|"8.4 Success: deserialized read-only labels, also on other replicas"| Handler
     AiDecorators -->|"7.3 Bounded call with AI timeout"| MockAi
     AiDecorators -->|"7.3.1 HTTP mode: POST image + API key via HTTPS tunnel"| Runtime["Laptop inference API"]
-    Runtime -->|"7.3.2 Run one CLI process; concurrent request receives 429"| Models["DinoVision or QwenVision"]
+    Runtime -->|"7.3.2 Run two DINO slots and a shared Qwen slot for analysis and localization; DINO queue holds up to 16"| Models["DinoVision or QwenVision"]
     Models -->|"7.3.3 Vector/version or labels; failure becomes 502"| Runtime
-    Runtime -->|"7.3.4 JSON or unavailable/timeout"| AiDecorators
+    Runtime -->|"7.3.4 JSON, unavailable or timeout. Full DINO queue, 30s queue wait or busy Qwen returns 429 with Retry-After"| AiDecorators
     AiDecorators -->|"7.4 Record duration, timeout, cancellation or failure"| Profiler
     Handler -->|"7.5 Commit vector + Ready, or retry/exhausted Failed with sanitized code"| DB
     Profiler -->|"9. Warn on AI problems and slow AI calls"| Logs
@@ -142,6 +161,148 @@ Failure and retry paths that are implemented:
   unavailable or an entry is unreadable, inference runs once and the request still
   succeeds; write failures are only logged (warning 2103/2104). HTTP mode sends the test image to the configured runtime; non-success or malformed responses follow the existing inference failure path.
 
+## Listing search snapshot projection
+
+Listings sends a version-1 `listings.listing.search-snapshot` for every change sequence of a
+published listing (see the [Listings diagram](../Listings/COMMUNICATION.md#current-listing-search-snapshots)).
+When `ListingSnapshots:ConsumerEnabled` is true, each Matching API replica runs the shared
+`RabbitMqQueueConsumer` on `smartlost.matching.listing-snapshots`. Solid arrows are implemented.
+
+```mermaid
+sequenceDiagram
+    participant R as RabbitMQ smartlost.matching.listing-snapshots
+    participant C as RabbitMqQueueConsumer (each API replica)
+    participant I as ListingSnapshotInbox
+    participant H as ApplyListingSnapshotCommandHandler
+    participant DB as Matching PostgreSQL projection and tasks
+    C->>R: 1. BasicGet, manual acknowledgement
+    C->>I: 2. Handle body in a fresh scope
+    I->>I: 2.1 Check envelope type and version 1, parse the JSON contract
+    I->>H: 3. MediatR command (profiling, validation of identity and sequence)
+    H->>H: 3.1 SearchListing.Create normalizes and validates values
+    H->>DB: 4. Begin transaction and apply snapshot when ChangeSequence is newer
+    H->>DB: 4.1 Schedule eligible current photo when its exact version lacks an embedding
+    H->>DB: 4.2 Commit projection and task together
+    H-->>I: 5. Applied, Stale or Suppressed
+    I-->>C: 6. true
+    C->>R: 7. BasicAck after the transaction committed
+```
+
+Failure and retry paths:
+
+- **Duplicate or older snapshot.** The conditional update affects no row (Stale), and the
+  delivery is acknowledged. A withdrawn listing at sequence N cannot become searchable from a
+  snapshot below N, including a backfill snapshot that raced the withdrawal.
+- **Concurrent replicas.** Both consumers poll the same queue. PostgreSQL serializes the
+  single statement per listing row, so the highest sequence wins regardless of order.
+- **Values Matching cannot store** (for example a colour above 50 characters). Arrow 4 instead
+  records the newer sequence as ineligible, keeping other columns or inserting a placeholder
+  (Suppressed), so older snapshots stay blocked.
+- **Unprocessable message** (wrong type/version, malformed JSON, empty IDs, sequence below 1).
+  The inbox returns false and the consumer rejects it without requeue; there is no broker DLQ.
+- **Database or broker failure.** The exception skips arrow 7. The consumer disposes its
+  channel and reconnects after `ListingSnapshots:RetryDelay`, and RabbitMQ redelivers the
+  unacknowledged message.
+
+### Published photo preparation
+
+```mermaid
+sequenceDiagram
+    participant W as Published embedding worker
+    participant DB as Matching PostgreSQL
+    participant L as Listings private photo endpoint
+    participant AI as Embedding generator
+    W->>DB: 1. Claim due task with an expiring lease
+    W->>DB: 2. Try exact target lock and check for a compatible draft or published vector
+    alt Compatible vector missing and lock acquired
+        W->>L: 3. Read photo by listing ID, photo ID and revision using service key
+        W->>AI: 4. Generate embedding for that photo
+    end
+    W->>DB: 5. Lock and recheck eligible current photo, then commit vector and task state
+```
+
+The draft embedding worker uses the same target lock. If work is busy, Matching
+defers it. Other transient failures are retried up to the attempt limit. A replaced
+or ineligible photo is marked obsolete rather than receiving a late result. Processing
+uses the configured DINOv3 adapter or the distinct synthetic adapter.
+
+## Database schema and pgvector
+
+Compose, Kubernetes and the integration tests run Matching's database on the digest-pinned
+`pgvector/pgvector:0.8.7-pg16-trixie` image. Migrations are applied explicitly: by the EF CLI
+for Compose, by the `matching-migrate` bundle Job in Kubernetes and by `MigrateAsync` in the
+integration tests. API startup never migrates. Solid arrows are implemented.
+
+```mermaid
+sequenceDiagram
+    participant Op as EF CLI / migrate Job / integration test
+    participant DB as Matching PostgreSQL 16 + pgvector
+    participant API as Matching API
+    Op->>DB: 1. Read __EFMigrationsHistory and apply pending migrations in one transaction
+    Op->>DB: 1.1 EnablePgvector: CREATE EXTENSION IF NOT EXISTS vector
+    Op->>DB: 1.2 REINDEX TABLE for the five Matching tables
+    DB-->>Op: 2. Commit, or roll back and exit nonzero
+    API->>DB: 3. /health/ready compares migration history (read-only)
+    API->>DB: 4. Existing repositories read and write ImageEmbeddings.Vector as real[]
+```
+
+Arrow 1.2 rebuilds text indexes written by the former `postgres:16-alpine` (musl) image.
+They are misordered under glibc collation, and an existing embedding cannot be found by its
+photo/model index until they are rebuilt. A missing superuser privilege for arrow 1.1
+fails the whole migration (arrow 2) without partial changes. Until the migration is applied,
+readiness returns 503. The development hybrid ranking loads vectors into memory (arrow 6.2.1
+above). Internal visual ranking uses pgvector. Auth and Listings databases are separate and
+have no pgvector.
+
+## Published photo categories
+
+```mermaid
+sequenceDiagram
+    participant L as Listings Outbox
+    participant M as Matching snapshot consumer
+    participant D as Matching PostgreSQL
+    participant W as Matching analysis worker
+    participant P as Listings private photo API
+    participant Q as Qwen runtime
+    L->>M: 1. Deliver sequenced snapshot with normalized owner catalog keys
+    M->>D: 2. Apply newer projection and stage missing traits and embedding work
+    D->>D: 2.1 Populate canonical keys for the exact current photo
+    W->>D: 3. Keyset-stage historical traits and lease due work
+    W->>P: 4. Read an exact photo revision
+    W->>Q: 5. Request traits outside the projection transaction
+    W->>D: 6. Save traits or retry according to capacity and attempt state
+    D->>D: 6.1 Refresh keys only if the saved traits still refer to the current photo
+```
+
+## Internal visual suggestions
+
+```mermaid
+sequenceDiagram
+    participant C as Trusted service caller
+    participant A as Matching internal API
+    participant Q as GetVisualSuggestions query
+    participant DB as Matching PostgreSQL and pgvector
+    C->>A: 1. GET visual suggestions with service key, revision and optional cursor
+    A->>A: 2. Verify X-Listings-Photo-Key
+    A->>Q: 3. Validate page request and read source with ranked candidates
+    Q->>DB: 4. Execute one search statement with the source revision and cursor
+    DB->>DB: 4.1 Apply eligibility and dates, shortlist by TF-IDF cosine in batches of ten
+    DB->>DB: 4.2 Within each batch compare DINO vectors and order by weighted text and image score then UUID
+    DB-->>Q: 5. Source metadata, ranked revisions, raw distances and full-precision ordering keys
+    Q-->>A: 6. Return status, similarities and per-hit continuations for ready rows
+    A-->>C: 7. Return the status and page
+```
+
+A missing or incorrect key returns 401 before dispatch. Invalid input returns 400. A newer
+projected revision or a cursor bound to a different source returns 409. Sources awaiting a
+vector return Pending. Candidates awaiting vectors are omitted until a fresh search can
+read their ready embeddings. Exhausted current-photo work reports Failed when there is no
+compatible stored representation. Listings calls the route from its owner feed and rechecks each
+batch against its own state. Matching reads only its own database for this query.
+Each continuation binds the source text fingerprint, photo representation, weights, corpus version and
+revision, plus the text batch and the consumed position within its final order.
+Browsing reads only saved embeddings and makes zero inference calls.
+
 ## Local Kubernetes alternative
 
 The [local Kubernetes runbook](../../../deploy/kubernetes/README.md#matching-api-and-postgresql)
@@ -155,7 +316,7 @@ flowchart LR
     Build["Matching Dockerfile: default runtime + opt-in migrations target"]
     Images["Kind node image store"]
     Config["ConfigMaps matching-settings + matching-environment; Secret matching-credentials"]
-    Database["Headless matching-db:5432 / one PostgreSQL pod"]
+    Database["Headless matching-db:5432 / one PostgreSQL 16 + pgvector pod (UID 70)"]
     Storage[("PVC: database-data-matching-db-0")]
     Migration["Job matching-migrate: EF bundle"]
     Pod["Deployment matching-service: 2 API pods on :8080 (Development, mocks on)"]
@@ -169,7 +330,7 @@ flowchart LR
     Config -->|"3.2 PostgreSQL password"| Database
     Operator -->|"4. Recreate finished Job; refuse while one is active"| Migration
     Config -->|"4.1 ConnectionStrings__MatchingDatabase"| Migration
-    Migration -->|"4.2 Apply checked-in migrations; exit success or failure"| Database
+    Migration -->|"4.2 Apply checked-in migrations (EnablePgvector: extension + REINDEX); exit success or failure"| Database
     Operator -->|"5. Apply Matching overlay objects only after Job success; restart pods"| Pod
     Config -->|"5.1 JSON at /app/appsettings.json, envFrom environment, connection Secret"| Pod
     Pod -->|"6. Readiness /health/ready: connect + read migration history"| Database
@@ -180,6 +341,8 @@ flowchart LR
     Redis["Shared redis:6379 Deployment (with Listings); no PVC or host port"]
     Operator -->|"9. Apply Redis with its Secret, warn and continue on readiness timeout"| Redis
     Pod -->|"9.1 Photo-analysis cache via ConnectionStrings__Redis"| Redis
+    Broker["Shared rabbitmq:5672 StatefulSet"]
+    Pod -->|"10. Snapshot and draft-analysis consumers poll their queues (see snapshot sequence)"| Broker
 ```
 
 Failure paths: a failed migration Job exits nonzero, is retained for its logs and stops the
@@ -199,32 +362,11 @@ has no NodePort or Kind host mapping. Its test endpoints do not call Listings.
 The NMF model tests are unchanged. They construct generated model objects and
 round-trip them through temporary XMI files. Runtime code does not reference Modeling.
 
-## Planned interactions — not implemented
+## Data ownership
 
-Every arrow is dashed to mark design intent. These are not existing calls or route names.
-
-```mermaid
-flowchart LR
-    Listings["Future Listings service"]
-    Matching["Matching API with service authentication"]
-    Worker["Future Matching preparation job"]
-    DB[("matchingservice PostgreSQL")]
-    Tunnel["Configured HTTPS tunnel"]
-    AI["Laptop Qwen / DINOv3 HTTP runtime"]
-
-    Listings -.->|"1. Authenticated internal suggestion/analysis request"| Matching
-    Listings -.->|"2. Deliver search snapshots (Outbox)"| Matching
-    Matching -.->|"2.1 Apply snapshot with ChangeSequence checkpoint"| DB
-    Worker -.->|"3. Claim due tasks; retry expired leases"| DB
-    Worker -.->|"3.1 Obtain authorized photo (real IListingPhotoReader)"| Listings
-    Worker -.->|"3.2 Real AI adapter request"| Tunnel
-    Tunnel -.->|"3.3 Forward to local runtime"| AI
-    AI -.->|"3.4 Vector or labels"| Worker
-```
-
-Matching will own only derived search data and model evidence. It will obtain photos
-through Listings and will not read Auth/Listings databases directly. Pair rejections and
-category synonym normalization are not implemented.
+Matching owns the search projection and model evidence in its own database. Its workers
+read authorized photo revisions through Listings. Listings owns review history and applies
+current reservations, recoveries and revision-specific pair rejections to each ranked batch.
 
 ## Source references
 
@@ -241,6 +383,24 @@ category synonym normalization are not implemented.
 - [Proposed matching components](../../../docs/diagrams/member-5/smartlost-matching-components.puml)
 
 ## Review notes
+
+- 2026-11-29: CI now filters out the opt-in `BenchmarkExactSearch` from the required
+  Matching test run. The change affects test selection only. The HTTP, broker, database
+  and inference interactions in the diagrams are unchanged.
+
+- 2026-11-28: Implemented the Listings snapshot projection (new "Listing search snapshot
+  projection" sequence; Kubernetes arrow 10). Removed planned arrows 2 and 2.1. The consumer
+  uses the new shared BuildingBlocks `RabbitMqQueueConsumer`; the draft-analysis consumer,
+  HTTP routes, AI calls, ranking and embedding work are unchanged. Kubernetes enables the
+  consumer and binds `smartlost.matching.listing-snapshots`; Compose has no broker, so it stays off.
+
+- 2026-11-28: Matching's database image is now `pgvector/pgvector:0.8.7-pg16-trixie` (digest
+  pinned) in Compose, Kubernetes and the integration tests. The `EnablePgvector` migration
+  adds the extension and rebuilds indexes (new "Database schema and pgvector" diagram,
+  Kubernetes arrow 4.2). The existing `real[]` column, HTTP routes, use-case arrows and
+  outgoing calls are unchanged; SQL cosine ranking is listed as planned arrow 4. Root
+  Compose changed only for `matching-db`; the Auth and Listings diagrams were reviewed and their
+  databases, images and arrows are unchanged.
 
 - 2026-11-21: Replaced the process-local photo-analysis cache with the shared Redis-backed
   `DistributedQueryCache` (arrows 8.2.1–8.4 and Kubernetes 9–9.1; Compose passes
@@ -329,3 +489,30 @@ category synonym normalization are not implemented.
   and model tests.
 - 2026-10-26: added nullable CurrentPhotoId/CurrentPhotoRevision to SearchListing.
 - Added the separate NMF model and unit-test flow for SearchListing/ImageEmbedding.
+
+## Photo focus and representation changes
+
+```mermaid
+sequenceDiagram
+    participant L as Listings
+    participant M as Matching
+    participant DB as Matching PostgreSQL
+    participant AI as Qwen or DINOv3 runtime
+    L->>M: 1. Submit authenticated proposal or owner-confirmed crop
+    M->>DB: 2. Record durable job and compare selection on confirmation
+    M->>DB: 3. Claim a due job with an expiring lease
+    M->>L: 4. Get upright original for proposals or rendered crop for confirmation
+    M->>AI: 5. Localize or embed, depending on the operation
+    M->>DB: 6. Defer 429 by Retry-After or bounded backoff without spending an attempt
+    M->>DB: 6.1 Retry inference failures, save proposals, or atomically activate a current crop
+    L->>M: 7. Request ranked page
+    M->>DB: 8. Rank stored compatible full and active crop representations
+    M-->>L: 9. Return ranks or conflict for an old source representation cursor
+```
+
+Shared Outbox processor review. Matching consumes broker messages and does not host the
+shared Outbox publisher. The updated claim and drain behavior applies to Auth and Listings.
+
+BuildingBlocks rate-limit review. Matching keeps its internal request and response contract. Listings charges the public user budget and caps the number of text batches in each internal request.
+
+A version-1 publication snapshot can also carry a latitude and longitude. Matching stores both with the same sequence check, so a pin-only report remains eligible even when the owner omits the landmark.

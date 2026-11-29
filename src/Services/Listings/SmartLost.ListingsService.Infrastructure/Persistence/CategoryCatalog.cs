@@ -19,6 +19,15 @@ public sealed class CategoryCatalog(ListingsDbContext db) : ICategoryCatalog
             VALUES ({id}, {normalizedName}, {broadClass})
             ON CONFLICT ("NormalizedName") DO NOTHING
             """, token);
+        // Keep an alias and its canonical row stable until the listing snapshot commits.
+        if (db.Database.IsNpgsql() && db.Database.CurrentTransaction is not null)
+        {
+            await db.Database.ExecuteSqlInterpolatedAsync($"""
+                SELECT "Id" FROM "Categories" WHERE "NormalizedName" = {normalizedName} OR "Id" =
+                    (SELECT "MergedIntoId" FROM "Categories" WHERE "NormalizedName" = {normalizedName})
+                ORDER BY "Id" FOR NO KEY UPDATE
+                """, token);
+        }
         Guid target = await db.Categories.Where(c => c.NormalizedName == normalizedName)
             .Select(c => c.MergedIntoId ?? c.Id).SingleAsync(token);
         int enriched = 0;

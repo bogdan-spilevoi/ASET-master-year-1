@@ -129,7 +129,7 @@ public sealed class ListingLifecycleTests
         using HttpClient client = factory.CreateClient();
         JsonElement api = await client.GetFromJsonAsync<JsonElement>("/openapi/v1.json");
         JsonElement suggestions = api.GetProperty("paths").GetProperty("/api/listings/{id}/suggestions").GetProperty("get");
-        Assert.True(suggestions.GetProperty("responses").TryGetProperty("501", out _));
+        Assert.True(suggestions.GetProperty("responses").TryGetProperty("200", out _));
         Assert.True(suggestions.GetProperty("security")[0].TryGetProperty("Bearer", out _));
         var owner = Guid.NewGuid();
         var draft = Listing.CreateDraft(owner, ListingType.Lost);
@@ -240,7 +240,8 @@ public sealed class ListingLifecycleTests
             });
 
         SignIn(client, factory, lost.AuthorId);
-        Assert.Equal(HttpStatusCode.NotImplemented, (await client.GetAsync($"/api/listings/{lost.Id}/suggestions")).StatusCode);
+        SuggestionFeedDto feed = (await client.GetFromJsonAsync<SuggestionFeedDto>($"/api/listings/{lost.Id}/suggestions"))!;
+        Assert.Equal(SuggestionFeedState.Unavailable, feed.Status);
         Assert.Equal(HttpStatusCode.BadRequest, (await Decide(lost, other, "Accept")).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await Decide(other, found, "Accept")).StatusCode);
         Assert.Equal(HttpStatusCode.Conflict, (await Decide(lost, found, "Accept", 100)).StatusCode);
@@ -377,7 +378,7 @@ public sealed class ListingLifecycleTests
         {
             JsonElement page = await client.GetFromJsonAsync<JsonElement>(MinePath + query);
             Assert.Equal(total, page.GetProperty("totalCount").GetInt32());
-            return page.GetProperty("items").EnumerateArray().ToArray();
+            return [.. page.GetProperty("items").EnumerateArray()];
         }
 
         Assert.Equal(4, (await Items("", 4)).Length);

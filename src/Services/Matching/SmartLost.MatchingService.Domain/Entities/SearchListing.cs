@@ -64,6 +64,13 @@ public sealed class SearchListing : AggregateRoot<Guid>
         get; private set;
     }
 
+    public string[] BroadClasses
+    {
+        get; private set;
+    } = [];
+
+    public IReadOnlySet<string> CanonicalCategoryKeys { get; private set; } = new HashSet<string>();
+
     public string? Colour
     {
         get; private set;
@@ -107,7 +114,8 @@ public sealed class SearchListing : AggregateRoot<Guid>
         DateOnly occurredOn,
         string location,
         bool eligible,
-        string? broadClass = null, double? latitude = null, double? longitude = null)
+        string? broadClass = null, double? latitude = null, double? longitude = null,
+        IEnumerable<string>? broadClasses = null)
     {
         Guard.Against(listingId == Guid.Empty, MatchingErrors.ListingIdRequired);
         Guard.Against(sourceRevision < 1, MatchingErrors.InvalidSourceRevision);
@@ -128,6 +136,8 @@ public sealed class SearchListing : AggregateRoot<Guid>
 
         string? group = broadClass?.Trim().ToLowerInvariant();
         Guard.Against(group is { Length: 0 or > MaximumKeyLength }, MatchingErrors.InvalidCategoryKey);
+        string[] classes = [.. NormalizeKeys(broadClasses ?? (group is null ? [] : [group]), MatchingErrors.InvalidCategoryKey)
+            .Order(StringComparer.Ordinal)];
         return new SearchListing
         {
             Id = listingId,
@@ -137,8 +147,9 @@ public sealed class SearchListing : AggregateRoot<Guid>
             AuthorId = authorId,
             CurrentPhotoId = currentPhoto?.PhotoId,
             CurrentPhotoRevision = currentPhoto?.Revision,
-            BroadClass = group,
+            BroadClass = group ?? classes.FirstOrDefault(),
             CategoryKeys = NormalizeKeys(categoryKeys, MatchingErrors.InvalidCategoryKey),
+            BroadClasses = classes,
             Colour = colour?.Trim().ToLowerInvariant(),
             Traits = NormalizeKeys(traits, MatchingErrors.InvalidTrait),
             OccurredOn = occurredOn,

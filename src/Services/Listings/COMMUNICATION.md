@@ -59,6 +59,22 @@ sequenceDiagram
     API-->>Web: 8. Return 204 on success or 409 on a stale edit
 ```
 
+## Catalog metadata refresh
+
+```mermaid
+sequenceDiagram
+    participant C as Catalog writer
+    participant DB as Listings PostgreSQL
+    participant R as Catalog snapshot refresh worker
+    participant P as Listings Outbox publisher
+    participant M as Matching
+    C->>DB: 1. Rename category or change broad class, enqueue its stable ID
+    R->>DB: 2. Lock next job and read assigned open listings in UUID batches
+    R->>DB: 3. Commit newer snapshot sequences, Outbox messages and resume position together
+    P->>M: 4. Deliver refreshed search snapshots through RabbitMQ
+    M->>M: 5. Update lexical postings and reuse compatible photo vectors
+```
+
 ## Draft publication and manual recovery
 
 ```mermaid
@@ -86,8 +102,49 @@ sequenceDiagram
 ```
 
 Conflicting writes roll back. Retrying a completed confirmation returns its existing recovery.
-The authenticated suggestions route returns 501 locally. Publication and manual decisions
-do not initiate candidate searches or inference.
+## Owner suggestions and review
+
+```mermaid
+sequenceDiagram
+    actor Owner
+    participant L as Listings API
+    participant DB as Listings PostgreSQL
+    participant M as Matching internal visual search
+    participant T as Per-replica thumbnail cache
+    participant R as Shared Redis token bucket
+    Owner->>L: 0. GET My listings with JWT to reopen an owned listing
+    L->>DB: 0.1 Read paginated metadata scoped to the JWT owner
+    Owner->>L: 1. GET suggestions with JWT and optional cursor
+    L->>R: 1.1 After authorization debit listing-suggestions for the JWT subject
+    alt Budget depleted or Redis unavailable
+        L-->>Owner: 1.2 Return 429 or 503 with Retry-After before any feed read
+    else Rate limit admitted
+        L->>DB: 2. Check source ownership, availability and current photo
+        loop While more results are needed and request budget remains
+            L->>M: 3. Request ten-item batches within the remaining work budget
+            M-->>L: 4. Return visually reranked text batches, scores and a continuation per hit
+            L->>DB: 5. Recheck source and batch visibility, revisions, decisions and dismissals
+        end
+        L-->>Owner: 6. Return zero to three results with continuation if candidates remain
+    end
+    Owner->>L: 7. Fetch a revision-specific thumbnail with JWT
+    L->>DB: 8. Recheck ownership, current photos and visibility
+    L->>T: 8.1 Look up original photo ID, revision and rendering version
+    opt Cold cache entry
+        L->>DB: 8.2 Read original payload once per key and replica
+        L->>T: 8.3 Store rendered thumbnail bytes
+    end
+    Owner->>L: 9. PUT dismissal with the shown photo IDs and revisions
+    L->>DB: 10. Verify pair and insert owner review idempotently
+```
+
+When a batch contains more visible hits than fit, the public cursor resumes after the
+third visible hit using Matching’s opaque ordering cursor. If the ranking configuration, source category, or active representation
+changes, Matching rejects the continuation and Listings returns 409. The page reads current data on every request. Unauthorized owners cannot access the
+feed or thumbnails. A stale thumbnail returns 404. Matching errors return 503 and
+stale continuations return 409. Browsing does not write review history.
+An eligible source with no ready representation returns Pending while work is outstanding
+and Failed when current-photo preparation exhausts its attempts.
 
 ## On-demand analysis of private drafts
 
@@ -217,7 +274,7 @@ flowchart LR
     Pods -->|"9.1 Explicit fixture transaction; no schema migration"| Database
     Operator -->|"10. Start Publish host after migration and broker startup"| Inspector
     Config -->|"10.1 Connection/Rabbit Secrets + JSON as outboxsettings.json"| Inspector
-    Inspector -->|"10.2 Every 2 seconds: claim due rows, persist outcomes"| Database
+    Inspector -->|"10.2 Claim due rows and record outcomes; wait after idle or failure"| Database
     Inspector -->|"11. Persistent mandatory publish; wait for confirm"| Broker
     Broker -->|"11.1 Store durable notifications and draft-analysis requests"| BrokerStorage
     Redis["Shared redis:6379 Deployment; no PVC or host port"]
@@ -368,8 +425,8 @@ flowchart LR
     Caller -->|"1. Execute Domain methods"| Domain
     Caller -->|"2. Save through EF / managed unit of work"| Context
     Context -->|"2.1 Map tracked domain notifications before saving"| Mapper
-    Domain -->|"2.2 Stable event ID/time + notification metadata"| Mapper
-    Mapper -->|"2.3 Versioned JSON envelope; unknown local events ignored"| Context
+    Domain -->|"2.2 Stable event ID/time; ListingChanged carries the search state at its sequence"| Mapper
+    Mapper -->|"2.3 listings.listing.search-snapshot v1 or decision metadata v1; unknown local events ignored"| Context
     Context -->|"3. Commit business rows + Outbox rows atomically"| DB
     Context -->|"3.1 Clear captured domain events after successful commit"| Domain
     Worker -->|"4. Every 10 seconds create/dispose a fresh scope"| Reader
@@ -384,8 +441,9 @@ and Outbox changes; rollback retains domain events on entity references and disc
 tracked state. Inspection filters out processed/dead-lettered rows but may show leased
 or deferred-retry messages. It never changes attempts, leases, processing timestamps or
 errors. Repeated polls can log the same oldest batch. Inspect is the local default;
-Publish is selected in Kubernetes and follows the separate flow below. Existing payloads
-are not complete Matching snapshots. AddListingsOutbox does not backfill earlier changes.
+Publish is selected in Kubernetes and follows the separate flow below. Listing messages are
+complete search snapshots; decision messages remain notification metadata. Migrations do not
+backfill earlier changes; the separate Backfill mode below does.
 
 ```mermaid
 flowchart LR
@@ -395,11 +453,13 @@ flowchart LR
     Publisher["Shared RabbitMqOutboxPublisher"]
     Broker["RabbitMQ topic exchange smartlost.events"]
     Queue[("Durable smartlost.listings.notifications queue / PVC")]
-    Worker -->|"1. Every 2 seconds create/dispose batch scope"| Processor
-    Processor -->|"2. Claim due rows with expiring leases; increment attempts"| DB
-    Processor -->|"3. Stable envelope ID and metadata payload"| Publisher
+    SnapshotQueue[("Durable smartlost.matching.listing-snapshots queue")]
+    Worker -->|"1. Open a scope immediately after a full success or after the idle/failure interval"| Processor
+    Processor -->|"2. Select due IDs, then atomically claim one row and return its envelope and lease"| DB
+    Processor -->|"3. Stable envelope ID and versioned payload"| Publisher
     Publisher -->|"3.1 Lazy durable topology; persistent mandatory publish"| Broker
-    Broker -->|"3.2 Route listings.*"| Queue
+    Broker -->|"3.2 Route listings.* (decision metadata)"| Queue
+    Broker -->|"3.3 Route listings.listing.search-snapshot to Matching"| SnapshotQueue
     Broker -->|"4. Confirm or return/nack/disconnect"| Publisher
     Publisher -->|"4.1 Awaited success or exception"| Processor
     Processor -->|"5. Confirm: ProcessedOn; failure: retry/dead letter; clear lease"| DB
@@ -407,8 +467,62 @@ flowchart LR
 
 `ProcessedOn` means broker acceptance, not consumer application. Matching consumes draft-analysis requests on its dedicated queue. Failures retry with backoff, up to 8 attempts, then remain dead-lettered in
 PostgreSQL; automatic replay is not implemented. Expired claims can be recovered. A crash
-after confirm before DB update can duplicate an ID. Future consumers need deduplication
-and stale-sequence handling; retries/parallel workers do not guarantee aggregate ordering.
+after confirm before DB update can duplicate an ID, and retries do not guarantee ordering.
+Matching applies a snapshot only when its change sequence is newer, so duplicates and late
+snapshots do not change its projection (see the [Matching diagram](../Matching/COMMUNICATION.md)).
+
+## Current listing search snapshots
+
+Every change that advances a published listing's `ChangeSequence` stages one snapshot for that
+listing in the same transaction. Solid arrows are implemented.
+
+```mermaid
+sequenceDiagram
+    actor Owner
+    participant H as Lifecycle command handler
+    participant D as Listing / MatchDecision / Recovery
+    participant DB as Listings PostgreSQL
+    participant W as Listings worker (Publish)
+    participant R as RabbitMQ
+    Owner->>H: 1. Publish, withdraw, accept, cancel or confirm recovery
+    H->>DB: 1.1 Load listings with photo and categories (AutoInclude)
+    H->>D: 2. Change state, reserve/release/consume availability
+    D->>D: 2.1 Advance ChangeSequence of each affected listing and capture its search state
+    H->>DB: 3. Commit business rows and one snapshot row per sequence advance
+    W->>DB: 4. Claim due Outbox rows
+    W->>R: 5. Publish listings.listing.search-snapshot v1 with confirms
+    W->>DB: 6. Mark ProcessedOn after the broker confirms
+```
+
+| Change | Snapshots staged |
+| --- | --- |
+| Publication | The listing, `Eligible = true` |
+| Content, photo or category edit of an Open listing | The listing, current eligibility |
+| Acceptance (reservation) | Lost and Found, both `Eligible = false` |
+| Cancel acceptance (release) | Lost and Found, both eligible again if Open |
+| Withdrawal | The listing (`Eligible = false`), then every counterpart of its invalidated decisions; an accepted counterpart is released |
+| Recovery confirmation | Lost (Closed) and Found (consumed), both `Eligible = false` |
+
+Drafts never stage snapshots. A rolled-back command stages nothing. A failed concurrency
+check on either listing rolls back the whole change, so committed sequences per listing are
+consecutive and match the state each snapshot carries.
+
+```mermaid
+flowchart LR
+    Operator["Operator: Worker:Mode=Backfill (dotnet run or kubectl exec)"]
+    Backfill["ListingSnapshotBackfill"]
+    DB[("Listings PostgreSQL")]
+    Publisher["Running Publish worker"]
+    Operator -->|"1. Start a finite process"| Backfill
+    Backfill -->|"2. Keyset page published listings by ID and positive change sequence"| DB
+    Backfill -->|"3. Each page SELECT includes photo and categories"| DB
+    Backfill -->|"4. One parameterized bulk INSERT per page; deterministic IDs; ON CONFLICT DO NOTHING"| DB
+    Backfill -->|"5. Log counts, stop; exit code 1 on failure"| Operator
+    Publisher -->|"6. Deliver the rows like any other snapshot"| DB
+```
+
+A withdrawal that commits during a backfill has a higher sequence than the state the backfill
+read, so Matching keeps the withdrawal. Reruns stage only listings whose sequence changed.
 One classic broker/queue with a PVC is persistent but not highly available.
 
 ## Current development API documentation flow
@@ -525,7 +639,7 @@ flowchart LR
     RabbitMQ -.->|"4. Planned projection updates and opposite-type candidate ranking"| Matching
 ```
 
-Publication emits a metadata event. Full snapshot consumption and candidate ranking are future work.
+Publication stages a search snapshot without waiting for inference. Matching consumes the snapshot and schedules any required embedding using the existing authenticated photo route.
 The separate draft-analysis flow above handles explicit requests to process the current photo.
 
 ## Source references
@@ -536,6 +650,20 @@ The separate draft-analysis flow above handles explicit requests to process the 
 - [Proposed publication activity](../../../docs/diagrams/member-4/smartlost-publication-activity.puml)
 
 ## Review notes
+
+- 2026-11-28: Listings now stages a version-1 `listings.listing.search-snapshot` for every
+  change sequence of every affected published listing (Outbox flow arrows 2.2–2.3, RabbitMQ
+  arrows 3–3.3, new snapshot sequence and backfill diagrams). It replaces the
+  `listings.listing-changed` metadata message. `Listings.MatchingAvailability` records
+  reservations and recoveries for eligibility. The worker gains a finite Backfill mode. Shared
+  BuildingBlocks gained the RabbitMQ queue consumer that Matching uses; Listings does not
+  consume messages. Draft analysis, photo reads and public routes are unchanged.
+
+- 2026-11-28: Reviewed the root Compose change that moves only `matching-db` to the pinned
+  `pgvector/pgvector:0.8.7-pg16-trixie` image. `listings-db` stays `postgres:16-alpine` with
+  its own volume, port 5433 and migrations; Listings has no pgvector and does not read
+  Matching's database. Photo reads and analysis calls to Matching are unchanged, so all
+  Listings arrows are unchanged.
 
 - 2026-11-21: Replaced the in-memory query cache with the shared Redis-backed
   `DistributedQueryCache`. Added Redis arrows to the Compose (10, 10.1), Kubernetes
@@ -666,3 +794,32 @@ The separate draft-analysis flow above handles explicit requests to process the 
   paths; HTTP, workers, storage and inter-service integrations remain unimplemented.
 - Earlier model-only changes added ChangeSequence and the decision/recovery/award
   structure. These remain structural NMF test interactions, separate from Domain operations.
+
+## Owner-confirmed photo focus
+
+```mermaid
+sequenceDiagram
+    actor Owner
+    participant L as Listings API
+    participant M as Matching API and worker
+    participant DB as Matching PostgreSQL
+    participant AI as Authenticated inference API
+    Owner->>L: 1. Read the upright original with JWT
+    Owner->>L: 2. Optionally request localization for the owned revision
+    L->>M: 3. Authenticate and enqueue proposal
+    M->>L: 4. Read upright original through the private photo endpoint
+    M->>AI: 5. Run Qwen localization and validate boxes
+    M->>DB: 6. Save proposals or retry state
+    Owner->>L: 7. Confirm a proposed, adjusted or manual box
+    L->>M: 8. Compare current selection and queue the confirmed crop
+    M->>L: 9. Read rendered crop of the exact original revision
+    M->>AI: 10. Generate DINOv3 embedding
+    M->>DB: 11. Commit crop vector and switch active representation if still selected
+    Owner->>L: 12. Poll status and restart suggestions with a fresh cursor
+```
+
+Listings checks ownership for drafts and open listings. It preserves the original
+photo payload and dismissal history. A failed proposal leaves manual confirmation
+available. A superseded job cannot activate a representation.
+
+Merging a category queues its canonical ID for the catalog refresh worker in the same transaction. Subsequent snapshots carry the retained category and the listing’s optional map coordinates.

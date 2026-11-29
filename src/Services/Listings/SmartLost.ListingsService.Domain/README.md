@@ -53,10 +53,20 @@ through the shared Guard. Public callers cannot bypass behavior through setters 
 Draft edits advance `Revision`; publication starts `ChangeSequence` at 1. Published content,
 closure and decision eligibility changes advance the sequence independently of content revision.
 
-[ListingChanged](Events/ListingChanged.cs) records published snapshot/eligibility changes;
-[MatchDecisionChanged](Events/MatchDecisionChanged.cs) records decision transitions.
-These are local in-memory domain events on aggregate roots, not delivered integration contracts.
-The application must clear them only after successful handling/persistence.
+[ListingChanged](Events/ListingChanged.cs) is raised on every sequence advance and carries a
+[ListingSearchState](ValueObjects/ListingSearchState.cs) captured after the change: identity, owner,
+type, state, revision, sequence, occurrence date, location, colour, traits, normalized category
+names, current photo ID/revision and `Eligible`. Drafts never advance the sequence, so they raise
+none. [MatchDecisionChanged](Events/MatchDecisionChanged.cs) records decision transitions. Both are
+local in-memory domain events; Infrastructure maps them to integration contracts. The
+application must clear them only after successful handling/persistence.
+
+`Listing.MatchingAvailability` is `Available`, `Reserved` or `Consumed`. Acceptance reserves both
+listings and fails with `listings.pair_unavailable` unless both are Available. Cancelling an
+acceptance, or invalidating an accepted decision, releases both. Recovery consumes both; Lost is
+also Closed. `Eligible` is true only for an Open, Available listing, so a reserved or consumed
+Found listing stays Open but unsearchable. `CaptureSearchState` throws if a category assignment
+was loaded without its category, instead of emitting incomplete keys.
 
 ## Persistence and remaining application work
 
@@ -67,7 +77,8 @@ itself contains no EF attributes or package reference.
 
 A decision/recovery operation can change several aggregate roots in this service. The
 application must load them consistently and persist them in one protected transaction.
-Application and Infrastructure enforce reservation and consumption checks. Domain supports
+The application also checks reservations and recoveries before a decision; the Domain guard on
+acceptance and the Listing concurrency tokens reject a competing reservation. Domain supports
 partial draft edits and validates completeness at publication. Manual decisions advance both
 listing sequences. Confirmation closes Lost and creates the finder award. Withdrawal invalidates
 outstanding decisions in the same application transaction.

@@ -22,9 +22,24 @@ public partial class Category : AggregateRoot<Guid>
         get; private set;
     }
 
-    public static Category Create(string name)
+    public static Category Create(string name, string? broadClass = null)
     {
-        return new Category { Id = Guid.NewGuid(), NormalizedName = NormalizeName(name) };
+        return new Category { Id = Guid.NewGuid(), NormalizedName = NormalizeName(name), BroadClass = NormalizeBroadClass(broadClass) };
+    }
+
+    public static string? NormalizeBroadClass(string? name)
+    {
+        return string.IsNullOrWhiteSpace(name) ? null : NormalizeName(name);
+    }
+
+    public void SetBroadClassIfMissing(string? broadClass)
+    {
+        BroadClass ??= NormalizeBroadClass(broadClass);
+    }
+
+    public void ChangeBroadClass(string? broadClass)
+    {
+        BroadClass = NormalizeBroadClass(broadClass);
     }
 
     public void Rename(string name)

@@ -82,6 +82,8 @@ public partial class MatchDecision : AggregateRoot<Guid>
         State = MatchDecisionState.Suggested;
         DecidedBy = null;
         DecidedAt = null;
+        lost.Release();
+        found.Release();
         AdvanceSequences(lost, found);
         RecordChange();
     }
@@ -98,6 +100,12 @@ public partial class MatchDecision : AggregateRoot<Guid>
         Listing lost = LostListing;
         Listing found = FoundListing;
         EnsureSequencesAvailable(lost, found);
+        if (State == MatchDecisionState.Accepted)
+        {
+            lost.Release();
+            found.Release();
+        }
+
         State = MatchDecisionState.Invalidated;
         AdvanceSequences(lost, found);
         RecordChange();
@@ -110,10 +118,18 @@ public partial class MatchDecision : AggregateRoot<Guid>
         ListingRules.Owner(lost.AuthorId, actorId);
         ListingRules.Utc(decidedAtUtc);
         Guard.Against(State != MatchDecisionState.Suggested || Recovery is not null, ListingErrors.InvalidState);
+        Guard.Against(state == MatchDecisionState.Accepted && (lost.MatchingAvailability != MatchingAvailability.Available ||
+            found.MatchingAvailability != MatchingAvailability.Available), ListingErrors.PairUnavailable);
         EnsureSequencesAvailable(lost, found);
         State = state;
         DecidedBy = actorId;
         DecidedAt = decidedAtUtc;
+        if (state == MatchDecisionState.Accepted)
+        {
+            lost.Reserve();
+            found.Reserve();
+        }
+
         AdvanceSequences(lost, found);
         RecordChange();
     }

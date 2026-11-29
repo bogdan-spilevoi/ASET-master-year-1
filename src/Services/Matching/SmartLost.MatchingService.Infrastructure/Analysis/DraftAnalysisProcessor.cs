@@ -16,7 +16,7 @@ namespace SmartLost.MatchingService.Infrastructure.Analysis;
 
 public sealed class DraftAnalysisProcessor(MatchingDbContext db, ListingsPhotoClient photos, IPhotoAnalyzer analyzer,
     IImageEmbeddingGenerator generator, IImageEmbeddingRepository embeddings, MatchingOptions options,
-    IConfiguration configuration, TimeProvider clock)
+    IConfiguration configuration, TimeProvider clock, IEmbeddingTargetLock targetLock)
 {
     public async Task<bool> ProcessNextAsync(CancellationToken token)
     {
@@ -27,6 +27,20 @@ public sealed class DraftAnalysisProcessor(MatchingDbContext db, ListingsPhotoCl
         if (row is null)
         {
             return false;
+        }
+
+        var reference = new PhotoReference(row.PhotoId, row.PhotoRevision);
+        await using IAsyncDisposable? target = row.Kind == DraftAnalysisKind.Embedding
+            ? await targetLock.TryAcquireAsync(row.ListingId, reference, options.EmbeddingVersion, token)
+            : null;
+        if (row.Kind == DraftAnalysisKind.Embedding && target is null)
+        {
+            // Let the publication task finish without burning a draft attempt.
+            row.Lease = Guid.NewGuid();
+            row.State = "Pending";
+            row.AvailableAt = now + options.RetryDelay;
+            await db.SaveChangesAsync(token);
+            return true;
         }
 
         row.Lease = Guid.NewGuid();
@@ -42,9 +56,23 @@ public sealed class DraftAnalysisProcessor(MatchingDbContext db, ListingsPhotoCl
         row.AvailableAt = now + options.LeaseDuration;
         await db.SaveChangesAsync(token);
 
-        var reference = new PhotoReference(row.PhotoId, row.PhotoRevision);
         try
         {
+            if (row.Kind == DraftAnalysisKind.Embedding)
+            {
+                IReadOnlyList<ImageEmbedding> matches = await embeddings.GetAsync([reference], options.EmbeddingVersion, token);
+                ImageEmbedding? cached = matches.SingleOrDefault(item => item.ListingId == row.ListingId);
+                if (cached is not null)
+                {
+                    row.State = "Ready";
+                    row.ErrorCode = null;
+                    row.ModelVersion = cached.ModelVersion;
+                    row.Dimensions = cached.Dimensions;
+                    await db.SaveChangesAsync(token);
+                    return true;
+                }
+            }
+
             PhotoContent? photo = await photos.ReadAsync(row.ListingId, reference, token);
             if (photo is null)
             {

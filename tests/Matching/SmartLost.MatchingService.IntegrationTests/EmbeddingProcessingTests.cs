@@ -115,7 +115,7 @@ public sealed class EmbeddingProcessingTests
 
     private sealed class MatchingFactory : WebApplicationFactory<Program>
     {
-        private readonly PostgreSqlContainer _database = new PostgreSqlBuilder("postgres:16-alpine")
+        private readonly PostgreSqlContainer _database = new PostgreSqlBuilder(MatchingPostgreSqlImages.Current)
             .WithDatabase("matching_review_tests").WithUsername("matching_tests").WithPassword("test-only-database-password").Build();
 
         public ClaimGate Gate { get; } = new();

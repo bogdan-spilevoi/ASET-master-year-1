@@ -791,6 +791,7 @@
       "smartlost.buildingblocks.messaging.rabbitmq": {
         "type": "Project",
         "dependencies": {
+          "Microsoft.Extensions.Hosting.Abstractions": "[10.0.12, )",
           "Microsoft.Extensions.Options.ConfigurationExtensions": "[10.0.12, )",
           "RabbitMQ.Client": "[7.2.2, )",
           "SmartLost.BuildingBlocks.Application": "[1.0.0, )"

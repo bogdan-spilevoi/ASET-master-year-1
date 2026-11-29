@@ -10,17 +10,9 @@ public partial class MapCoordinates : Migration
     /// <inheritdoc />
     protected override void Up(MigrationBuilder migrationBuilder)
     {
-        migrationBuilder.AddColumn<double>(
-            name: "Latitude",
-            table: "Listings",
-            type: "double precision",
-            nullable: true);
+        migrationBuilder.Sql("""ALTER TABLE "Listings" ADD COLUMN IF NOT EXISTS "Latitude" double precision;""");
 
-        migrationBuilder.AddColumn<double>(
-            name: "Longitude",
-            table: "Listings",
-            type: "double precision",
-            nullable: true);
+        migrationBuilder.Sql("""ALTER TABLE "Listings" ADD COLUMN IF NOT EXISTS "Longitude" double precision;""");
 
         migrationBuilder.AddCheckConstraint(
             name: "CK_Listings_Coordinates",

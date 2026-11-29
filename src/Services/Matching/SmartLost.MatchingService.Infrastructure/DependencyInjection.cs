@@ -10,6 +10,7 @@ using SmartLost.MatchingService.Infrastructure.Demo;
 using SmartLost.MatchingService.Infrastructure.Mock;
 using SmartLost.MatchingService.Infrastructure.Persistence;
 using SmartLost.MatchingService.Infrastructure.Persistence.Repositories;
+using SmartLost.MatchingService.Infrastructure.TextMatching;
 
 namespace SmartLost.MatchingService.Infrastructure;
 
@@ -27,9 +28,15 @@ public static class DependencyInjection
 
         services.AddDbContext<MatchingDbContext>(options => options.UseNpgsql(connectionString));
         services.AddScoped<ISearchListingRepository, SearchListingRepository>();
+        services.AddScoped<IVisualSuggestionSearch, VisualSuggestionSearch>();
+        services.AddScoped<ITextSuggestionSearch, TextSuggestionSearch>();
+        services.AddScoped<LexicalBackfill>();
         services.AddScoped<IImageEmbeddingRepository, ImageEmbeddingRepository>();
         services.AddScoped<IEmbeddingPreparationTaskRepository, EmbeddingPreparationTaskRepository>();
         services.AddScoped<IUnitOfWork, MatchingUnitOfWork>();
+        services.AddScoped<IPublishedEmbeddingWork, PublishedEmbeddingWork>();
+        services.AddScoped<IEmbeddingTargetLock, PostgresEmbeddingTargetLock>();
+        services.AddScoped<Func<IPublishedListingPhotoReader>>(provider => () => provider.GetRequiredService<ListingsPhotoClient>());
         services.AddHealthChecks().AddCheck<MatchingDatabaseHealthCheck>(MatchingDatabaseHealthCheck.Name,
             tags: [MatchingDatabaseHealthCheck.ReadinessTag]);
 
@@ -41,14 +48,39 @@ public static class DependencyInjection
                 configuration["ListingsPhotos:ApiKey"] ?? throw new InvalidOperationException("Configure ListingsPhotos:ApiKey."));
             client.MaxResponseContentBufferSize = 10 * 1024 * 1024;
         }).ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
+        services.AddScoped<Focus.PhotoFocusStore>();
+        services.AddScoped<Focus.PhotoFocusProcessor>();
+        if (configuration.GetValue("PhotoFocus:WorkerEnabled", !string.IsNullOrWhiteSpace(configuration["ListingsPhotos:ApiKey"])))
+        {
+            services.AddHostedService<Focus.PhotoFocusWorker>();
+        }
         services.AddScoped<Analysis.DraftAnalysisResults>();
         services.AddScoped<Analysis.DraftAnalysisInbox>();
+        services.AddScoped<Analysis.PublishedTraitsScheduler>();
+        services.AddScoped<IPublishedTraitsWork>(provider => provider.GetRequiredService<Analysis.PublishedTraitsScheduler>());
         services.AddScoped<Analysis.DraftAnalysisProcessor>();
-        if (configuration.GetValue<bool>("DraftAnalysis:WorkerEnabled"))
+        bool draftAnalysis = configuration.GetValue<bool>("DraftAnalysis:WorkerEnabled");
+        bool listingSnapshots = configuration.GetValue<bool>("ListingSnapshots:ConsumerEnabled");
+        if (draftAnalysis || listingSnapshots)
         {
             services.AddRabbitMqTransport(configuration);
+        }
+
+        if (draftAnalysis)
+        {
             services.AddHostedService<Analysis.DraftAnalysisConsumer>();
             services.AddHostedService<Analysis.DraftAnalysisWorker>();
+        }
+
+        if (listingSnapshots)
+        {
+            services.AddHostedService<Projection.PublishedEmbeddingWorker>();
+            if (configuration.GetValue("Matching:UseTextFirstSuggestions", true))
+            {
+                services.AddHostedService<LexicalBackfillWorker>();
+            }
+            services.AddRabbitMqQueueConsumer<Projection.ListingSnapshotInbox>(SmartLost.Contracts.Listings.ListingSearchSnapshot.Queue,
+                settings => configuration.GetSection("ListingSnapshots").Bind(settings));
         }
         services.AddScoped<MatchingDemoSeeder>();
         string? url = configuration["AiRuntime:BaseUrl"];
@@ -76,6 +108,7 @@ public static class DependencyInjection
             }).ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
             services.AddTransient<IImageEmbeddingGenerator>(provider => provider.GetRequiredService<AiRuntimeClient>());
             services.AddTransient<IPhotoAnalyzer>(provider => provider.GetRequiredService<AiRuntimeClient>());
+            services.AddTransient<IPhotoLocalizer>(provider => provider.GetRequiredService<AiRuntimeClient>());
             return services;
         }
 
@@ -93,6 +126,7 @@ public static class DependencyInjection
         services.AddSingleton<IListingPhotoReader, MockListingPhotoReader>();
         services.AddSingleton<IImageEmbeddingGenerator, MockImageEmbeddingGenerator>();
         services.AddSingleton<IPhotoAnalyzer, MockPhotoAnalyzer>();
+        services.AddSingleton<IPhotoLocalizer, Focus.UnavailablePhotoLocalizer>();
         return services;
     }
 }

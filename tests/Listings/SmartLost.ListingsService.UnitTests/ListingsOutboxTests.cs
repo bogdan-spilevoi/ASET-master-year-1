@@ -13,6 +13,7 @@ using SmartLost.Contracts.Listings;
 using SmartLost.ListingsService.Domain.Entities;
 using SmartLost.ListingsService.Domain.Enums;
 using SmartLost.ListingsService.Domain.Events;
+using SmartLost.ListingsService.Domain.ValueObjects;
 using SmartLost.ListingsService.Infrastructure.Outbox;
 using SmartLost.ListingsService.Infrastructure.Persistence;
 using SmartLost.ListingsService.Worker;
@@ -25,21 +26,35 @@ public sealed class ListingsOutboxTests
     private static readonly DateTime _now = new(2026, 11, 17, 10, 0, 0, DateTimeKind.Utc);
 
     [Fact]
-    public void MapperPreservesEventIdentityAndOnlyStoresExistingNotificationMetadata()
+    public void MapperPreservesEventIdentityAndStoresTheVersionedSearchSnapshot()
     {
         ListingsOutboxEventMapper mapper = new();
-        ListingChanged source = new(Guid.NewGuid(), 4, 7, ListingState.Open);
+        var photoId = Guid.NewGuid();
+        ListingChanged source = new(new ListingSearchState(Guid.NewGuid(), Guid.NewGuid(), ListingType.Found, ListingState.Open, 4, 7,
+            new DateOnly(2026, 11, 16), "Library", "blue", ["zip"], ["bag", "wallet"], photoId, 2, true));
         OutboxEnvelope envelope = Assert.IsType<OutboxEnvelope>(mapper.Map(source));
         Assert.Equal(envelope, mapper.Map(source));
         Assert.Equal(source.Id, envelope.Id);
         Assert.Equal(source.OccurredOn, envelope.OccurredOn);
-        Assert.Equal("listings.listing-changed", envelope.Type);
-        Assert.Equal(1, envelope.Version);
+        Assert.Equal(ListingSearchSnapshot.RoutingKey, envelope.Type);
+        Assert.Equal(ListingSearchSnapshot.Version, envelope.Version);
+        ListingSearchSnapshot snapshot = JsonSerializer.Deserialize<ListingSearchSnapshot>(envelope.Payload, JsonSerializerOptions.Web)!;
+        Assert.Equal(source.Snapshot.ListingId, snapshot.ListingId);
+        Assert.Equal(source.Snapshot.AuthorId, snapshot.OwnerId);
+        Assert.Equal(ListingType.Found, snapshot.Type);
+        Assert.Equal(new DateOnly(2026, 11, 16), snapshot.OccurredOn);
+        Assert.Equal(4, snapshot.SourceRevision);
+        Assert.Equal(7, snapshot.ChangeSequence);
+        Assert.Equal(photoId, snapshot.CurrentPhotoId);
+        Assert.Equal(2, snapshot.CurrentPhotoRevision);
+        Assert.True(snapshot.Eligible);
+        Assert.Equal(["bag", "wallet"], snapshot.CategoryKeys);
+        Assert.Equal(["zip"], snapshot.Traits);
+        Assert.Equal("blue", snapshot.Colour);
+        Assert.Equal("Library", snapshot.Location);
         using var payload = JsonDocument.Parse(envelope.Payload);
-        Assert.Equal(source.ListingId, payload.RootElement.GetProperty("listingId").GetGuid());
-        Assert.Equal(4, payload.RootElement.GetProperty("revision").GetInt32());
-        Assert.Equal(7, payload.RootElement.GetProperty("changeSequence").GetInt64());
-        Assert.Equal((int)ListingState.Open, payload.RootElement.GetProperty("state").GetInt32());
+        Assert.Equal("2026-11-16", payload.RootElement.GetProperty("occurredOn").GetString());
+        Assert.Equal((int)ListingType.Found, payload.RootElement.GetProperty("type").GetInt32());
         MatchDecisionChanged decision = new(Guid.NewGuid(), MatchDecisionState.Confirmed, Guid.NewGuid());
         OutboxEnvelope changed = Assert.IsType<OutboxEnvelope>(mapper.Map(decision));
         Assert.Equal(decision.Id, changed.Id);
@@ -66,7 +81,7 @@ public sealed class ListingsOutboxTests
         Assert.Empty(listing.DomainEvents);
         OutboxMessage persisted = await context.OutboxMessages.AsNoTracking().SingleAsync();
         Assert.Equal(source.Id, persisted.Id);
-        Assert.Equal("listings.listing-changed", persisted.Type);
+        Assert.Equal(ListingSearchSnapshot.RoutingKey, persisted.Type);
         Assert.Null(persisted.ProcessedOn);
         Assert.Equal(0, persisted.AttemptCount);
         await context.SaveChangesAsync();
