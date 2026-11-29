@@ -384,6 +384,10 @@ current reservations, recoveries and revision-specific pair rejections to each r
 
 ## Review notes
 
+- 2026-11-29: CI now filters out the opt-in `BenchmarkExactSearch` from the required
+  Matching test run. The change affects test selection only. The HTTP, broker, database
+  and inference interactions in the diagrams are unchanged.
+
 - 2026-11-28: Implemented the Listings snapshot projection (new "Listing search snapshot
   projection" sequence; Kubernetes arrow 10). Removed planned arrows 2 and 2.1. The consumer
   uses the new shared BuildingBlocks `RabbitMqQueueConsumer`; the draft-analysis consumer,

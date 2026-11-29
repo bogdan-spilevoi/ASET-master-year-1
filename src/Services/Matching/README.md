@@ -352,6 +352,9 @@ upgraded pgvector migrations, exact cosine distances for known vectors, and the 
 against real RabbitMQ (duplicates, out-of-order and racing backfill deliveries, two replicas,
 acknowledgement after commit, rejection and suppression). Both suites are included in Matching.slnx and the root solution.
 
+The required Linux CI run excludes the opt-in `BenchmarkExactSearch`. The integration
+suite guide has the CI command and links to the benchmark instructions.
+
 Infrastructure translates EF concurrency failures to `matching.concurrent_update`
 (HTTP 409) without adding EF dependencies to Application. Before another claim, expired
 work at MaximumAttempts becomes Failed with `matching.attempts_exhausted`; active leases

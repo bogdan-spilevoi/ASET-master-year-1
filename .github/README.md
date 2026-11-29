@@ -114,6 +114,9 @@ Failed, skipped, missing and inconclusive results fail CI. Test output starts in
 checkouts. `global.json` selects **VSTest**; switching to Microsoft.Testing.Platform requires
 changing the coverage integration as well.
 
+The required Matching integration run filters out `ListingsSuggestionFeedTests.BenchmarkExactSearch`.
+Run the benchmark separately using the [Matching validation guide](../docs/MATCHING_VALIDATION.md#exact-search-latency).
+
 ## Local .NET commands
 
 These are the exact restore/build/format commands used in the workflow, run from the repository
@@ -133,6 +136,7 @@ dotnet test tests/Auth/SmartLost.AuthService.UnitTests/SmartLost.AuthService.Uni
 dotnet test tests/BuildingBlocks/SmartLost.BuildingBlocks.UnitTests/SmartLost.BuildingBlocks.UnitTests.csproj --no-build --no-restore --configuration Release --logger trx --results-directory artifacts/tests/unit/SmartLost.BuildingBlocks.UnitTests --collect:"XPlat Code Coverage" --settings coverage.runsettings
 dotnet test tests/Listings/SmartLost.ListingsService.UnitTests/SmartLost.ListingsService.UnitTests.csproj --no-build --no-restore --configuration Release --logger trx --results-directory artifacts/tests/unit/SmartLost.ListingsService.UnitTests --collect:"XPlat Code Coverage" --settings coverage.runsettings
 dotnet test tests/Auth/SmartLost.AuthService.IntegrationTests/SmartLost.AuthService.IntegrationTests.csproj --no-build --no-restore --configuration Release --logger trx --results-directory artifacts/tests/integration/SmartLost.AuthService.IntegrationTests
+dotnet test tests/Matching/SmartLost.MatchingService.IntegrationTests/SmartLost.MatchingService.IntegrationTests.csproj --no-build --no-restore --configuration Release --logger trx --results-directory artifacts/tests/integration/SmartLost.MatchingService.IntegrationTests --filter 'FullyQualifiedName!=SmartLost.MatchingService.IntegrationTests.ListingsSuggestionFeedTests.BenchmarkExactSearch'
 ```
 
 CI uses the same Coverlet settings from the event checkout (`../policy/coverage.runsettings`)

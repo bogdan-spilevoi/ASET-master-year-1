@@ -318,8 +318,13 @@ jobs:
           $PSNativeCommandUseErrorActionPreference = $true
           foreach ($project in (ConvertFrom-Json $env:INTEGRATION_PROJECTS)) {
             $name = [IO.Path]::GetFileNameWithoutExtension($project)
+            $testFilter = @()
+            if ($name -eq 'SmartLost.MatchingService.IntegrationTests') {
+              # Keep the opt-in performance benchmark outside the required test suite.
+              $testFilter = @('--filter', 'FullyQualifiedName!=SmartLost.MatchingService.IntegrationTests.ListingsSuggestionFeedTests.BenchmarkExactSearch')
+            }
             dotnet test $project --no-build --no-restore --configuration Release --logger trx `
-              --results-directory "artifacts/tests/integration/$name"
+              --results-directory "artifacts/tests/integration/$name" @testFilter
           }
       - name: Require nonempty, entirely passing test suites
         if: steps.projects.outputs.has-projects == 'true'

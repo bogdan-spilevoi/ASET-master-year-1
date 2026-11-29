@@ -77,10 +77,11 @@ From the repository root:
 ```sh
 dotnet restore src/Services/Matching/Matching.slnx --locked-mode
 dotnet build src/Services/Matching/Matching.slnx --no-restore --configuration Release --warnaserror
-dotnet test tests/Matching/SmartLost.MatchingService.IntegrationTests/SmartLost.MatchingService.IntegrationTests.csproj --no-build --no-restore --configuration Release --logger trx --results-directory artifacts/tests/integration/SmartLost.MatchingService.IntegrationTests
+dotnet test tests/Matching/SmartLost.MatchingService.IntegrationTests/SmartLost.MatchingService.IntegrationTests.csproj --no-build --no-restore --configuration Release --logger trx --results-directory artifacts/tests/integration/SmartLost.MatchingService.IntegrationTests --filter 'FullyQualifiedName!=SmartLost.MatchingService.IntegrationTests.ListingsSuggestionFeedTests.BenchmarkExactSearch'
 ```
 
-The existing GitHub Actions integration-project discovery runs this suite on Linux.
+GitHub Actions runs this suite on Linux with the same filter. Run `BenchmarkExactSearch`
+separately using the [verification report](../../../docs/MATCHING_VALIDATION.md#exact-search-latency).
 See [service communication](../../../src/Services/Matching/COMMUNICATION.md) and
 [unit regressions](../SmartLost.MatchingService.UnitTests/README.md).
 
