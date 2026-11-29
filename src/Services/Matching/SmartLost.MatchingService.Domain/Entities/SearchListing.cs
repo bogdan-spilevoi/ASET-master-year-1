@@ -59,6 +59,13 @@ public sealed class SearchListing : AggregateRoot<Guid>
 
     public IReadOnlySet<string> CategoryKeys { get; private set; } = new HashSet<string>();
 
+    public string[] BroadClasses
+    {
+        get; private set;
+    } = [];
+
+    public IReadOnlySet<string> CanonicalCategoryKeys { get; private set; } = new HashSet<string>();
+
     public string? Colour
     {
         get; private set;
@@ -91,7 +98,8 @@ public sealed class SearchListing : AggregateRoot<Guid>
         IEnumerable<string> traits,
         DateOnly occurredOn,
         string location,
-        bool eligible)
+        bool eligible,
+        IEnumerable<string>? broadClasses = null)
     {
         Guard.Against(listingId == Guid.Empty, MatchingErrors.ListingIdRequired);
         Guard.Against(sourceRevision < 1, MatchingErrors.InvalidSourceRevision);
@@ -112,6 +120,7 @@ public sealed class SearchListing : AggregateRoot<Guid>
             CurrentPhotoId = currentPhoto?.PhotoId,
             CurrentPhotoRevision = currentPhoto?.Revision,
             CategoryKeys = NormalizeKeys(categoryKeys, MatchingErrors.InvalidCategoryKey),
+            BroadClasses = [.. NormalizeKeys(broadClasses ?? [], MatchingErrors.InvalidCategoryKey).Order(StringComparer.Ordinal)],
             Colour = colour?.Trim().ToLowerInvariant(),
             Traits = NormalizeKeys(traits, MatchingErrors.InvalidTrait),
             OccurredOn = occurredOn,

@@ -24,6 +24,8 @@ spec:
       terminationGracePeriodSeconds: 60
       securityContext:
         runAsNonRoot: true
+        # UID/GID 70 owns PVCs initialized by the former postgres:16-alpine image. The Debian
+        # pgvector entrypoint runs this unnamed UID through nss_wrapper.
         runAsUser: 70
         runAsGroup: 70
         fsGroup: 70
@@ -31,7 +33,8 @@ spec:
           type: RuntimeDefault
       containers:
         - name: postgres
-          image: postgres:16-alpine
+          # PostgreSQL 16.16 with pgvector 0.8.7; the EnablePgvector migration creates the extension.
+          image: pgvector/pgvector:0.8.7-pg16-trixie@sha256:c28c0b700f3f1b5eec14082b31ad6e7c8a566d14386323609c615315e7c0ffc8
           imagePullPolicy: IfNotPresent
           ports:
             - name: postgres

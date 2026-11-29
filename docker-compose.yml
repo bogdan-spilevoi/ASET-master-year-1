@@ -91,7 +91,8 @@ services:
           create_host_path: false
 
   matching-db:
-    image: postgres:16-alpine
+    # PostgreSQL 16.16 with pgvector 0.8.7 (Debian); Auth and Listings keep postgres:16-alpine.
+    image: pgvector/pgvector:0.8.7-pg16-trixie@sha256:c28c0b700f3f1b5eec14082b31ad6e7c8a566d14386323609c615315e7c0ffc8
     container_name: aset-matching-db
     restart: unless-stopped
     environment:

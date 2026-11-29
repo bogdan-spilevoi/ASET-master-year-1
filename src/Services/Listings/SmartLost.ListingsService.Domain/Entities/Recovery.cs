@@ -60,6 +60,7 @@ public partial class Recovery : Entity<Guid>
         recovery.CredibilityEntry = award;
         decision.ConfirmRecovery(recovery);
         lost.MarkRecovered();
+        found.ConsumeMatching();
         DecisionOperations.AdvanceSequences(lost, found);
         return recovery;
     }

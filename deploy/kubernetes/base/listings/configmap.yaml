@@ -11,13 +11,18 @@ data:
       "Worker": { "Mode": "Publish" },
       "OutboxDelivery": { "PollInterval": "00:00:02" },
       "Outbox": { "BatchSize": 20, "MaximumAttempts": 8 },
+      "SnapshotBackfill": { "BatchSize": 100 },
       "RabbitMq": {
         "HostName": "rabbitmq",
         "Port": 5672,
         "VirtualHost": "smartlost",
         "Exchange": "smartlost.events",
         "ConnectionName": "smartlost-listings-outbox",
-        "Bindings": { "smartlost.listings.notifications": ["listings.*"], "smartlost.matching.draft-analysis": ["listings.draft.analysis-requested"] }
+        "Bindings": {
+          "smartlost.listings.notifications": ["listings.*"],
+          "smartlost.matching.draft-analysis": ["listings.draft.analysis-requested"],
+          "smartlost.matching.listing-snapshots": ["listings.listing.search-snapshot"]
+        }
       },
       "Logging": {
         "LogLevel": {

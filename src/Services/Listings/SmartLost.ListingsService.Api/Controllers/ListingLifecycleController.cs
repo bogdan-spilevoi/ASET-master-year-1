@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using SmartLost.BuildingBlocks.AspNetCore.Results;
 using SmartLost.ListingsService.Api.Contracts;
+using SmartLost.ListingsService.Application.Commands.EditOpenListing;
 using SmartLost.ListingsService.Application.Commands.PatchDraft;
 using SmartLost.ListingsService.Application.Commands.PublishDraft;
 using SmartLost.ListingsService.Application.Commands.WithdrawListing;
@@ -38,18 +39,17 @@ public sealed class ListingLifecycleController(ISender sender) : ControllerBase
         return this.ToActionResult(await sender.Send(new PublishDraftCommand(id, body.ExpectedRevision), token));
     }
 
+    [HttpPut("{id:guid}")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    public async Task<IActionResult> Edit(Guid id, EditOpenListingDto edit, CancellationToken token)
+    {
+        return this.ToActionResult(await sender.Send(new EditOpenListingCommand(id, edit), token));
+    }
+
     [HttpPost("{id:guid}/withdraw")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     public async Task<IActionResult> Withdraw(Guid id, ListingRevisionRequest body, CancellationToken token)
     {
         return this.ToActionResult(await sender.Send(new WithdrawListingCommand(id, body.ExpectedRevision), token));
-    }
-
-    [HttpGet("{id:guid}/suggestions")]
-    [ProducesResponseType<ProblemDetails>(StatusCodes.Status501NotImplemented)]
-    public IActionResult Suggestions(Guid id)
-    {
-        return Problem(instance: $"/api/listings/{id:D}/suggestions", statusCode: StatusCodes.Status501NotImplemented,
-            detail: "Listing suggestions are not implemented.");
     }
 }

@@ -26,4 +26,11 @@ public static class ListingErrors
     public static readonly Error InvalidPair = new("listings.invalid_pair", "A decision requires distinct Open Lost/Found listings from different authors.", ErrorKind.Validation);
     public static readonly Error StaleDecision = new("listings.stale_decision", "The reviewed listing revisions are no longer current.", ErrorKind.Conflict);
     public static readonly Error RecoveryExists = new("listings.recovery_exists", "The decision already has a recovery.", ErrorKind.Conflict);
+    public static readonly Error FocusSelectionConflict = new("listings.focus_selection_conflict", "The selected focus has changed. Reload it before confirming.",
+        ErrorKind.Conflict);
+    public static readonly Error StaleSuggestionCursor = new("listings.stale_suggestion_cursor",
+        "The source listing or its representation has changed. Start a fresh suggestions search.", ErrorKind.Conflict);
+    public static readonly Error InvalidSuggestionCursor = new("listings.invalid_suggestion_cursor", "The suggestions cursor is invalid.", ErrorKind.Validation);
+    public static readonly Error StaleSuggestion = new("listings.stale_suggestion", "The reviewed photo pair is no longer available.", ErrorKind.Conflict);
+    public static readonly Error SuggestionsUnavailable = new("listings.suggestions_unavailable", "Matching is temporarily unavailable.", ErrorKind.Unavailable);
 }

@@ -1,6 +1,8 @@
+using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using SmartLost.Contracts.Listings;
 using SmartLost.MatchingService.Application.Contracts;
 using SmartLost.MatchingService.Application.Exceptions;
@@ -10,7 +12,7 @@ using SmartLost.MatchingService.Domain.ValueObjects;
 
 namespace SmartLost.MatchingService.Infrastructure.Ai;
 
-public sealed class AiRuntimeClient(HttpClient http) : IImageEmbeddingGenerator, IPhotoAnalyzer
+public sealed class AiRuntimeClient(HttpClient http) : IImageEmbeddingGenerator, IPhotoAnalyzer, IPhotoLocalizer
 {
     private static readonly JsonSerializerOptions _embeddingJson = new(JsonSerializerDefaults.Web)
     {
@@ -20,6 +22,12 @@ public sealed class AiRuntimeClient(HttpClient http) : IImageEmbeddingGenerator,
     private static readonly JsonSerializerOptions _labelJson = new(_embeddingJson)
     {
         PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower
+    };
+
+    private static readonly JsonSerializerOptions _focusJson = new(_embeddingJson)
+    {
+        NumberHandling = JsonNumberHandling.Strict,
+        UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow
     };
 
     public async Task<GeneratedEmbedding> GenerateAsync(PhotoContent photo, CancellationToken cancellationToken)
@@ -44,6 +52,17 @@ public sealed class AiRuntimeClient(HttpClient http) : IImageEmbeddingGenerator,
         return labels;
     }
 
+    public async Task<FocusProposals> LocateAsync(PhotoContent photo, string hint, CancellationToken token)
+    {
+        FocusProposals proposals = await PostAsync<FocusProposals>("photo-localization?hint=" + Uri.EscapeDataString(hint),
+            photo, _focusJson, token);
+        if (!proposals.IsValid())
+        {
+            throw new AiInferenceException("Invalid localization boxes received from the AI runtime.");
+        }
+        return proposals;
+    }
+
     private async Task<T> PostAsync<T>(string route, PhotoContent photo, JsonSerializerOptions json, CancellationToken token)
     {
         ArgumentNullException.ThrowIfNull(photo);
@@ -52,6 +71,11 @@ public sealed class AiRuntimeClient(HttpClient http) : IImageEmbeddingGenerator,
         try
         {
             using HttpResponseMessage response = await http.PostAsync(route, body, token);
+            if (response.StatusCode == HttpStatusCode.TooManyRequests)
+            {
+                throw new AiInferenceException("AI runtime is at capacity.",
+                    new HttpRequestException("AI runtime is at capacity.", null, response.StatusCode), response.Headers.RetryAfter);
+            }
             response.EnsureSuccessStatusCode();
             return await response.Content.ReadFromJsonAsync<T>(json, token)
                 ?? throw new AiInferenceException("Empty response from the AI runtime.");

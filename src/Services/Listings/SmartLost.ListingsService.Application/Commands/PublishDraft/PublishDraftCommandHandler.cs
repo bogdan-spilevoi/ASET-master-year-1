@@ -12,8 +12,11 @@ public sealed class PublishDraftCommandHandler(IListingLifecycleStore store, ICu
     public async Task<Result> Handle(PublishDraftCommand request, CancellationToken cancellationToken)
     {
         Guid authorId = user.GetRequiredUserId();
-        Listing draft = await store.GetOwnedDraftAsync(request.ListingId, authorId, cancellationToken);
-        draft.Publish(authorId, request.ExpectedRevision, clock.GetUtcNow().UtcDateTime);
+        Listing draft = await store.GetOwnedDraftForPublicationAsync(request.ListingId, authorId, cancellationToken);
+        Category? resolved = draft.DraftCategoryName is string name
+            ? await store.ResolveCategoryAsync(name, draft.DraftBroadClass, cancellationToken)
+            : null;
+        draft.Publish(authorId, request.ExpectedRevision, clock.GetUtcNow().UtcDateTime, resolved);
         return Result.Success();
     }
 }

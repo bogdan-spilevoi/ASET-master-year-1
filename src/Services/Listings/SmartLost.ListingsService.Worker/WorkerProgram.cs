@@ -5,7 +5,7 @@ using SmartLost.ListingsService.Infrastructure;
 
 namespace SmartLost.ListingsService.Worker;
 
-/// <summary>Listings Outbox host with explicit Inspect or RabbitMQ Publish mode.</summary>
+/// <summary>Listings Outbox host with explicit Inspect, RabbitMQ Publish or finite snapshot Backfill mode.</summary>
 public static class WorkerProgram
 {
     public static Task Main(string[] args)
@@ -30,8 +30,11 @@ public static class WorkerProgram
                 builder.Services.AddListingsOutboxDelivery(builder.Configuration);
                 builder.Services.AddRabbitMqOutboxPublisher(builder.Configuration);
                 break;
+            case "Backfill":
+                builder.Services.AddListingsSnapshotBackfill(builder.Configuration);
+                break;
             default:
-                throw new InvalidOperationException("Worker:Mode must be Inspect or Publish.");
+                throw new InvalidOperationException("Worker:Mode must be Inspect, Publish or Backfill.");
         }
         return builder.Build();
     }

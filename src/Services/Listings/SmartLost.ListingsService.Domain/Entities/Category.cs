@@ -10,9 +10,29 @@ public partial class Category : AggregateRoot<Guid>
 
     public string NormalizedName { get; private set; } = string.Empty;
 
-    public static Category Create(string name)
+    public string? BroadClass
     {
-        return new Category { Id = Guid.NewGuid(), NormalizedName = NormalizeName(name) };
+        get; private set;
+    }
+
+    public static Category Create(string name, string? broadClass = null)
+    {
+        return new Category { Id = Guid.NewGuid(), NormalizedName = NormalizeName(name), BroadClass = NormalizeBroadClass(broadClass) };
+    }
+
+    public static string? NormalizeBroadClass(string? name)
+    {
+        return string.IsNullOrWhiteSpace(name) ? null : NormalizeName(name);
+    }
+
+    public void SetBroadClassIfMissing(string? broadClass)
+    {
+        BroadClass ??= NormalizeBroadClass(broadClass);
+    }
+
+    public void ChangeBroadClass(string? broadClass)
+    {
+        BroadClass = NormalizeBroadClass(broadClass);
     }
 
     public void Rename(string name)
@@ -20,7 +40,7 @@ public partial class Category : AggregateRoot<Guid>
         NormalizedName = NormalizeName(name);
     }
 
-    private static string NormalizeName(string name)
+    public static string NormalizeName(string name)
     {
         string value = ListingRules.Text(name);
         // Whitespace/case normalization only; category synonym resolution is separate.

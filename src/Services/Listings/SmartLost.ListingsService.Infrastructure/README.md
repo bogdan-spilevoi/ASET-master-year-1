@@ -12,8 +12,15 @@ with the EF [ListingsReadStore](Persistence/ListingsReadStore.cs).
 The service owns the `listingsservice` PostgreSQL database. InitialCreate creates
 Listings, Photos, Categories, ListingCategories, MatchDecisions, Recoveries and
 CredibilityEntries. AddListingsOutbox adds OutboxMessages to the same database, alongside
-EF migration history. AddPhotoPayloads adds one private bytea payload per uploaded photo, with a cascading foreign key to Photos. Existing metadata needs no backfill. Auth user IDs are logical values: no
+EF migration history. AddPhotoPayloads adds one private bytea payload per uploaded photo, with a cascading foreign key to Photos. Existing metadata needs no backfill.
+AddListingMatchingAvailability adds `Listings.MatchingAvailability` (integer, default Available)
+and derives it in SQL from existing decisions: listings in an Accepted decision become Reserved and
+both listings of a Confirmed decision become Consumed. Its rollback drops the column. Auth user IDs are logical values: no
 Users table or cross-service foreign key is created.
+
+`AddSuggestionDismissals` stores owner reviews keyed by the ordered listing pair and their
+original photo IDs. It records the source and candidate photo revisions shown at dismissal.
+The records stay independent of match decisions and recoveries.
 
 - ListingCategory uses `(ListingId, CategoryId)` as its composite key.
 - Photo.ListingId, Recovery.MatchDecisionId and CredibilityEntry.RecoveryId are unique.
@@ -24,10 +31,14 @@ Users table or cross-service foreign key is created.
   `timestamp with time zone` and require UTC values. Traits use PostgreSQL `text[]`.
 - Private setters and List backing fields allow materialization and read-only public views.
 - Lookup indexes cover author, listing state/type, category name and award beneficiary.
-- Aggregate DomainEvents are ignored as EF columns. The shared OutboxDbContext maps selected
-  notifications through ListingsOutboxEventMapper and saves their rows atomically with
-  business changes; events are cleared after commit. DbContext owns mapping, while shared
-  components coordinate transactions and event cleanup.
+- Aggregate DomainEvents are ignored as EF columns. The shared OutboxDbContext maps them
+  through ListingsOutboxEventMapper and saves their rows atomically with business changes;
+  events are cleared after commit. DbContext owns mapping, while shared components coordinate
+  transactions and event cleanup. Each `ListingChanged` becomes a version-1
+  `listings.listing.search-snapshot` row through `ListingSearchSnapshots`.
+- `Listing.Photo`, `Listing.Categories` and `ListingCategory.Category` are auto-included, so
+  every query that loads a Listing, including through decision Includes, loads the whole
+  aggregate and its snapshots carry the real photo and category keys.
 
 The lifecycle store checks accepted reservations and confirmed recoveries. The transaction behavior saves decisions, listing sequences, recoveries, awards and their Outbox messages together. The [worker](../SmartLost.ListingsService.Worker/README.md)
 supports read-only inspection and opt-in RabbitMQ delivery with broker acknowledgement. Public reads use AsNoTracking projections to DTOs;
@@ -175,4 +186,9 @@ connection or Matching consumer. Inspect mode retains its independent no-write r
 
 DraftAnalysisStore queues one Outbox message per operation and revision using a deterministic key and INSERT ON CONFLICT. MatchingAnalysisReader reads the authenticated Matching status endpoint using the shared service credential.
 
-ListingLifecycleStore loads owned drafts, tracks both roots of a manual match, and checks accepted or confirmed decisions before reserving a pair. ListingsUnitOfWork maps conflicting saves to HTTP-facing conflict results. The existing schema stores these changes, recoveries, awards and Outbox rows.
+ListingLifecycleStore loads owned drafts, tracks both roots of a manual match, and checks accepted or confirmed decisions before reserving a pair. ListingsUnitOfWork maps conflicting saves to HTTP-facing conflict results.
+
+`AddListingsSnapshotBackfill(configuration)` registers the finite Backfill worker mode:
+`ListingSnapshotBackfill` stages the current snapshot of every published listing with
+deterministic message IDs and `ON CONFLICT DO NOTHING`, and `ListingSnapshotBackfillService`
+runs it once, then stops the host. See the [worker runbook](../SmartLost.ListingsService.Worker/README.md#snapshot-backfill).

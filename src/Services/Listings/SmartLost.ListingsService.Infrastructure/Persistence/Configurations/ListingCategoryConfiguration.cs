@@ -12,5 +12,6 @@ public sealed class ListingCategoryConfiguration : IEntityTypeConfiguration<List
         builder.HasKey(assignment => new { assignment.ListingId, assignment.CategoryId });
         builder.HasOne(assignment => assignment.Category).WithMany()
             .HasForeignKey(assignment => assignment.CategoryId).OnDelete(DeleteBehavior.Restrict);
+        builder.Navigation(assignment => assignment.Category).AutoInclude();
     }
 }

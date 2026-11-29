@@ -132,11 +132,12 @@ public sealed class DomainEfCompatibilityTests
             .UseNpgsql("Host=localhost;Database=domain_schema_only;Username=probe").Options;
         using ListingsDbContext context = new(options);
         string sql = context.Database.GenerateCreateScript();
-        Assert.Equal(9, context.Model.GetEntityTypes().Count());
+        Assert.Equal(10, context.Model.GetEntityTypes().Count());
         Assert.Contains("CREATE TABLE \"OutboxMessages\"", sql, StringComparison.Ordinal);
         Assert.Contains("CREATE TABLE \"MatchDecisions\"", sql, StringComparison.Ordinal);
         Assert.Contains("CREATE TABLE \"Recoveries\"", sql, StringComparison.Ordinal);
         Assert.Contains("CREATE TABLE \"CredibilityEntries\"", sql, StringComparison.Ordinal);
+        Assert.Contains("CREATE TABLE \"SuggestionDismissals\"", sql, StringComparison.Ordinal);
         Assert.Contains("\"OccurredOn\" date", sql, StringComparison.Ordinal);
         Assert.Contains("\"PublishedAt\" timestamp with time zone", sql, StringComparison.Ordinal);
         Assert.DoesNotContain("DomainEvents", sql, StringComparison.Ordinal);

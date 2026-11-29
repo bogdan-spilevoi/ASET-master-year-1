@@ -26,15 +26,17 @@ public sealed class OutboxProcessor<TContext>(
 
         OutboxOptions settings = options.Value;
         DateTimeOffset now = timeProvider.GetUtcNow();
+        string[] types = [.. (settings.MessageTypes ?? []).Select(type => type.Trim()).Distinct(StringComparer.Ordinal)];
+        bool useReturning = context.Database.ProviderName == "Npgsql.EntityFrameworkCore.PostgreSQL";
         // A process may die on its final attempt. Expired claims must not strand those rows.
-        await Pending(now, settings.MessageTypes).Where(message => message.AttemptCount >= settings.MaximumAttempts)
+        await Pending(now, types).Where(message => message.AttemptCount >= settings.MaximumAttempts)
             .ExecuteUpdateAsync(setters => setters
                 .SetProperty(message => message.DeadLetteredAt, now)
                 .SetProperty(message => message.LastError, "outbox.attempt_limit_reached")
                 .SetProperty(message => message.LeaseId, (Guid?)null)
                 .SetProperty(message => message.LeaseExpiresAt, (DateTimeOffset?)null), cancellationToken);
 
-        Guid[] candidates = await Pending(now, settings.MessageTypes)
+        Guid[] candidates = await Pending(now, types)
             .Where(message => message.AttemptCount < settings.MaximumAttempts &&
                 (message.NextAttemptAt == null || message.NextAttemptAt <= now))
             .OrderBy(message => message.OccurredOn).ThenBy(message => message.Id)
@@ -47,19 +49,14 @@ public sealed class OutboxProcessor<TContext>(
             now = timeProvider.GetUtcNow();
             var leaseId = Guid.NewGuid();
             DateTimeOffset expiresAt = now.Add(settings.LeaseDuration);
-            int claimed = await Pending(now, settings.MessageTypes)
-                .Where(message => message.Id == id && message.AttemptCount < settings.MaximumAttempts &&
-                    (message.NextAttemptAt == null || message.NextAttemptAt <= now))
-                .ExecuteUpdateAsync(setters => setters
-                    .SetProperty(message => message.LeaseId, leaseId)
-                    .SetProperty(message => message.LeaseExpiresAt, expiresAt)
-                    .SetProperty(message => message.AttemptCount, message => message.AttemptCount + 1), cancellationToken);
-            if (claimed == 0)
+            OutboxMessage? message = useReturning
+                ? await ClaimPostgreSqlAsync(id, leaseId, now, expiresAt, settings.MaximumAttempts, types, cancellationToken)
+                : await ClaimPortableAsync(id, leaseId, now, expiresAt, settings.MaximumAttempts, types, cancellationToken);
+            if (message is null)
             {
                 continue;
             }
 
-            OutboxMessage message = await Owned(id, leaseId).AsNoTracking().SingleAsync(cancellationToken);
             try
             {
                 using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -98,17 +95,41 @@ public sealed class OutboxProcessor<TContext>(
         return delivered;
     }
 
-    private IQueryable<OutboxMessage> Pending(DateTimeOffset now, string[]? messageTypes)
+    private async Task<OutboxMessage?> ClaimPostgreSqlAsync(Guid id, Guid leaseId, DateTimeOffset now,
+        DateTimeOffset expiresAt, int maximumAttempts, string[] types, CancellationToken cancellationToken)
+    {
+        // Claim only the message about to be sent. The statement commits before broker I/O.
+        List<OutboxMessage> claimed = await context.Set<OutboxMessage>().FromSqlInterpolated($"""
+            UPDATE "OutboxMessages"
+            SET "LeaseId" = {leaseId}, "LeaseExpiresAt" = {expiresAt}, "AttemptCount" = "AttemptCount" + 1
+            WHERE "Id" = {id} AND "ProcessedOn" IS NULL AND "DeadLetteredAt" IS NULL
+                AND ("LeaseExpiresAt" IS NULL OR "LeaseExpiresAt" <= {now})
+                AND ("NextAttemptAt" IS NULL OR "NextAttemptAt" <= {now})
+                AND "AttemptCount" < {maximumAttempts}
+                AND ({types.Length == 0} OR "Type" = ANY({types}))
+            RETURNING *
+            """).AsNoTracking().ToListAsync(cancellationToken);
+        return claimed.SingleOrDefault();
+    }
+
+    private async Task<OutboxMessage?> ClaimPortableAsync(Guid id, Guid leaseId, DateTimeOffset now,
+        DateTimeOffset expiresAt, int maximumAttempts, string[] types, CancellationToken cancellationToken)
+    {
+        int claimed = await Pending(now, types)
+            .Where(message => message.Id == id && message.AttemptCount < maximumAttempts &&
+                (message.NextAttemptAt == null || message.NextAttemptAt <= now))
+            .ExecuteUpdateAsync(setters => setters
+                .SetProperty(message => message.LeaseId, leaseId)
+                .SetProperty(message => message.LeaseExpiresAt, expiresAt)
+                .SetProperty(message => message.AttemptCount, message => message.AttemptCount + 1), cancellationToken);
+        return claimed == 0 ? null : await Owned(id, leaseId).AsNoTracking().SingleAsync(cancellationToken);
+    }
+
+    private IQueryable<OutboxMessage> Pending(DateTimeOffset now, string[] types)
     {
         IQueryable<OutboxMessage> query = context.Set<OutboxMessage>().Where(message => message.ProcessedOn == null &&
             message.DeadLetteredAt == null && (message.LeaseExpiresAt == null || message.LeaseExpiresAt <= now));
-        if (messageTypes is { Length: > 0 })
-        {
-            string[] allowedTypes = [.. messageTypes.Select(type => type.Trim()).Distinct(StringComparer.Ordinal)];
-            query = query.Where(message => allowedTypes.Contains(message.Type));
-        }
-
-        return query;
+        return types.Length == 0 ? query : query.Where(message => types.Contains(message.Type));
     }
 
     private IQueryable<OutboxMessage> Owned(Guid id, Guid leaseId)

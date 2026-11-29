@@ -1,19 +1,38 @@
 using System.Diagnostics;
+using System.Threading.RateLimiting;
 using SkiaSharp;
 
 namespace SmartLost.Ai.Api;
 
 internal sealed class ModelRunner(IConfiguration configuration, IHostEnvironment environment,
-    IHostApplicationLifetime lifetime, ILogger<ModelRunner> logger)
+    IHostApplicationLifetime lifetime, ILogger<ModelRunner> logger) : IDisposable
 {
-    private readonly SemaphoreSlim _slot = new(1, 1);
-    public string DinoPath => Resolve("Dino", "DINOv3-ViTL16-ONNX", "DinoVision");
-    public string QwenPath => Resolve("Qwen", "Qwen3-VL-4B-Instruct-ONNX", "QwenVision");
+    private readonly ConcurrencyLimiter _dinoSlots = CreateLimiter(permitLimit: 2, queueLimit: 16);
+    private readonly ConcurrencyLimiter _qwenSlots = CreateLimiter(permitLimit: 1, queueLimit: 0);
+
+    public Task<IResult> RunDinoAsync(HttpContext context) =>
+        RunAsync(context, Resolve("Dino", "DINOv3-ViTL16-ONNX", "DinoVision"), _dinoSlots);
+
+    public Task<IResult> RunQwenAsync(HttpContext context, string? localizationHint = null) =>
+        RunAsync(context, Resolve("Qwen", "Qwen3-VL-4B-Instruct-ONNX", "QwenVision"), _qwenSlots, localizationHint);
+
+    public void Dispose()
+    {
+        _dinoSlots.Dispose();
+        _qwenSlots.Dispose();
+    }
+
+    private static ConcurrencyLimiter CreateLimiter(int permitLimit, int queueLimit) => new(new ConcurrencyLimiterOptions
+    {
+        PermitLimit = permitLimit,
+        QueueLimit = queueLimit,
+        QueueProcessingOrder = QueueProcessingOrder.OldestFirst
+    });
 
     private static string DefaultPath(string project, string assembly) =>
         $"../{project}/bin/Release/net10.0/{assembly}.dll";
 
-    public async Task<IResult> RunAsync(HttpContext context, string assembly)
+    private async Task<IResult> RunAsync(HttpContext context, string assembly, ConcurrencyLimiter slots, string? localizationHint = null)
     {
         string? extension = context.Request.ContentType?.ToLowerInvariant() switch
         {
@@ -25,15 +44,21 @@ internal sealed class ModelRunner(IConfiguration configuration, IHostEnvironment
         {
             return Results.StatusCode(StatusCodes.Status415UnsupportedMediaType);
         }
-        if (!await _slot.WaitAsync(0, context.RequestAborted))
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted, lifetime.ApplicationStopping);
+        deadline.CancelAfter(TimeSpan.FromMinutes(3));
+        using RateLimitLease? lease = await WaitForSlotAsync(slots, deadline.Token);
+        if (lifetime.ApplicationStopping.IsCancellationRequested)
+        {
+            return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+        }
+        context.RequestAborted.ThrowIfCancellationRequested();
+        if (lease?.IsAcquired != true)
         {
             context.Response.Headers.RetryAfter = "10";
             return Results.StatusCode(StatusCodes.Status429TooManyRequests);
         }
 
         string temporary = Path.Combine(Path.GetTempPath(), $"{Guid.NewGuid():N}{extension}");
-        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted, lifetime.ApplicationStopping);
-        deadline.CancelAfter(TimeSpan.FromMinutes(3));
         try
         {
             await using (var file = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
@@ -55,6 +80,12 @@ internal sealed class ModelRunner(IConfiguration configuration, IHostEnvironment
             var start = new ProcessStartInfo("dotnet") { UseShellExecute = false, RedirectStandardOutput = true };
             start.ArgumentList.Add(assembly);
             start.ArgumentList.Add(temporary);
+            if (localizationHint is not null)
+            {
+                start.ArgumentList.Add("--localize");
+                start.ArgumentList.Add(localizationHint);
+            }
+            deadline.Token.ThrowIfCancellationRequested();
             using var process = Process.Start(start) ?? throw new InvalidOperationException("Cannot start inference.");
             try
             {
@@ -83,8 +114,21 @@ internal sealed class ModelRunner(IConfiguration configuration, IHostEnvironment
         }
         finally
         {
-            try { File.Delete(temporary); }
-            finally { _slot.Release(); }
+            File.Delete(temporary);
+        }
+    }
+
+    private static async ValueTask<RateLimitLease?> WaitForSlotAsync(ConcurrencyLimiter slots, CancellationToken cancellationToken)
+    {
+        using var wait = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        wait.CancelAfter(TimeSpan.FromSeconds(30));
+        try
+        {
+            return await slots.AcquireAsync(1, wait.Token);
+        }
+        catch (OperationCanceledException) when (wait.IsCancellationRequested)
+        {
+            return null;
         }
     }
 

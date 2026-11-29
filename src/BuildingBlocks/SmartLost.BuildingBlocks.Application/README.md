@@ -70,3 +70,10 @@ mutation commands. See [Auth transaction and Outbox lifecycle](../../../docs/AUT
 `Emails/EmailMessage` and `Emails/IEmailSender` provide a transport-neutral email
 abstraction for application services without SMTP or MailKit dependencies. Auth consumes
 this contract for registration confirmation emails.
+
+## Rate limiting
+
+`IRateLimiter.AcquireAsync(policy, subject, cancellationToken)` consumes one token from
+a named policy using a stable GUID subject. The decision reports `Allowed`, `Limited`, or
+`Unavailable`, and a retry delay for the latter two. A worker can use the same contract
+to defer operations independently of HTTP.

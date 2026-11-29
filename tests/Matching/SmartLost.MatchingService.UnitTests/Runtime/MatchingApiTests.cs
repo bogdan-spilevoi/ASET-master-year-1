@@ -10,11 +10,14 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
+using NSubstitute;
 using SmartLost.Contracts.Listings;
 using SmartLost.MatchingService.Api.Diagnostics;
 using SmartLost.MatchingService.Application.Contracts;
+using SmartLost.MatchingService.Application.Interfaces;
 using SmartLost.MatchingService.Domain.Entities;
 using SmartLost.MatchingService.Domain.Suggestions;
+using SmartLost.MatchingService.Domain.ValueObjects;
 using SmartLost.MatchingService.Infrastructure.Demo;
 using SmartLost.MatchingService.Infrastructure.Persistence;
 using Xunit;
@@ -282,6 +285,10 @@ public sealed class MatchingApiFactory(string environment = "Development", IDict
             services.RemoveAll<DbContextOptions>();
             services.RemoveAll<IDbContextOptionsConfiguration<MatchingDbContext>>();
             services.AddDbContext<MatchingDbContext>(options => options.UseInMemoryDatabase(_database));
+            IEmbeddingTargetLock targetLock = Substitute.For<IEmbeddingTargetLock>();
+            targetLock.TryAcquireAsync(Arg.Any<Guid>(), Arg.Any<PhotoReference>(), Arg.Any<EmbeddingVersion>(),
+                Arg.Any<CancellationToken>()).Returns(Substitute.For<IAsyncDisposable>());
+            services.AddSingleton(targetLock);
         });
     }
 }

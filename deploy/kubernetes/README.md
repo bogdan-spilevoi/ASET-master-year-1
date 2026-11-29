@@ -2,7 +2,8 @@
 
 The Kind overlay runs three replicas each for the Auth and Listings APIs, two for Matching, and one PostgreSQL StatefulSet per
 service. Auth runs separate email and identity workers and uses Mailpit for SMTP. Auth
-and Listings publish Outbox events to the shared RabbitMQ broker. Listings and Matching
+and Listings publish Outbox events to the shared RabbitMQ broker; Matching consumes draft-analysis
+requests and listing search snapshots from its own queues. Listings and Matching
 share a Redis query cache. Each database and the broker have a separate 1 GiB PVC.
 Explicit migration Jobs prepare the databases before API rollout.
 
@@ -171,8 +172,9 @@ alone cannot add host mappings. Preserve any existing databases first using
 ## Images
 
 Build all custom images and load them into the local cluster; a host Docker image alone is
-not sufficient for Kind's container runtime (`axllent/mailpit:v1.34.0` and `postgres:16-alpine`
-are pulled upstream by Kind on `IfNotPresent` when not already cached):
+not sufficient for Kind's container runtime (`axllent/mailpit:v1.34.0`, `postgres:16-alpine`
+and Matching's digest-pinned `pgvector/pgvector:0.8.7-pg16-trixie` are pulled upstream by Kind
+on `IfNotPresent` when not already cached):
 
 ```sh
 docker build --provenance=false --file src/Services/Auth/SmartLost.AuthService.Api/Dockerfile --tag smartlost-auth-api:local .
@@ -332,15 +334,30 @@ due rows, publishes persistent mandatory messages and sets `ProcessedOn` only af
 broker confirm. Failures retry with backoff, then dead-letter **in PostgreSQL**; there
 is no automatic replay. Broker acceptance does not mean consumer processing.
 
-Topology is declared on the first due message: durable topic exchange `smartlost.events`,
-durable classic queue `smartlost.listings.notifications`, binding `listings.*`. No
-consumer is implemented. A Running worker alone does not prove delivery; inspect logs
-and Outbox/queue state. Inspect remains the default for local host runs and never changes
+Topology is declared on the first due message: durable topic exchange `smartlost.events` and
+durable classic queues `smartlost.listings.notifications` (binding `listings.*`, no consumer),
+`smartlost.matching.draft-analysis` and `smartlost.matching.listing-snapshots` (binding
+`listings.listing.search-snapshot`, consumed by the Matching API pods). A Running worker alone
+does not prove delivery; inspect logs and Outbox/queue state. Inspect remains the default for local host runs and never changes
 delivery fields. See the [worker documentation](../../src/Services/Listings/SmartLost.ListingsService.Worker/README.md).
 
 ```sh
 kubectl -n smartlost logs deployment/listings-outbox-worker --tail=50
 kubectl -n smartlost exec rabbitmq-0 -- rabbitmqctl list_queues -p smartlost name messages_ready messages_unacknowledged
+```
+
+The owner suggestions feed requires the `AddSuggestionDismissals` migration from
+`./k8s.sh migrate listings`. It uses the existing private Matching service address and
+shared Listings photo-access Secret.
+
+After the same migration command applies AddListingMatchingAvailability, stage the search
+snapshots of listings published before this contract once (rerunning is safe; it stages only
+listings whose sequence changed). The command starts a second, finite process in the worker
+container, sharing its 256 MiB limit:
+
+```sh
+kubectl -n smartlost exec deployment/listings-outbox-worker -- dotnet SmartLost.ListingsService.Worker.dll --Worker:Mode Backfill
+kubectl -n smartlost logs deployment/matching-service --tail=50 | grep "snapshot at change sequence"
 ```
 
 Apply AddListingsOutbox before starting the updated seed/worker. The migration does not
@@ -402,12 +419,25 @@ automatic cache invalidation.
 
 ## Matching API and PostgreSQL
 
+The Matching migration bundle includes `AddPublicationEmbeddingWork`. The existing
+snapshot consumer flag also enables the publication embedding worker. The worker
+uses the configured private Listings photo endpoint and embedding adapter.
+
 Matching reuses the `smartlost-local` cluster and `smartlost` namespace. It adds two
 `matching-service` API pods (container port 8080) behind an internal ClusterIP Service on
 port 80, and its own `matching-db` PostgreSQL 16 StatefulSet with PVC
-`database-data-matching-db-0`. PostgreSQL is reachable only inside the namespace at
+`database-data-matching-db-0`. The database image is
+`pgvector/pgvector:0.8.7-pg16-trixie@sha256:c28c0b70…` (PostgreSQL 16.16, pgvector 0.8.7),
+the same pin as Compose; Auth and Listings keep `postgres:16-alpine`. The `EnablePgvector`
+migration in the `matching-migrate` Job creates the `vector` extension and rebuilds the
+Matching indexes. An existing PVC created by the former Alpine image is reused: the
+StatefulSet keeps UID/GID 70, which the Debian image runs through `nss_wrapper`, and the
+index rebuild corrects the musl-to-glibc collation change before the API rolls out. PostgreSQL is reachable only inside the namespace at
 `matching-db:5432`; it has no NodePort, host mapping or port-forward command. Only
-Matching uses this database. Matching does not call Listings or RabbitMQ.
+Matching uses this database. Matching reads private photos from Listings over HTTP and consumes
+its RabbitMQ queues; it never reads the Listings database. With
+`ListingSnapshots:ConsumerEnabled=true` in `matching-settings`, every API pod polls
+`smartlost.matching.listing-snapshots` and applies only newer change sequences.
 
 The ConfigMap `matching-settings` mounts non-secret JSON (mock slow delay, profiling
 thresholds, logging) at `/app/appsettings.json`. The ConfigMap `matching-environment`
@@ -468,7 +498,7 @@ outage never restarts the API. Readiness calls `GET /health/ready`, which opens 
 connection and compares EF migration history with the checked-in migrations. It returns
 503 until the schema is current and never writes, migrates or seeds. The database probes
 use `pg_isready`. The API runs as the Dockerfile's non-root `appuser` (UID/GID 1001) and
-the database as UID/GID 70; both use read-only root filesystems, drop all capabilities
+the database as UID/GID 70 (the Alpine `postgres` IDs, kept for existing PVCs); both use read-only root filesystems, drop all capabilities
 and disable service-account token mounts.
 
 Swagger and the test endpoints use a temporary localhost port-forward, so existing Kind
