@@ -30,11 +30,12 @@ domain and Outbox with a separate database.
     `AddDraftPhotoAnalyses` and stores a DINOv3 embedding plus a second model version with
     case-differing text. After a clean stop, the pinned pgvector image opens the same volume.
     Before the upgrade, amcheck reports `XX002` index corruption on
-    `IX_ImageEmbeddings_PhotoId_ModelVersion_PreprocessingVersion`. After `MigrateAsync`,
-    the pending migrations apply, every B-tree index passes `bt_index_check`, and
-    `ImageEmbeddingRepository` returns the original vector unchanged. Its cosine distance to
-    `[0.8, 0.6, …]` is 0.04 and the other model version is excluded. The volume is deleted
-    afterward.
+    `IX_ImageEmbeddings_PhotoId_ModelVersion_PreprocessingVersion`. The test checks
+    that `EnablePgvector` is pending before the upgrade and that the applied history
+    matches all migrations registered by EF after `MigrateAsync`. Every B-tree index
+    passes `bt_index_check`, and `ImageEmbeddingRepository` returns the original
+    vector. Its cosine distance to `[0.8, 0.6, …]` is 0.04 and the other model version
+    is excluded. The volume is deleted afterward.
   - **Pinned images.** `docker-compose.yml` and the Matching Kubernetes StatefulSet use the
     tested image reference.
 - `ListingSnapshotConsumerTests` share one pgvector database and one `rabbitmq:4.4.0-management`

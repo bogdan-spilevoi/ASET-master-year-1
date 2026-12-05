@@ -428,6 +428,10 @@ pair rejections to each ranked batch.
 
 ## Review notes
 
+- 2026-12-05: The pgvector integration test compares the upgraded volume's migration
+  history with the migrations registered by EF. This changes a test assertion only.
+  The database schema diagram still describes the migration call and index rebuild.
+
 - 2026-12-03: Compose publishes the Matching API as `127.0.0.1:8081:8080` and
   PostgreSQL as `127.0.0.1:5434:5432`. Listings still reaches
   `matching-service:8080`, and Matching uses `matching-db:5432` inside the Compose

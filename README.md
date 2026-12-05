@@ -721,8 +721,9 @@ without re-uploading photos or rerunning inference. The migration also rebuilds 
 indexes, because text indexes written by the former Alpine (musl) image are misordered under
 the Debian (glibc) image. `CREATE EXTENSION vector` needs a superuser; the local Compose and
 Kubernetes `matchingservice` user is one. Only Matching's database has pgvector. Listing IDs
-are logical references; there are no foreign keys to Listings or Auth. Apply the migrations
-explicitly after starting `matching-db` and before starting the API:
+are logical references; there are no foreign keys to Listings or Auth. The reused-volume test
+verifies that the applied migration history matches the migrations registered by EF.
+Apply the migrations explicitly after starting `matching-db` and before starting the API:
 
 ```sh
 dotnet ef database update --project src/Services/Matching/SmartLost.MatchingService.Infrastructure --startup-project src/Services/Matching/SmartLost.MatchingService.Infrastructure --context MatchingDbContext
