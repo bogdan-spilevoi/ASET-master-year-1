@@ -385,9 +385,8 @@ Matching migrations before starting `matching-service` (see [Database and migrat
 Listings uses its own [API Dockerfile](src/Services/Listings/SmartLost.ListingsService.Api/Dockerfile)
 and the same root Compose file. There is no separate Listings Compose stack.
 The API image uses locked restore and excludes local settings from its build context.
-All application runtime images run `apt-get upgrade`, so they include Ubuntu security fixes that are
-newer than the base image. The CI Trivy image gate fails on HIGH/CRITICAL findings
-that already have a fix.
+The .NET runtime images run `apt-get upgrade` to apply Ubuntu security fixes published
+after the pinned base image. The CI Trivy image gate fails on HIGH/CRITICAL findings.
 The standalone `AIModels/` folder is also excluded from the AuthService image build context.
 Compose mounts the ignored Docker settings file read-only at runtime.
 
@@ -556,7 +555,7 @@ it is off by default, Development-only and never applies migrations. See the
 
 ### Local Kubernetes for Auth, Listings and Matching
 
-The [web Dockerfile](frontend/Dockerfile) builds Angular with Node and serves it with Nginx. The `smartlost-web` ClusterIP Service is accessible at [localhost:4200](http://localhost:4200) while the web port-forward runs.
+The [web Dockerfile](frontend/Dockerfile) builds Angular with Node and serves it with Nginx. Its Alpine runtime applies package updates with `apk upgrade --no-cache`. The `smartlost-web` ClusterIP Service is accessible at [localhost:4200](http://localhost:4200) while the web port-forward runs.
 
 Use the [local helper](k8s.sh) to avoid repeating Docker/Kind/kubectl commands. For first
 setup, run `./k8s.sh config` and edit the ignored credential files under

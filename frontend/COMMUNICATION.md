@@ -58,3 +58,5 @@ flowchart LR
 Nginx also routes the public Listings decision API. Matching and private photo routes remain internal. Each backend owns persistence and validation. Upstream HTTP errors reach Angular with their status, and the UI shows failures to the user. An unrecognized API route returns 404. Client-side page links resolve to the Angular entry point.
 
 Public profile layout review: the badge and card layout use the existing public author, listing and thumbnail requests.
+
+Runtime image review (2026-12-05). The Docker build updates the installed Alpine packages before copying the Angular bundle and Nginx configuration. Nginx serves the same assets and proxies the Auth and Listings routes shown above.

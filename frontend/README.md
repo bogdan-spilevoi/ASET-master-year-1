@@ -45,7 +45,7 @@ npm ci
 npm start
 ```
 
-`npm run build` creates the production bundle in `dist/smartlost-web/browser/`. The [Dockerfile](Dockerfile) runs the same build from the lockfile and copies the compiled assets into Nginx. Use `frontend/` as its Docker build context.
+`npm run build` creates the production bundle in `dist/smartlost-web/browser/`. The [Dockerfile](Dockerfile) builds it from the lockfile, updates the Alpine packages in the pinned Nginx base and copies in the compiled assets. Use `frontend/` as its Docker build context. CI scans the resulting image with Trivy for HIGH and CRITICAL findings.
 
 ## Source layout
 
