@@ -1,7 +1,7 @@
 using System.Text;
 using SmartLost.MatchingService.Application.Exceptions;
 
-namespace SmartLost.MatchingService.Infrastructure.Mock;
+namespace SmartLost.MatchingService.Tests.Support;
 
 /// <summary>
 /// Text stand-in for photo bytes, e.g. <c>black-backpack</c>. Prefixes <c>slow:</c>, <c>timeout:</c> and

@@ -32,7 +32,7 @@ spec:
           ports:
             - name: http
               containerPort: 8080
-          # Environment name and mock opt-in come from matching-environment (patched locally).
+          # The environment name comes from matching-environment (patched locally).
           envFrom:
             - configMapRef:
                 name: matching-environment
@@ -54,12 +54,16 @@ spec:
                   key: api-key
             - name: ListingsPhotos__BaseUrl
               value: http://listings-photos
+            - name: AiRuntime__BaseUrl
+              valueFrom:
+                secretKeyRef:
+                  name: matching-ai-runtime
+                  key: base-url
             - name: AiRuntime__ApiKey
               valueFrom:
                 secretKeyRef:
                   name: matching-ai-runtime
                   key: api-key
-                  optional: true
             - name: ASPNETCORE_URLS
               value: http://+:8080
             - name: ConnectionStrings__MatchingDatabase

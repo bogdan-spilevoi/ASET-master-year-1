@@ -36,4 +36,7 @@ Matching. Ranked hits carry candidate listing and photo revisions and cosine sim
 owner-facing Listings feed uses these revisions to check the authoritative listing and photo
 before displaying each hit.
 
+[VisualSuggestionLimits](VisualSuggestionLimits.cs) defines shared candidate batch limits
+and the 30-calendar-day Found-before-Lost tolerance used by the Listings feed and Matching defaults.
+
 Publication snapshots include optional latitude and longitude. Older payloads may omit both fields.

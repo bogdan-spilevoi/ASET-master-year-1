@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 using SmartLost.BuildingBlocks.AspNetCore;
 using SmartLost.MatchingService.Api.Diagnostics;
 using SmartLost.MatchingService.Application;
+using SmartLost.MatchingService.Application.Interfaces;
 using SmartLost.MatchingService.Application.Profiling;
 using SmartLost.MatchingService.Application.Services;
 using SmartLost.MatchingService.Domain.ValueObjects;
@@ -49,6 +50,11 @@ if (builder.Environment.IsDevelopment())
 }
 
 WebApplication app = builder.Build();
+// Resolving the adapter validates the shared inference HTTP configuration before accepting work.
+using (IServiceScope inferenceScope = app.Services.CreateScope())
+{
+    _ = inferenceScope.ServiceProvider.GetRequiredService<IImageEmbeddingGenerator>();
+}
 app.UseExceptionHandler();
 
 if (app.Environment.IsDevelopment())

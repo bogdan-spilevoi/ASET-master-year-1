@@ -19,7 +19,7 @@
   </ItemGroup>
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
-    <EmbeddedResource Include="TextMatching/TextSuggestionSearch.sql" LogicalName="TextSuggestionSearch.sql" />
+    <EmbeddedResource Include="TextMatching/*.sql" LogicalName="%(Filename)%(Extension)" />
   </ItemGroup>
   <ItemGroup>
     <!-- Local API settings are available to design-time EF commands without being published. -->

@@ -6,9 +6,13 @@ import { SessionService } from './session.service';
 
 export const authGuard: CanActivateFn = (_route, state) => {
   const session = inject(SessionService);
+  const refresh = inject(TokenRefreshService);
   const returnTo = state.url.split('?')[0];
-  if (!session.user()) return inject(Router).createUrlTree(['/login'], { queryParams: { returnTo } });
-  return inject(TokenRefreshService).accessToken(undefined, returnTo).pipe(
+  if (!session.user()) {
+    const router = inject(Router);
+    return refresh.restore().pipe(map(() => session.user() ? true : router.createUrlTree(['/login'], { queryParams: { returnTo } })));
+  }
+  return refresh.ensureSession(undefined, returnTo).pipe(
     map(() => true),
     // On a temporary outage the protected page can display its request error and offer retry.
     catchError(() => of(!!session.user()))

@@ -12,7 +12,15 @@ token; submitting its button calls `POST /api/auth/confirm-email`. A separate wo
 
 The confirmation form uses the SmartLost wordmark, form card and status colours on both desktop and mobile.
 
+Docker Compose publishes the Auth API and PostgreSQL on host loopback only at
+`127.0.0.1:8080` and `127.0.0.1:5432` respectively. Compose services connect to
+PostgreSQL at `auth-db:5432`.
+
 The private profile reads the current email confirmation flag from Auth storage. The public author lookup at `GET /api/auth/authors/{id}` exposes only the username and confirmation flag. An unknown ID returns 404. The private profile can request another confirmation link via `POST /api/auth/me/verification-email`. Auth returns 204 for verified accounts, recently queued emails and successful requests. The email worker uses the same outbox delivery as registration. In local Kubernetes, keep `./k8s.sh ui web` running so recipients can open the confirmation page on port 4200.
+
+Angular signs in and renews through the same-origin browser session flow. Auth sends access
+and refresh tokens in `HttpOnly` cookies and returns metadata for startup restoration.
+API clients use the JSON token and bearer contracts. [Browser sessions](../../../docs/AUTHSERVICE.md#browser-sessions)
 
 The API registers the shared Profiling → ExceptionToResult → Authorization → Validation
 → Caching → Transaction pipeline. Only attributed requests enforce Application authorization; no Auth

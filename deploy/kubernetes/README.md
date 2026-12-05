@@ -16,12 +16,12 @@ Use the executable [root helper](../../k8s.sh) from the repository root (Bash on
 ```sh
 ./k8s.sh help
 ./k8s.sh config                  # First setup: create ignored files, then edit their placeholders
-./k8s.sh up                      # Create/reuse Kind, build/load all images, infra, migrations, rollout
+./k8s.sh up                      # Validate AI settings, then create/reuse Kind and deploy all services
 ./k8s.sh deploy web              # Rebuild and deploy the web client only
 ./k8s.sh ui web                  # Forward localhost:4200 to the web Service
 ./k8s.sh deploy auth             # Rebuild/load Auth API/worker/bundle, migrate auth-db, start Mailpit and ensure the shared broker is running
 ./k8s.sh deploy listings         # Rebuild/load Listings API/worker/bundle, load, migrate, rollout
-./k8s.sh deploy matching         # Update Matching API and migration bundle with the shared Redis cache
+./k8s.sh deploy matching         # Validate AI settings and update Matching, its database schema and Redis
 ./k8s.sh deploy mailpit          # Apply/restart Mailpit Deployment in smartlost
 ./k8s.sh deploy rabbitmq         # Rebuild/load broker image and restart its StatefulSet
 ./k8s.sh migrate auth            # Rebuild/load Auth bundle and execute auth-migrate Job (or: listings / all)
@@ -49,9 +49,8 @@ These separate commands do exactly their named step: build does not load, load d
 restart, and restart does not build or migrate. Use `deploy auth`, `deploy listings` or `deploy matching`
 for a complete service update. `deploy` with no argument defaults to `all`, which
 rebuilds/restarts all workloads including Mailpit and RabbitMQ; `up` additionally creates
-the cluster if missing. First installation requires `up` (or building/loading the needed
-service images). To resume after `stop`, use `up`; `restart` does not scale stopped
-workloads back up.
+the cluster if missing. Before the first `up`, fill in the ignored credentials and
+[Matching AI settings](#matching-ai-configuration). To resume after `stop`, use `up`.
 
 To **generate** a migration locally after changing entities/EF mappings:
 
@@ -91,11 +90,27 @@ history rows were preserved. Fresh-cluster bootstrap, stop and error paths were 
 with stubs rather than by destroying/stopping the working installation. No .NET source
 or GitHub workflow was changed by adding this helper; .NET suites were not rerun for it.
 
+### Automatic Kind image cleanup
+
+After a successful `./k8s.sh up` or `./k8s.sh deploy`, the helper checks the image store
+of the local Kind control-plane node. It removes unused, untagged and unpinned images
+whose only recorded references are dated Kind imports from before yesterday (UTC).
+Images from today or yesterday and images with unknown import dates are kept.
+
+The helper preserves every tag, including `:local`, and checks image references from
+Kubernetes workloads, Pods and existing runtime containers. Cleanup is limited to the
+Kind node image store. Containers, volumes and the host Docker image and build cache
+are preserved.
+
+Cleanup uses the host's Python 3 standard library. Image loading and cleanup share a
+local lock. If cleanup is unavailable or cannot verify the inventory, the helper
+prints a warning and reports the rollout as successful.
+
 ## Files and ownership
 
 | File/directory | Responsibility |
 | --- | --- |
-| [../../k8s.sh](../../k8s.sh) | Local build/load/migration/rollout and diagnostic shortcuts; no cloud/CI orchestration or volume deletion. |
+| [../../k8s.sh](../../k8s.sh) | Local build, image load, migrations, rollout, Kind image cleanup and diagnostics. |
 | [local/kind.yaml](local/kind.yaml) | One-node local Kind cluster; publishes `127.0.0.1:5080` (`30080`) for Auth and `127.0.0.1:5082` (`30081`) for Listings. |
 | [base/kustomization.yaml](base/kustomization.yaml) | Namespace and currently implemented modules (`auth`, `mailpit`, `listings`, `matching`, `redis`, `rabbitmq`). |
 | [base/auth/](base/auth/) | Auth API Deployment/Service, email and RabbitMQ publisher Deployments (`auth-outbox-worker`, `auth-identity-worker`), shared `auth-settings` ConfigMap (`mailpit:1025`, `localhost:5080` callback, `Worker:Mode=Email`) and `auth-db` StatefulSet/headless Service. |
@@ -116,9 +131,10 @@ or GitHub workflow was changed by adding this helper; .NET suites were not rerun
 | [base/matching/](base/matching/) | Matching API Deployment/ClusterIP Service, settings and environment ConfigMaps, and its own PostgreSQL StatefulSet/headless Service; every object is labeled `smartlost/service=matching`. |
 | [base/redis/](base/redis/) | Shared query-cache Deployment and ClusterIP Service `redis:6379`; no PVC, NodePort or host mapping. |
 | [local/redis/.env.example](local/redis/.env.example) | Placeholder password and `ConnectionStrings__Redis` value for the ignored `local/redis/.env`. |
-| [overlays/local/matching-development.yaml](overlays/local/matching-development.yaml) | Patches ConfigMap `matching-environment` to `Development` and `MockAdapters__Enabled=true`. |
+| [overlays/local/matching-development.yaml](overlays/local/matching-development.yaml) | Sets `matching-environment` to `Development` for Swagger and manual demo endpoints. |
 | [migrations/matching-job.yaml](migrations/matching-job.yaml) | Matching migration bundle Job `matching-migrate`; same attempt/deadline policy. |
-| [local/matching/.env.example](local/matching/.env.example) | Placeholder Matching credentials for the ignored `local/matching/.env`. |
+| [local/matching/.env.example](local/matching/.env.example) | Placeholder Matching database credentials for the ignored `local/matching/.env`. |
+| [local/matching-ai/.env.example](local/matching-ai/.env.example) | Placeholder HTTPS origin and shared key for the ignored `local/matching-ai/.env`. |
 | [Listings Dockerfile](../../src/Services/Listings/SmartLost.ListingsService.Api/Dockerfile) | Default `runtime` API target and opt-in `migrations` target, sharing the patched runtime base. |
 | [Matching Dockerfile](../../src/Services/Matching/SmartLost.MatchingService.Api/Dockerfile) | Default `runtime` API target (also used by Compose) and opt-in `migrations` target. |
 
@@ -446,15 +462,13 @@ its RabbitMQ queues; it never reads the Listings database. With
 `ListingSnapshots:ConsumerEnabled=true` in `matching-settings`, every API pod polls
 `smartlost.matching.listing-snapshots` and applies only newer change sequences.
 
-The ConfigMap `matching-settings` mounts non-secret JSON (mock slow delay, profiling
-thresholds, logging) at `/app/appsettings.json`. The ConfigMap `matching-environment`
-is loaded through `envFrom`. The Secret `matching-credentials` supplies
-`postgres-password` and `connection-string`; the latter becomes
-`ConnectionStrings__MatchingDatabase` in the API and migration Job. In the base,
-`matching-environment` sets `Production` and `MockAdapters__Enabled=false`, so the API
-requires either a configured AI runtime or explicit mock opt-in. See the [laptop AI setup, Secret and test image mount](../../AIModels/SmartLost.Ai.Api/README.md#connect-matching). The local overlay patches it
-to `ASPNETCORE_ENVIRONMENT=Development` and `MockAdapters__Enabled=true`, which enables
-Swagger and the Development-only test endpoints. The photo-analysis cache uses the shared
+The ConfigMap `matching-settings` mounts non-secret JSON, including profiling thresholds
+and logging, at `/app/appsettings.json`. The local overlay sets `Development` through
+`matching-environment` for Swagger and the manual demo endpoints. The Secret
+`matching-credentials` supplies `postgres-password` and `connection-string`. The connection
+string becomes `ConnectionStrings__MatchingDatabase` in the API and migration Job.
+The API reads `AiRuntime__BaseUrl` and `AiRuntime__ApiKey` from the required
+`matching-ai-runtime` Secret and calls the laptop API for real inference. The photo-analysis cache uses the shared
 [Redis query cache](#redis-query-cache) (`ConnectionStrings__Redis` from Secret
 `redis-credentials`), so a cached analysis survives API pod replacement.
 
@@ -466,7 +480,23 @@ cp -n deploy/kubernetes/local/matching/.env.example deploy/kubernetes/local/matc
 chmod 600 deploy/kubernetes/local/matching/.env
 ```
 
-Then deploy into the existing cluster:
+### Matching AI configuration
+
+Run `./k8s.sh config` to create the ignored `deploy/kubernetes/local/matching-ai/.env`.
+Edit `base-url` to use the laptop API's HTTPS origin, for example
+`https://your-tunnel.example`. The origin may end with `/`. Set `api-key` to the same
+shared key as the laptop API. Enter both as unquoted `name=value` lines.
+[Laptop API and tunnel setup](../../AIModels/SmartLost.Ai.Api/README.md#shared-api-key-setup-on-macos-and-windows)
+
+`./k8s.sh up`, `./k8s.sh deploy matching` and `./k8s.sh deploy all` check the local
+AI file before cluster work. The helper applies `matching-ai-runtime` from both
+values before rolling out Matching. For a changed URL or key, update the ignored
+file and run `./k8s.sh deploy matching` to refresh both replicas. Keep the local file
+when recreating the cluster. [Matching AI template](local/matching-ai/.env.example)
+
+### Deploy and check Matching
+
+Use `./k8s.sh up` for the first setup. To update Matching in an existing cluster:
 
 ```sh
 ./k8s.sh deploy matching
@@ -474,8 +504,9 @@ Then deploy into the existing cluster:
 
 The helper builds `smartlost-matching-api:local` (default Dockerfile target) and
 `smartlost-matching-migrations:local` (`--target migrations`), loads both into Kind,
-creates the Secret if missing, applies the database Service/StatefulSet and waits until
-`pg_isready` passes. It then recreates a finished `matching-migrate` Job, waits for it to
+applies the AI Secret, creates the database Secret if missing, and waits for `pg_isready`
+after applying the database Service and StatefulSet. It then recreates a finished
+`matching-migrate` Job, waits for it to
 complete and only then applies the overlay objects labeled `smartlost/service=matching`
 and restarts the API. It refuses to replace an unfinished Job. A failed Job is retained
 for its logs, the API rollout is not started and the helper exits nonzero.
@@ -486,6 +517,7 @@ docker build --provenance=false --file src/Services/Matching/SmartLost.MatchingS
 docker build --provenance=false --file src/Services/Matching/SmartLost.MatchingService.Api/Dockerfile --target migrations --tag smartlost-matching-migrations:local .
 kind load docker-image smartlost-matching-api:local smartlost-matching-migrations:local --name smartlost-local
 kubectl -n smartlost create secret generic matching-credentials --from-env-file=deploy/kubernetes/local/matching/.env --dry-run=client -o yaml | kubectl -n smartlost apply -f -
+kubectl --context kind-smartlost-local -n smartlost create secret generic matching-ai-runtime --from-env-file=deploy/kubernetes/local/matching-ai/.env --dry-run=client -o yaml | kubectl --context kind-smartlost-local -n smartlost apply -f -
 kubectl -n smartlost apply -f deploy/kubernetes/base/matching/db-service.yaml -f deploy/kubernetes/base/matching/db-statefulset.yaml
 kubectl -n smartlost rollout status statefulset/matching-db --timeout=180s
 kubectl -n smartlost apply -f deploy/kubernetes/migrations/matching-job.yaml
@@ -535,8 +567,9 @@ curl --fail -X POST http://localhost:5083/api/matching/demo/seed
 ```
 
 After seeding, the same suggestions request returns `"status":"Ready"` with three
-candidates. For the rest of the flow, set `@host` to `http://localhost:5083` in the
-[test requests](../../src/Services/Matching/SmartLost.MatchingService.Api/MatchingService.Api.http).
+candidates. Mount the corresponding JPEG/PNG fixtures before requesting labels or
+embeddings. Set `@host` to `http://localhost:5083` in the manual requests.
+[Mount test images](../../AIModels/SmartLost.Ai.Api/README.md#connect-matching) · [Test requests](../../src/Services/Matching/SmartLost.MatchingService.Api/MatchingService.Api.http)
 
 Persistence check: record the row count, replace the database pod and compare. The API
 pod becomes unready while PostgreSQL is unavailable and ready again afterwards without
@@ -559,7 +592,8 @@ kubectl -n smartlost scale statefulset/matching-db --replicas=0
 To back up Matching before recreating the cluster, use the
 [backup procedure](#backup-and-restore-before-cluster-recreation) with
 `deployment/matching-service`, `matching-db-0`, user/database `matchingservice` and a
-separate `matching.dump` file. Keep the ignored `local/matching/.env` as well.
+separate `matching.dump` file. Keep the ignored `local/matching/.env` and
+`local/matching-ai/.env` as well.
 
 ## Redis query cache
 

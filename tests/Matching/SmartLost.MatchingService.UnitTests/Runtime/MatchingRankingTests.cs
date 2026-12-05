@@ -43,20 +43,29 @@ public sealed class MatchingRankingTests
     }
 
     [Fact]
-    public void FoundDateMayBeAtMostOneDayBeforeLostDateRegardlessOfSourceType()
+    public void FoundDateMayBeAtMostThirtyDaysBeforeLostDateRegardlessOfSourceType()
     {
         SearchListing lost = MatchingData.Listing(ListingType.Lost);
-        SearchListing foundDayBefore = MatchingData.Listing(ListingType.Found, occurredOn: MatchingData.Day.AddDays(-1));
-        SearchListing foundTwoDaysBefore = MatchingData.Listing(ListingType.Found, occurredOn: MatchingData.Day.AddDays(-2));
-        SearchListing foundLater = MatchingData.Listing(ListingType.Found, occurredOn: MatchingData.Day.AddDays(10));
+        SearchListing boundary = MatchingData.Listing(ListingType.Found, occurredOn: MatchingData.Day.AddDays(-30));
+        SearchListing tooEarly = MatchingData.Listing(ListingType.Found, occurredOn: MatchingData.Day.AddDays(-31));
+        SearchListing foundLater = MatchingData.Listing(ListingType.Found, occurredOn: MatchingData.Day.AddDays(31));
 
-        Assert.True(CandidatePolicy.IsCandidate(lost, foundDayBefore));
-        Assert.False(CandidatePolicy.IsCandidate(lost, foundTwoDaysBefore));
+        Assert.True(CandidatePolicy.IsCandidate(lost, boundary));
+        Assert.True(CandidatePolicy.IsCandidate(boundary, lost));
+        Assert.False(CandidatePolicy.IsCandidate(lost, tooEarly));
         Assert.True(CandidatePolicy.IsCandidate(lost, foundLater));
-        Assert.False(CandidatePolicy.IsCandidate(foundTwoDaysBefore, lost));
-        Assert.True(CandidatePolicy.IsCandidate(foundTwoDaysBefore, lost, foundBeforeLostToleranceDays: 2));
-        Assert.Equal([foundDayBefore, foundLater],
-            CandidatePolicy.Select(lost, [foundDayBefore, foundTwoDaysBefore, foundLater]));
+        Assert.False(CandidatePolicy.IsCandidate(tooEarly, lost));
+        Assert.True(CandidatePolicy.IsCandidate(tooEarly, lost, foundBeforeLostToleranceDays: 31));
+        Assert.Equal([boundary, foundLater], CandidatePolicy.Select(lost, [boundary, tooEarly, foundLater]));
+    }
+
+    [Fact]
+    public void CandidatePolicyCanCompareTheEarliestSupportedDates()
+    {
+        SearchListing found = MatchingData.Listing(ListingType.Found, occurredOn: DateOnly.MinValue.AddDays(1));
+        SearchListing lost = MatchingData.Listing(ListingType.Lost, occurredOn: DateOnly.MinValue.AddDays(2));
+
+        Assert.True(CandidatePolicy.IsCandidate(lost, found));
     }
 
     [Fact]

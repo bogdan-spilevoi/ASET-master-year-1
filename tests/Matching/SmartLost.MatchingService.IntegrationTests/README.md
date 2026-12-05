@@ -53,8 +53,10 @@ domain and Outbox with a separate database.
     reuses the vector. Draft and published work share one DINOv3 call when they overlap, and a late
     worker cannot store the replaced photo's vector. The Qwen test double throws if called.
 - `ListingsSuggestionFeedTests` calls both APIs with separate PostgreSQL databases and real
-  pgvector. It covers 20 dismissals across two pages, a lower ranked newcomer in both directions,
+  pgvector. It covers 20 dismissals across two pages, a lower ranked newcomer in the Lost feed,
   concurrent dismissal retries, authoritative filtering and refill, and stale thumbnails.
+  Automatic discovery covers both arrival orders, the inclusive 30-day boundary for Found dates,
+  versions for Lost reports and the rejection of Found feed and update requests.
   Its focus tests use model test doubles and exercise draft proposals, manual fallback,
   recovery from failed inference, competing crop selections and cursor invalidation.
   They verify crop-to-full and crop-to-crop ranking and count model calls during paging.
@@ -103,7 +105,7 @@ with different numbers of shared-category candidates.
 
 Text-first owner tests use the real Listings Outbox, RabbitMQ and pgvector with controlled
 DINO vectors and local TF-IDF. Coverage includes bilingual token normalization, full sparse
-cosine norms, zero overlap, corpus backfill, both owner directions, cross-batch dismissals,
+cosine norms, zero overlap, corpus backfill, Lost owner paging, cross-batch dismissals,
 a later publication, catalog rename by stable ID and edits that reuse the image vector.
 See the [verification report](../../../docs/MATCHING_TEXT_FIRST.md) for the historical
 BGE-M3 comparison and opt-in query-plan benchmark.

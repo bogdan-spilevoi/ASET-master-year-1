@@ -4,7 +4,6 @@ metadata:
   name: matching-environment
   labels:
     smartlost/service: matching
-# Loaded through envFrom. Configure HTTP inference or enable the demo mocks explicitly.
+# Loaded through envFrom. AI runtime settings come from the matching-ai-runtime Secret.
 data:
   ASPNETCORE_ENVIRONMENT: Production
-  MockAdapters__Enabled: "false"

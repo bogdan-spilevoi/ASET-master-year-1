@@ -1,16 +1,18 @@
 import { Component, inject } from '@angular/core';
 import { AsyncPipe } from '@angular/common';
 import { ActivatedRoute, RouterLink } from '@angular/router';
-import { catchError, map, of, switchMap } from 'rxjs';
+import { catchError, map, of, startWith, switchMap } from 'rxjs';
 import { ListingPhoto } from '../listing-photo/listing-photo';
 import { ListingsApi } from '../data-access/listings-api';
 import { apiError } from '../../../shared/api-error';
 
+import { SessionService } from '../../../core/auth/session.service';
+import { ListingSuggestions } from '../listing-suggestions/listing-suggestions';
 import { ListingAuthor } from '../listing-author/listing-author';
 import { LocationMap } from '../../../shared/location-map/location-map';
 
 @Component({
-  imports: [ListingAuthor, LocationMap, RouterLink, AsyncPipe, ListingPhoto],
+  imports: [ListingSuggestions, ListingAuthor, LocationMap, RouterLink, AsyncPipe, ListingPhoto],
   template: `
     <article class="form-page"><a routerLink="/">← Item board</a>
       @if (result | async; as state) {
@@ -26,6 +28,9 @@ import { LocationMap } from '../../../shared/location-map/location-map';
           @if (item.colour) { <p>Colour · {{ item.colour }}</p> }
           <div class="chips">@for (category of item.categories; track category.id) { <span>{{ category.name }}</span> }
             @for (trait of item.traits; track $index) { <span>{{ trait }}</span> }</div>
+          @if (item.type === 'Lost' && session.user()?.userId === item.authorId) {
+            <sl-listing-suggestions [listingId]="item.id" />
+          }
         } @else { <p role="alert">{{ state.error }}</p> }
       } @else { <p role="status">Loading report…</p> }
     </article>
@@ -33,7 +38,8 @@ import { LocationMap } from '../../../shared/location-map/location-map';
 })
 export class ListingDetails {
   private readonly api = inject(ListingsApi);
+  readonly session = inject(SessionService);
   readonly result = inject(ActivatedRoute).paramMap.pipe(switchMap(params =>
     this.api.details(params.get('id')!).pipe(map(item => ({ item, error: '' })),
-      catchError(error => of({ item: null, error: apiError(error) })))));
+      catchError(error => of({ item: null, error: apiError(error) })), startWith(null))));
 }

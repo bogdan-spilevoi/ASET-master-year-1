@@ -28,6 +28,7 @@ using SmartLost.MatchingService.Domain.Enums;
 using SmartLost.MatchingService.Infrastructure.Ai;
 using SmartLost.MatchingService.Infrastructure.Analysis;
 using SmartLost.MatchingService.Infrastructure.Persistence;
+using SmartLost.MatchingService.Tests.Support;
 using Xunit;
 
 namespace SmartLost.MatchingService.IntegrationTests;
@@ -409,6 +410,7 @@ public sealed class ListingSnapshotConsumerTests(ListingSnapshotBroker broker) :
             builder.ConfigureLogging(logging => logging.AddProvider(_logs));
             builder.ConfigureTestServices(services =>
             {
+                services.AddSimulatedInference();
                 if (inference is not null)
                 {
                     services.AddHttpClient(nameof(ListingsPhotoClient)).ConfigurePrimaryHttpMessageHandler(() => new PublishedPhotoHandler(inference));

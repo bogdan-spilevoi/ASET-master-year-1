@@ -1,6 +1,7 @@
 import { HttpClient } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import { AnalysisKind, DraftAnalysis } from './draft-analysis.models';
+import { SuggestionPage } from './suggestion.models';
 import { Category, DraftDetails, ListingDetails, ListingPage, ListingType, OwnedListing } from './listing.models';
 
 @Injectable({ providedIn: 'root' })
@@ -29,6 +30,22 @@ export class ListingsApi {
 
   details(id: string) {
     return this.http.get<ListingDetails>('/api/listings/' + encodeURIComponent(id));
+  }
+
+  suggestions(id: string, cursor: string | null) {
+    return this.http.get<SuggestionPage>('/api/listings/' + encodeURIComponent(id) + '/suggestions', {
+      params: cursor === null ? {} : { cursor }
+    });
+  }
+
+  suggestionUpdates(id: string) {
+    return this.http.get<{ version: string }>('/api/listings/' + encodeURIComponent(id) + '/suggestions/updates', {
+      timeout: 5000
+    });
+  }
+
+  suggestionThumbnail(url: string) {
+    return this.http.get(url, { responseType: 'blob' });
   }
 
   draft(id: string) {

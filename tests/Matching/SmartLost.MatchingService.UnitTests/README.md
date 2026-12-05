@@ -6,7 +6,7 @@ The suite covers the NMF model and the runtime Matching code. Runtime tests live
 - [AiRuntimeTests](Runtime/AiRuntimeTests.cs) exercises the HTTP adapters through the existing endpoints, image selection by revision, authentication headers, version mapping, upstream failures and configuration errors.
 - `MatchingDomainTests`: SearchListing normalization and guards, photo/version value
   objects, embedding normalization and compatibility, and preparation-task transitions.
-- `MatchingRankingTests`: the eligibility rules (including the one-day Found-before-Lost
+- `MatchingRankingTests`: the eligibility rules (including the 30-day Found-before-Lost
   tolerance), weighted relevance with missing evidence, thresholds and cached-vector ranking.
 - `MatchingHandlerTests`: suggestion statuses, embedding preparation success, obsolete
   and retry paths, and photo-analysis error mapping.
@@ -22,14 +22,16 @@ The suite covers the NMF model and the runtime Matching code. Runtime tests live
   slow-call warnings, correlation-ID sanitization and the MediatR pipeline order.
 - `MatchingInfrastructureTests`: the `InitialCreate` migration and the `EnablePgvector`
   migration (extension annotation, five `REINDEX TABLE` statements, no column change,
-  `DROP EXTENSION IF EXISTS vector` on rollback) against the PostgreSQL model (no connection), EF repositories and unit of work on the EF InMemory provider, the demo
+  `DROP EXTENSION IF EXISTS vector` on rollback). The SQL test uses `MapCoordinates` as
+  the boundary for upgrade and rollback and generates scripts without a database connection.
+  Infrastructure tests also cover EF repositories and unit of work on the EF InMemory provider, the demo
   seeder, the mock photo/DINOv3/Qwen adapters and the read-only database readiness check
   (refused loopback connection and pending-migration result mapping).
 - `ListingSnapshotProjectionTests`: Applied/Stale ordering and normalization in the
   `ApplyListingSnapshotCommand` handler, suppression of unacceptable values that blocks older
   snapshots, validator codes, the inbox's type/version/JSON checks and failure rejection, and
   consumer registration only when `ListingSnapshots:ConsumerEnabled` is true.
-- `MatchingApiTests`: the HTTP test endpoints through `WebApplicationFactory` with EF InMemory.
+- `MatchingApiTests`: the HTTP test endpoints through `WebApplicationFactory` with EF InMemory. Only the hanging-inference scenario uses a 200 ms deadline so a busy test runner can still complete the successful slow scenario.
   This covers the seeded flow, the recent-logs endpoint and buffer, 400/404/409/503 mapping, the Development-only restriction,
   the startup checks for the mock opt-in and connection string, and `/health/live` (200
   without database checks) versus `/health/ready` (503 without relational migration history).

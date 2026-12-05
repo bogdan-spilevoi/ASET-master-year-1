@@ -1,7 +1,7 @@
 using SmartLost.MatchingService.Domain.ValueObjects;
 using SmartLost.MatchingService.Infrastructure.Demo;
 
-namespace SmartLost.MatchingService.Infrastructure.Mock;
+namespace SmartLost.MatchingService.Tests.Support;
 
 /// <summary>Mock photo content used instead of the Listings photo contract.</summary>
 public sealed class MockPhotoCatalog

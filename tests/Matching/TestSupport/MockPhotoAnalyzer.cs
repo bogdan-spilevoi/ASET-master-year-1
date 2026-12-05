@@ -3,7 +3,7 @@ using SmartLost.Contracts.Listings;
 using SmartLost.MatchingService.Application.Contracts;
 using SmartLost.MatchingService.Application.Interfaces;
 
-namespace SmartLost.MatchingService.Infrastructure.Mock;
+namespace SmartLost.MatchingService.Tests.Support;
 
 /// <summary>Qwen3-VL stand-in returning labels with the image-labels.txt structure.</summary>
 public sealed class MockPhotoAnalyzer(IOptions<MockAdapterOptions> options, TimeProvider timeProvider) : IPhotoAnalyzer

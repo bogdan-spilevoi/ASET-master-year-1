@@ -17,7 +17,7 @@ data and communicating through explicit contracts. `SmartLost.AuthService.Api` c
 split with API, Application, Domain and Infrastructure projects, a dedicated PostgreSQL
 database connection and JWT issuance. Listings implements its Domain model, EF persistence/migrations
 and MediatR handlers for draft creation and three public HTTP reads. Matching implements Domain, use cases,
-EF persistence and development-only test endpoints, with shared profiling, mock adapters and optional authenticated HTTP inference on laptop-hosted models. Matching has a service-authenticated client for private Listings photo reads.
+EF persistence and development-only test endpoints, with shared profiling and authenticated HTTP inference on laptop-hosted models. Matching has a service-authenticated client for private Listings photo reads. Automated tests use simulated inference adapters.
 
 The [SmartLost project description](docs/SMARTLOST.md) documents the proposed Listings and
 Matching services, their data ownership, C4 diagrams, publication/matching flows and credibility
@@ -79,7 +79,8 @@ Deployment is inactive; see the
 [deployment plan](docs/DEPLOYMENT.md).
 
 Listings and Matching have executable APIs, Domain models, EF persistence/migrations
-and API containers. Matching supports demo mocks and an HTTP inference client for test photographs. Background preparation remains pending.
+and API containers. Matching prepares embeddings for published photos in the background and uses the same HTTP inference client for draft analysis and Development fixtures.
+When a published Lost or Found photo becomes searchable, Matching compares it with eligible reports of the opposite type and records new photo pairs for both sides.
 Neither service references the other service's implementation projects. Both use the
 framework-free Listings contracts library for the runtime ListingType enum.
 Listings and Auth have separate [NMF structural models](src/Services/Listings/SmartLost.ListingsService.Modeling/README.md)
@@ -95,7 +96,7 @@ The [current hosting proposal](docs/AZURE_STUDENT_ARCHITECTURE.md) uses globally
 distributed static frontend hosting, APIs and persistent data in Switzerland North,
 with Qwen/DINOv3 on a local host through an authenticated HTTPS tunnel. It targets up to one month, accepts HTTP
 cold starts and accounts for student free benefits shared with SmartRemoteManager.
-This deployment and inference integration are not implemented.
+Cloud deployment remains a proposal. Local Kind uses the authenticated laptop inference API.
 
 The optional MediatR aspects can be combined in this order:
 `Profiling -> ExceptionToResult -> Authorization -> Validation -> Caching -> Transaction -> Handler`.
@@ -116,7 +117,7 @@ Current service communication documentation lives beside each service:
 [Matching](src/Services/Matching/COMMUNICATION.md). Numbered arrows show interactions;
 planned integrations are explicitly marked. Auth includes its outbox worker flow;
 Listings documents current model-test interactions. Matching documents its HTTP, profiling, database and
-mock and laptop inference flows.
+laptop inference flows.
 Keep these documents current with service changes, or add a specific review note when
 communication is unchanged. CI requires the corresponding document change for service
 code/configuration/test changes; shared BuildingBlocks/contracts implementation or root Compose
@@ -239,7 +240,7 @@ The linked PlantUML sources and current hosting proposal describe the latest des
 | [`src/Services/Auth/SmartLost.AuthService.Worker/`](src/Services/Auth/SmartLost.AuthService.Worker/) | Auth Outbox worker with RabbitMQ profile publication (`Publish`), confirmation delivery over SMTP (`Email`), and an alternative bounded HTTP transport (`Batch`) | [Worker README](src/Services/Auth/SmartLost.AuthService.Worker/README.md) |
 | [`src/Services/Listings/`](src/Services/Listings/) | Manually maintained Domain aggregates/entities with guarded listing, decision, recovery and credibility behavior; separate NMF/XMI models; EF migrations and atomic Outbox persistence; public GET categories/listings/details through CQRS | [Module README](src/Services/Listings/README.md), [API](src/Services/Listings/SmartLost.ListingsService.Api/README.md), [Application](src/Services/Listings/SmartLost.ListingsService.Application/README.md), [NMF model](src/Services/Listings/SmartLost.ListingsService.Modeling/README.md), [Domain and behavior](src/Services/Listings/SmartLost.ListingsService.Domain/README.md), [Infrastructure](src/Services/Listings/SmartLost.ListingsService.Infrastructure/README.md) |
 | [`src/Services/Listings/SmartLost.ListingsService.Worker/`](src/Services/Listings/SmartLost.ListingsService.Worker/) | Inspect/Publish host for service-owned Outbox; Kubernetes uses persistent RabbitMQ publishing with confirms and retries | [Worker README](src/Services/Listings/SmartLost.ListingsService.Worker/README.md) |
-| [`src/Services/Matching/`](src/Services/Matching/) | Suggestion ranking, embedding preparation and photo-analysis use cases with `ProfilingBehavior` and AI-call profiling decorators, a Matching-only PostgreSQL database, optional laptop HTTP inference, demo photo adapters and development-only endpoints; private Listings photo client and automatic published-photo preparation | [Module README](src/Services/Matching/README.md), [NMF model](src/Services/Matching/SmartLost.MatchingService.Modeling/README.md), [Communication](src/Services/Matching/COMMUNICATION.md), [Kubernetes](deploy/kubernetes/README.md#matching-api-and-postgresql) |
+| [`src/Services/Matching/`](src/Services/Matching/) | Suggestion ranking, automatic Lost–Found pairing, background embedding preparation, photo analysis, HTTP inference and profiling. Owns a PostgreSQL database and reads private photos through the Listings API. | [Module README](src/Services/Matching/README.md), [NMF model](src/Services/Matching/SmartLost.MatchingService.Modeling/README.md), [Communication](src/Services/Matching/COMMUNICATION.md), [Kubernetes](deploy/kubernetes/README.md#matching-api-and-postgresql) |
 | [`SmartLost.BuildingBlocks.*`](src/BuildingBlocks/SmartLost.BuildingBlocks.Core/) | Reusable domain/event/result/pagination primitives, application behaviors, HTTP adapters and opt-in EF Core Outbox | [Building blocks guide](docs/BUILDING_BLOCKS.md) |
 | [`AIModels/`](AIModels/) | Standalone `AIModels.slnx`; Qwen labels and DINO embeddings on CPU or NVIDIA CUDA, with an [authenticated laptop API](AIModels/SmartLost.Ai.Api/README.md) | [AI solution](AIModels/README.md), [Qwen guide](AIModels/Qwen3-VL-4B-Instruct-ONNX/README.md), [DINO guide](AIModels/DINOv3-ViTL16-ONNX/README.md) |
 
@@ -266,7 +267,7 @@ are added by sharing the enum.
 See [dependencies, domain primitives, Outbox integration and transaction opt-in](docs/BUILDING_BLOCKS.md).
 `AddBuildingBlocksApi()` also registers scoped `ICurrentUser` access to authenticated
 user/token claims. Auth already calls this registration; register/login/refresh remain public,
-while `/api/auth/me` requires a bearer access token and dispatches an attribute-protected query.
+while `/api/auth/me` validates the access JWT and dispatches an attribute-protected query.
 See [current-user usage and claim mapping](docs/BUILDING_BLOCKS.md#current-user-identity).
 Auth now uses the shared Outbox library: its EF context saves profile messages atomically
 with business changes. The Kubernetes identity worker publishes these messages to RabbitMQ.
@@ -440,6 +441,8 @@ from the recipient, encrypted token and expiration stored in the Outbox. Compose
 uses the documented development-only password in the examples; keep database passwords
 consistent if changing the local stack. Share completed JSON settings privately with teammates.
 .NET loads configuration directly from JSON; no extra file loader or user-secrets setup is required.
+Before starting Matching in Compose or with `dotnet run`, set `AiRuntime:BaseUrl` and
+`AiRuntime:ApiKey` in its ignored settings. See the [laptop API setup](AIModels/SmartLost.Ai.Api/README.md#shared-api-key-setup-on-macos-and-windows).
 
 Validate and start the stack:
 
@@ -475,8 +478,9 @@ docker compose down -v
 
 `stop` preserves containers and data; `down` removes containers/network but preserves the
 Compose-managed database volumes. An adopted external Listings volume is retained even
-with `down -v`; deleting it requires a separate explicit Docker volume removal. With Compose,
-Auth is `http://localhost:8080` (DB `localhost:5432`, Mailpit SMTP `127.0.0.1:1025` and
+with `down -v`; deleting it requires a separate explicit Docker volume removal. Compose binds
+published ports to the host's IPv4 loopback address `127.0.0.1`. Auth is
+`http://localhost:8080` (DB `localhost:5432`, Mailpit SMTP `127.0.0.1:1025` and
 Web UI `http://localhost:8025`), Listings is `http://localhost:5081` (DB `localhost:5433`)
 and Matching is `http://localhost:8081` (DB `localhost:5434`).
 Local `dotnet run` still uses the launch profile ports in
@@ -554,7 +558,11 @@ it is off by default, Development-only and never applies migrations. See the
 
 The [web Dockerfile](frontend/Dockerfile) builds Angular with Node and serves it with Nginx. The `smartlost-web` ClusterIP Service is accessible at [localhost:4200](http://localhost:4200) while the web port-forward runs.
 
-Use the [local helper](k8s.sh) to avoid repeating Docker/Kind/kubectl commands:
+Use the [local helper](k8s.sh) to avoid repeating Docker/Kind/kubectl commands. For first
+setup, run `./k8s.sh config` and edit the ignored credential files under
+`deploy/kubernetes/local`. In `deploy/kubernetes/local/matching-ai/.env`, set `base-url`
+to the laptop API's HTTPS origin and `api-key` to its shared key. `up` and Matching
+deployments validate both before starting cluster work. [Matching AI setup](deploy/kubernetes/README.md#matching-ai-configuration)
 
 ```sh
 ./k8s.sh help
@@ -571,11 +579,13 @@ Use the [local helper](k8s.sh) to avoid repeating Docker/Kind/kubectl commands:
 ./k8s.sh stop             # Retain all database/broker PVCs; no volume deletion
 ```
 
-For first setup run `./k8s.sh config` and edit the five ignored `.env` files under
-`deploy/kubernetes/local` (Listings at the root, plus `auth`, `matching`, `rabbitmq` and `redis`).
 Build, migration, log and UI commands are documented in the
 [runbook](deploy/kubernetes/README.md#short-local-commands). The helper uses only
 the explicit local Kind context; it is not invoked by CI or a deployment workflow.
+
+A successful `up` or `deploy` ends with a local Kind image cleanup. It removes older unused
+imports and preserves tagged images, images referenced by workloads or containers, and persistent
+volumes. [Cleanup policy and requirements](deploy/kubernetes/README.md#automatic-kind-image-cleanup)
 
 The [Kubernetes runbook](deploy/kubernetes/README.md) runs three Auth API replicas,
 two Auth workers from one image (`auth-outbox-worker` for SMTP and `auth-identity-worker` for RabbitMQ),
@@ -595,8 +605,9 @@ in the same `smartlost-local` cluster and `smartlost` namespace. The API has an 
 ClusterIP Service (port 80 to container port 8080). PostgreSQL is internal at
 `matching-db:5432`, with PVC `database-data-matching-db-0`, and runs the same pinned pgvector
 image as Compose under UID/GID 70, so PVCs created by the former Alpine image stay readable.
-A `matching-migrate` Job must succeed before the API rolls out. The local overlay enables `Development` and
-`MockAdapters__Enabled=true`. Readiness uses `/health/ready` and liveness uses
+A `matching-migrate` Job must succeed before the API rolls out. The local overlay enables
+`Development` for Swagger and the test endpoints. Matching uses the real laptop API with
+the URL and key from Secret `matching-ai-runtime`. Readiness uses `/health/ready` and liveness uses
 `/health/live`. Swagger and the Development-only routes are reached through the
 port-forward at `http://localhost:5083/swagger`, so Kind port mappings are unchanged. The
 photo-analysis cache uses the shared Redis. If Redis readiness times out, the local deploy
@@ -692,7 +703,7 @@ through its transactional commands.
 [checked-in migrations](src/Services/Matching/SmartLost.MatchingService.Infrastructure/Persistence/Migrations/)
 include `InitialCreate`, `AddDraftPhotoAnalyses`, `EnablePgvector`,
 `AddPublicationEmbeddingWork`, `AddPhotoFocus`, `TrackFocusCapacityResponses`, and
-`CanonicalPhotoCategories`, `ListingTextRetrieval` and `SparseTextRetrieval`.
+`CanonicalPhotoCategories`, `ListingTextRetrieval`, `SparseTextRetrieval` and `AutomaticSuggestions`.
 The matching data includes:
 - `SearchListings`
 - `LexicalDocuments`, `LexicalPostings`, `LexicalDocumentFrequency` and `LexicalCorpus` for TF-IDF
@@ -701,6 +712,7 @@ The matching data includes:
 - `PhotoFocusJobs`
 - `PhotoFocusSelections`
 - `PhotoAnalyses`
+- `AutomaticSuggestionWork`, `AutomaticSuggestionPairs` and `AutomaticSuggestionVersions`
 
 They also create the unique photo/model target indexes. `EnablePgvector` runs
 `CREATE EXTENSION IF NOT EXISTS vector` and leaves `ImageEmbeddings.Vector` as `real[]`.
@@ -729,10 +741,10 @@ See [Matching tables and migration commands](src/Services/Matching/README.md#dat
 
 | Method | Route | Description |
 | --- | --- | --- |
-| `POST` | `/api/auth/register` | Creates a new user, queues a confirmation email in `OutboxMessages`, and returns access/refresh tokens |
+| `POST` | `/api/auth/register` | Creates an account, queues a confirmation email in `OutboxMessages` and starts a session |
 | `POST` | `/api/auth/login` | Authenticates by email and password and creates a token session |
-| `POST` | `/api/auth/logout` | Revokes the session identified by the refresh token in the JSON body. Returns 204 and can be retried. |
-| `POST` | `/api/auth/refresh` | Rotates a refresh token and returns a new access/refresh pair |
+| `POST` | `/api/auth/logout` | Revokes the session identified by the refresh token. Browser mode expires both cookies. Returns 204. |
+| `POST` | `/api/auth/refresh` | Rotates the access and refresh credentials for a session, including when Angular restores it after reload |
 | `GET` | `/api/auth/confirm-email?token=...` | Renders a safe HTML confirmation page whose button submits `POST /api/auth/confirm-email` (never consumes the token on `GET`) |
 | `POST` | `/api/auth/confirm-email` | Confirms an email address from a `{ "token": "..." }` JSON payload and consumes the single-use token |
 | `GET` | `/api/auth/me` | Returns the authenticated profile and current email confirmation status |
@@ -748,8 +760,9 @@ In Development, Swagger UI is available at `/swagger` and uses the OpenAPI docum
 `/openapi/v1.json`. Open `http://localhost:8080/swagger` with Compose, `http://localhost:5080/swagger`
 with local Kubernetes (`./k8s.sh up`), or `http://localhost:5048/swagger` with the local HTTP launch
 profile to test endpoints using **Try it out**. Both documentation routes are disabled outside Development.
-Register/login/refresh success bodies include `userId`, `userName`, `email`, `accessToken`, `expiresAtUtc`,
-`refreshToken` and `refreshTokenExpiresAtUtc` (register: 201; login/refresh: 200).
+Register, login and refresh issue access and refresh credentials. Angular receives both in
+`HttpOnly` cookies and restores the session on reload. API clients use the JSON token response
+and bearer authentication. [Browser auth contract](docs/AUTHSERVICE.md#browser-sessions)
 `GET /api/auth/confirm-email?token=...` returns an HTML confirmation page (`200` with
 confirm button or `400` without button if `token` is blank) with `Referrer-Policy`,
 `X-Frame-Options`, `nosniff` and `Content-Security-Policy` headers so email link scanners
@@ -757,7 +770,7 @@ never consume the token. Submitting the form sends `POST /api/auth/confirm-email
 200 with `EmailConfirmationResponse` (`userId`, `email`, `emailConfirmed`, `confirmedAtUtc`),
 400 for missing/invalid/expired tokens, and 409 when a confirmation token has already been consumed.
 (No email-change endpoint exists yet; future email-change support should invalidate prior tokens.)
-Refresh accepts `{ "refreshToken": "the-latest-issued-token" }` without a valid access token.
+Refresh accepts the browser refresh cookie or the API client's `{ "refreshToken": "the-latest-issued-token" }` payload.
 Refresh sessions expire after seven days by default (`Jwt:RefreshTokenExpiryDays`, range 1–90);
 rotation preserves that absolute expiry. Reusing an old token revokes its whole session.
 Expiry values use PostgreSQL's microsecond precision consistently in responses and storage.
@@ -770,17 +783,17 @@ token, 401 invalid credentials). Malformed request bodies use ASP.NET validation
 Unexpected exceptions return a sanitized 500 problem and are logged server-side.
 
 
-Listings exposes public report reads, private draft management and owner-only suggestions.
+Listings exposes public report reads, private draft management and suggestions for owners of Lost reports.
 
 | Method | Route | Description |
 | --- | --- | --- |
-| POST | `/api/listings/drafts` | The web editor automatically requests traits and an embedding after creation, shows the uploaded photo, allows editing and saving during analysis, and enables publication once both results are ready or an AI error or timeout occurs. Bearer JWT and multipart `type` + `photo`. Creates a private draft and returns its listing and photo references. [Swagger steps](src/Services/Listings/SmartLost.ListingsService.Api/README.md#upload-a-draft-from-swagger) |
+| POST | `/api/listings/drafts` | The web editor automatically requests traits and an embedding after creation, shows the uploaded photo, allows editing and saving during analysis, and enables publication once both results are ready or an AI error or timeout occurs. Requires owner authentication and multipart `type` + `photo`. Creates a private draft and returns its listing and photo references. [Swagger steps](src/Services/Listings/SmartLost.ListingsService.Api/README.md#upload-a-draft-from-swagger) |
 | POST | `/api/listings/drafts/{listingId}/traits` or `/embedding` under the same draft | Owner requests Qwen traits or a DINO embedding for the current photo. Returns 202. |
 | GET | `/api/listings/drafts/{listingId}/analysis` | Owner reads per-operation status, suggestions and embedding metadata. [Test from Swagger](src/Services/Listings/SmartLost.ListingsService.Api/README.md#analyze-the-uploaded-draft) |
 | GET | `/api/categories` | Active category IDs, normalized names and optional broad classes, ordered by name |
 | GET | `/api/listings/mine` | Lists the JWT owner’s reports across all states. Optional `state`, `type`, `closureReason`, `pageIndex` and `pageSize`. |
 | GET | `/api/listings` | Open listings with optional authorId (public profile), type, category and radius filters (latitude, longitude and radiusMeters together), and zero-based pagination |
-| GET | `/api/listings/{id}/photo` | Public photo of an Open report. Use `?preview=true` for a JPEG thumbnail with a maximum edge of 480 pixels. |
+| GET | `/api/listings/{id}/photo` | Public JPEG or PNG of an Open report, re-encoded at full upright resolution without uploaded metadata such as EXIF/GPS. Use `?preview=true` for a JPEG thumbnail with a maximum edge of 480 pixels. |
 | GET | `/api/listings/drafts/{id}/photo` | Returns the uploaded image to the draft owner. |
 | DELETE | `/api/listings/drafts/{id}` | Deletes an owned draft and its uploaded photo. Returns 204. |
 | GET / PATCH | `/api/listings/drafts/{id}` | Owner reads or partially edits a private draft, including confirmed traits and categories. |
@@ -789,9 +802,10 @@ Listings exposes public report reads, private draft management and owner-only su
 | POST | `/api/listings/{id}/withdraw` | Owner closes an Open listing without a recovery award. |
 | POST | `/api/listings/{lostId}/match-decisions` | Lost owner accepts or rejects a manually identified Found listing at the reviewed revisions. |
 | POST | `/api/match-decisions/{id}/cancel-acceptance` or `/api/match-decisions/{id}/confirm-recovery` | Release the reservation or record the recovery and one finder award. [Swagger walkthrough](src/Services/Listings/SmartLost.ListingsService.Api/README.md#publish-and-recover-from-swagger) |
-| GET | `/api/listings/{id}/suggestions` | Owner’s ranked feed, up to 3 results and a resumable cursor. Uses the shared per-owner `listing-suggestions` policy. |
-| PUT | `/api/listings/{id}/suggestions/{candidateId}/dismissal` | Owner's idempotent “Not my item” action for the displayed photo pair |
-| GET | `/api/listings/{id}/suggestions/{candidateId}/thumbnail` | Owner's thumbnail read for a current, visible photo revision |
+| GET | `/api/listings/{id}/suggestions` | Loads up to 3 ranked Found results and a resumable cursor for an owned Open Lost report. Angular loads the first results on opening the report and appends subsequent results with **Load more**. Uses the shared per-owner `listing-suggestions` policy. |
+| GET | `/api/listings/{id}/suggestions/updates` | Lost owner's version check for automatic suggestions. Returns `{ "version": "0" }` before the current projection has a stored update. Uses a separate `listing-suggestion-updates` policy. |
+| PUT | `/api/listings/{id}/suggestions/{candidateId}/dismissal` | Lost owner's idempotent “Not my item” action for the displayed photo pair |
+| GET | `/api/listings/{id}/suggestions/{candidateId}/thumbnail` | Lost owner's thumbnail read for a current, visible Found photo revision |
 | GET | `/api/listings/{id}/focus/{photoId}/{revision}` or `/photo` under the same route | Owner's focus status or upright original preview |
 | POST / PUT | `/proposals` or `/selection` under the same focus route | Request localization or explicitly confirm a crop |
 | GET | `/api/listings/{id:guid}` | Open listing details, author ID and safe optional photo metadata; hidden/missing records return 404 |
@@ -810,22 +824,28 @@ Development and have no service authentication. They are not the final Listings-
 | `POST` | `/api/matching/demo/listings/{listingId}/embedding/process` | Processes the embedding task of a listing's current photo |
 | `POST` | `/api/matching/embedding-tasks/{taskId}/process` | Processes one embedding preparation task |
 | `POST` | `/api/matching/suggestions` | Development hybrid-ranked suggestion pool or Pending/Unavailable status |
-| `POST` | `/api/matching/photo-analysis` | Qwen labels for a test photo (mock by default) |
+| `POST` | `/api/matching/photo-analysis` | Qwen labels for a mounted test photo through the configured AI runtime |
 | `GET` | `/api/matching/demo/logs?count=10` | Last Matching log entries (in-memory, newest first) |
 
 Trusted services can call `GET /internal/matching/listings/{listingId}/visual-suggestions`
 with `X-Listings-Photo-Key` and an expected source revision. It returns a paginated pgvector
 ranking with similarity scores and listing/photo revisions. Listings calls it for the
-owner's suggestions feed and rechecks the ranked results against its own database.
+Lost owner's suggestions feed and rechecks the ranked results against its own database.
+The Found incident date may be up to 30 calendar days before the Lost incident date, inclusive.
 Matching selects ten eligible photos by local TF-IDF cosine similarity and reranks each batch with saved DINO vectors.
 The published category, broad class and owner-saved traits supply the text. The feed exposes raw visual
 `similarity` and a separate ranking `matchScore`. The PostgreSQL lexical index refreshes from listing snapshots and catalog updates. [Internal request and response contract](src/Services/Matching/README.md#internal-visual-suggestions)
 
-Owners can use [the focus endpoints](src/Services/Listings/SmartLost.ListingsService.Api/README.md#focus-on-my-item)
-from drafts or suggestions. Apply Listings migrations through `RefreshMergedCategories` and Matching migrations through `SparseTextRetrieval` before rollout.
+With `ListingSnapshots:ConsumerEnabled=true`, a change to either a Lost or a Found projection or photo representation queues a new evaluation. Matching scores eligible pairs with the existing ranking settings and advances the Lost report's version for a new photo pair. Listings reads the version from the service-key-protected `GET /internal/matching/listings/{listingId}/suggestion-updates?revision=...` and rechecks the owner and current source. When the Lost owner's panel is visible, Angular checks the version every 15 seconds and shows **Sugestii noi disponibile** without reordering the current page. [Automatic matching and version contract](src/Services/Matching/README.md#automatic-suggestions-and-update-versions)
 
-The laptop API accepts authenticated `POST /embeddings`, `POST /photo-analysis` and
-`POST /photo-localization` with a raw JPEG/PNG. The laptop runs up to two DINO requests and one Qwen request concurrently. Up to 16 DINO requests can wait for up to 30 seconds. Matching uses these routes when `AiRuntime:BaseUrl` is configured. Swagger is available at `http://localhost:8081/swagger` in Development
+Owners can use [the focus endpoints](src/Services/Listings/SmartLost.ListingsService.Api/README.md#focus-on-my-item)
+from drafts or suggestions. Apply Listings migrations through `RefreshMergedCategories` and Matching migrations through `AutomaticSuggestions` before rollout.
+
+The AI API accepts authenticated `POST /embeddings`, `POST /photo-analysis` and
+`POST /photo-localization` with a raw JPEG or PNG up to 10 MiB and 16 megapixels.
+The DINO and Qwen runners handle image preprocessing. The AI host runs up to two DINO
+requests and one Qwen request concurrently. Up to 16 DINO requests can wait for up to
+30 seconds. Matching uses these routes for real inference. Swagger is available at `http://localhost:8081/swagger` in Development
 with Compose, or at `http://localhost:5083/swagger` while `./k8s.sh ui matching` forwards the local Kubernetes Service.
 Matching also exposes health endpoints in every environment:
 
@@ -847,7 +867,7 @@ Container validation also builds the Angular production bundle from the npm lock
 | SDK / target | SDK **10.0.401** pinned exactly in `global.json` and Docker build images; backend targets `net10.0`; Auth runtime uses `aspnet:10.0`, Listings runtime uses `aspnet:10.0.15`; Listings base images are also pinned by manifest digest |
 | Style / analysis | `.editorconfig`, .NET 10 recommended analyzers, nullable references, warnings as errors |
 | Dependencies | Locked restore and direct/transitive NuGet auditing; lock files required with projects; local `dotnet-ef` 10.0.12 and `NMF-Ecore2Code` 2.0.467 pinned in `.config/dotnet-tools.json`; Auth, Listings and Matching Modeling reference `NMF-Basics` 2.0.467 |
-| Tests / coverage | All tests must pass; unit tests check Auth migration/model drift, PostgreSQL SQL generation and the NMF Auth and Listings models; **Coverlet** collects unit line coverage; inline workflow gates require **strictly above 80%** overall and on changed executable code; declaration-only interfaces, enums, empty records without primary constructors/members and const-only static classes are recognized regardless of location; 17 inline classifier regression checks run before missing-file exceptions |
+| Tests / coverage | All tests must pass; unit tests check Auth migration/model drift, PostgreSQL SQL generation and the NMF Auth and Listings models; **Coverlet** collects unit line coverage; inline workflow gates require **strictly above 80%** overall and on changed executable code; declaration-only interfaces, enums, empty records without primary constructors/members and const-only static classes are recognized regardless of location; 20 inline classifier regression checks, including optional interface method parameters, run before missing-file exceptions |
 | Security | Configured Gitleaks history/file scans with redacted diagnostics and one exact historical test-placeholder exception in [`.gitleaksignore`](.gitleaksignore); Trivy dependency, infrastructure and image scans; checksum-pinned tools |
 | Dependency updates | [Weekly Dependabot configuration](.github/dependabot.yml) for Actions, NuGet and Docker |
 

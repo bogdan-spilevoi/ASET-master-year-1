@@ -70,9 +70,8 @@ public sealed class AiRuntimeTests
             {
                 ["AiRuntime:BaseUrl"] = "https://runtime.example",
                 ["AiRuntime:ApiKey"] = Guid.NewGuid().ToString(),
-                ["AiRuntime:PhotoDirectory"] = directory.FullName,
-                ["MockAdapters:Enabled"] = "false"
-            });
+                ["AiRuntime:PhotoDirectory"] = directory.FullName
+            }, simulateInference: false);
             using WebApplicationFactory<Program> host = factory.WithWebHostBuilder(builder => builder.ConfigureServices(services =>
                 services.AddHttpClient(nameof(AiRuntimeClient)).ConfigurePrimaryHttpMessageHandler(() => new Stub(async request =>
                 {
@@ -139,7 +138,7 @@ public sealed class AiRuntimeTests
         {
             ["AiRuntime:BaseUrl"] = url,
             ["AiRuntime:ApiKey"] = key
-        });
+        }, simulateInference: false);
         Assert.Contains(setting, Assert.Throws<InvalidOperationException>(() => factory.CreateClient()).Message, StringComparison.Ordinal);
     }
 

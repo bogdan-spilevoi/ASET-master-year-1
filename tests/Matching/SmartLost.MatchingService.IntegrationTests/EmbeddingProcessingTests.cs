@@ -20,9 +20,9 @@ using SmartLost.MatchingService.Domain.Enums;
 using SmartLost.MatchingService.Domain.Errors;
 using SmartLost.MatchingService.Domain.ValueObjects;
 using SmartLost.MatchingService.Infrastructure.Analysis;
-using SmartLost.MatchingService.Infrastructure.Mock;
 using SmartLost.MatchingService.Infrastructure.Persistence;
 using SmartLost.MatchingService.Infrastructure.Persistence.Repositories;
+using SmartLost.MatchingService.Tests.Support;
 using Testcontainers.PostgreSql;
 using Xunit;
 
@@ -159,6 +159,7 @@ public sealed class EmbeddingProcessingTests
             builder.ConfigureAppConfiguration(configuration => configuration.AddInMemoryCollection(Settings()));
             builder.ConfigureTestServices(services =>
             {
+                services.AddSimulatedInference();
                 services.RemoveAll<DbContextOptions<MatchingDbContext>>();
                 services.RemoveAll<IDbContextOptionsConfiguration<MatchingDbContext>>();
                 services.AddDbContext<MatchingDbContext>(options => options.UseNpgsql(_database.GetConnectionString()));
@@ -177,7 +178,7 @@ public sealed class EmbeddingProcessingTests
             return new Dictionary<string, string?>
             {
                 ["ConnectionStrings:MatchingDatabase"] = _database.GetConnectionString(),
-                ["MockAdapters:Enabled"] = "true"
+                ["AiRuntime:BaseUrl"] = ""
             };
         }
 

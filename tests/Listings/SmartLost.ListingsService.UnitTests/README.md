@@ -32,6 +32,15 @@ Seed-only is deliberately not launched through WebApplicationFactory: that facto
 requires a started host and can race the intentional exit/disposal of this CLI mode.
 The HTTP factory always sets SeedData:Only=false; ordinary HTTP tests still exercise Main.
 Swagger checks include document title, UI document URL and Production unavailability.
+`DraftUploadTests` verifies that public photo reads re-encode previously stored photos,
+remove uploaded EXIF/GPS and PNG text metadata, apply orientation, and preserve PNG
+transparency at full resolution. It also checks preview sizing and unreadable payloads.
+Browser writes require the session marker, a same-origin request and a cookie matching the
+expected account ID.
+`ListingSuggestionsTests` covers the Lost owner restriction on every suggestion route,
+the 30-day incident date boundary for the feed, thumbnails and dismissals, the independent
+rate limit for version checks, and rechecking the listing after a
+concurrent edit or withdrawal.
 `ListingSearchSnapshotTests` cover the snapshot raised for publication and Open edits (none for
 drafts), reservation, release, withdrawal with counterpart release, a reservation held elsewhere,
 recovery, the acceptance guard, incomplete category loading, one save staging a snapshot for every

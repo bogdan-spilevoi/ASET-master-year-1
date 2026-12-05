@@ -5,6 +5,10 @@ and explicit migration tooling. API/Application implement public read queries
 through MediatR. Authenticated draft upload and private photo delivery are described below.
 Modeling is a separate NMF representation; runtime projects do not reference it.
 
+Owner requests from Angular use the Auth access cookie and browser headers. Listings checks
+same-origin metadata and matches the expected account to the signed JWT subject before any owner
+operation runs. API clients present a bearer JWT. Private Matching photo reads use the service key.
+
 
 
 ## Public location search
@@ -28,10 +32,12 @@ sequenceDiagram
     participant DB as Listings PostgreSQL
     Browser->>API: 1. Request visible board photos with preview=true
     API->>DB: 2. Read payload by listing ID and Open state
-    API-->>Browser: 3. JPEG preview up to 480 pixels, or 404
+    API->>API: 2.1 Apply orientation and re-encode pixels without uploaded metadata
+    API-->>Browser: 3. Upright JPEG preview up to 480 pixels, or 404
     Browser->>API: 4. Open a report and request its full photo
     API->>DB: 5. Check visibility again and read payload
-    API-->>Browser: 6. Original JPEG or PNG, or 404
+    API->>API: 5.1 Apply orientation and re-encode full-resolution pixels without uploaded metadata
+    API-->>Browser: 6. Upright JPEG or PNG in the uploaded format, or 404
     Browser->>API: 7. GET open report details
     API-->>Browser: 8. Return report including authorId
     Browser->>Auth: 9. Look up public author by ID
@@ -50,7 +56,7 @@ sequenceDiagram
     participant API as Listings API
     participant DB as Listings PostgreSQL
     Owner->>Web: 1. Open Profile or select an owner filter
-    Web->>API: 2. GET /api/listings/mine with JWT and paging
+    Web->>API: 2. GET /api/listings/mine with access cookie, browser marker, expected account and paging
     API->>DB: 3. Count and page by authenticated author and optional filters
     DB-->>API: 4. Matching summaries and total
     API-->>Web: 5. Return private page with revisions, or 401 for missing identity / 400 for invalid filters
@@ -84,8 +90,8 @@ sequenceDiagram
     participant API as Listings API and MediatR
     participant DB as Listings PostgreSQL
     Owner->>Web: 0.1 Angular submits listing requests with same-origin URLs
-    Web->>API: 0.2 Forward public API path, body and bearer token
-    Owner->>API: 1. GET or PATCH private draft with JWT, optional pin and landmark
+    Web->>API: 0.2 Forward API path, body, access cookie and browser headers
+    Owner->>API: 1. GET or PATCH private draft as the authenticated owner, with optional pin and landmark
     API->>DB: 2. Read owned draft or save partial edits at expected revision
     Owner->>API: 2.1 GET owned draft photo from the profile editor
     API->>DB: 2.2 Read bytes by draft ID, author and Draft state
@@ -106,45 +112,60 @@ Conflicting writes roll back. Retrying a completed confirmation returns its exis
 
 ```mermaid
 sequenceDiagram
-    actor Owner
+    actor Owner as Lost owner
     participant L as Listings API
     participant DB as Listings PostgreSQL
     participant M as Matching internal visual search
     participant T as Per-replica thumbnail cache
     participant R as Shared Redis token bucket
-    Owner->>L: 0. GET My listings with JWT to reopen an owned listing
+    Owner->>L: 0. GET My listings with JWT to reopen an owned Lost report
     L->>DB: 0.1 Read paginated metadata scoped to the JWT owner
     Owner->>L: 1. GET suggestions with JWT and optional cursor
     L->>R: 1.1 After authorization debit listing-suggestions for the JWT subject
     alt Budget depleted or Redis unavailable
         L-->>Owner: 1.2 Return 429 or 503 with Retry-After before any feed read
     else Rate limit admitted
-        L->>DB: 2. Check source ownership, availability and current photo
-        loop While more results are needed and request budget remains
-            L->>M: 3. Request ten-item batches within the remaining work budget
-            M-->>L: 4. Return visually reranked text batches, scores and a continuation per hit
-            L->>DB: 5. Recheck source and batch visibility, revisions, decisions and dismissals
+        L->>DB: 2. Check Lost source, ownership, availability and current photo
+        alt Source is Found, missing or owned by another user
+            L-->>Owner: 2.1 Return 404 before contacting Matching
+        else Lost source admitted
+            loop While more results are needed and request budget remains
+                L->>M: 3. Request ten-item batches within the remaining work budget
+                M-->>L: 4. Return visually reranked text batches, scores and a continuation per hit
+                L->>DB: 5. Recheck source and Found candidate visibility, 30-day incident window, revisions, decisions and dismissals
+            end
+            L-->>Owner: 6. Return zero to three results with continuation if candidates remain
         end
-        L-->>Owner: 6. Return zero to three results with continuation if candidates remain
     end
     Owner->>L: 7. Fetch a revision-specific thumbnail with JWT
-    L->>DB: 8. Recheck ownership, current photos and visibility
+    L->>DB: 8. Recheck pair eligibility and current photos
     L->>T: 8.1 Look up original photo ID, revision and rendering version
     opt Cold cache entry
         L->>DB: 8.2 Read original payload once per key and replica
         L->>T: 8.3 Store rendered thumbnail bytes
     end
     Owner->>L: 9. PUT dismissal with the shown photo IDs and revisions
-    L->>DB: 10. Verify pair and insert owner review idempotently
+    L->>DB: 10. Verify pair eligibility and insert owner review idempotently
+    Owner->>L: 11. Check suggestion updates with JWT
+    L->>R: 11.1 Debit the separate listing-suggestion-updates policy
+    L->>DB: 11.2 Check Lost source, ownership, availability and revision
+    L->>M: 11.3 Request the current revision's update version with service key
+    M-->>L: 11.4 Return the update version
+    L->>DB: 11.5 Recheck Lost source, ownership, eligibility and photo revision
+    L-->>Owner: 12. Return version so the client can signal additions
 ```
 
 When a batch contains more visible hits than fit, the public cursor resumes after the
 third visible hit using Matching’s opaque ordering cursor. If the ranking configuration, source category, or active representation
-changes, Matching rejects the continuation and Listings returns 409. The page reads current data on every request. Unauthorized owners cannot access the
-feed or thumbnails. A stale thumbnail returns 404. Matching errors return 503 and
+changes, Matching rejects the continuation and Listings returns 409. The page reads current data on every request.
+A Found incident date can be up to 30 days before the Lost incident date, inclusive.
+A Found source or a source owned by another user returns 404 on all suggestion routes.
+A stale thumbnail returns 404. Matching errors return 503 and
 stale continuations return 409. Browsing does not write review history.
 An eligible source with no ready representation returns Pending while work is outstanding
 and Failed when current-photo preparation exhausts its attempts.
+The updates check returns just a version and has its own rate limit. A newer version can
+produce a banner while the owner continues to view the current ranking page.
 
 ## On-demand analysis of private drafts
 
@@ -651,6 +672,10 @@ The separate draft-analysis flow above handles explicit requests to process the 
 
 ## Review notes
 
+- 2026-12-03: Reviewed the loopback bindings for Auth and Matching in root Compose.
+  The Listings host routes still use `127.0.0.1:5081` and `127.0.0.1:5433`, and
+  analysis still calls `matching-service:8080` over the Compose network.
+
 - 2026-11-28: Listings now stages a version-1 `listings.listing.search-snapshot` for every
   change sequence of every affected published listing (Outbox flow arrows 2.2–2.3, RabbitMQ
   arrows 3–3.3, new snapshot sequence and backfill diagrams). It replaces the
@@ -815,7 +840,7 @@ sequenceDiagram
     M->>L: 9. Read rendered crop of the exact original revision
     M->>AI: 10. Generate DINOv3 embedding
     M->>DB: 11. Commit crop vector and switch active representation if still selected
-    Owner->>L: 12. Poll status and restart suggestions with a fresh cursor
+    Owner->>L: 12. Poll status, then restart suggestions for an owned Lost listing with a fresh cursor
 ```
 
 Listings checks ownership for drafts and open listings. It preserves the original

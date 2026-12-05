@@ -22,29 +22,37 @@ flowchart LR
     Web -->|"3.1.6 Request public account and confirmation flag"| Auth
     Web -->|"3.1.7 Page Open listings with authorId"| Listings
     Browser -->|"2.1.1 Select Verify email on own profile"| Web
-    Web -->|"2.1.2 POST /api/auth/me/verification-email with JWT"| Auth
+    Web -->|"2.1.2 POST /api/auth/me/verification-email with access cookie, browser marker and account ID"| Auth
     Browser -->|"2.2 Open Profile or return to its tab"| Web
-    Web -->|"2.3 GET /api/auth/me with JWT"| Auth
+    Web -->|"2.3 GET /api/auth/me with access cookie, browser marker and account ID"| Auth
     Browser -->|"2.3.1 Share one refresh for guarded navigation and protected HTTP requests"| Web
-    Web -->|"2.3.2 POST /api/auth/refresh with current refresh token"| Auth
-    Auth -->|"2.3.3 Return rotated credentials or reject expired session"| Web
+    Web -->|"2.3.2 POST /api/auth/refresh at startup or renewal with refresh cookie and browser marker"| Auth
+    Auth -->|"2.3.3 Set both rotated HttpOnly cookies and return session metadata, or reject expired session"| Web
     Web -->|"2.3.4 Resume waiting requests or return to sign-in on rejection"| Browser
     Browser -->|"2.4 Sign out from Profile"| Web
-    Web -->|"2.5 POST /api/auth/logout with refresh token"| Auth
+    Web -->|"2.5 POST /api/auth/logout with refresh cookie and browser marker"| Auth
+    Auth -->|"2.6 Revoke the session, expire both cookies and return 204"| Web
     Browser -->|"3.2 Choose a My listings filter on Profile"| Web
-    Web -->|"3.3 GET /api/listings/mine with JWT, filters, revisions and pagination"| Listings
+    Web -->|"3.3 GET /api/listings/mine with access cookie, browser marker, account ID and filters"| Listings
     Web -->|"3.3.1 PUT edited Open fields at expected revision"| Listings
     Web -->|"3.3.2 After owner confirms, POST withdraw for Open or DELETE private draft"| Listings
+    Browser -->|"3.3.3 Owner opens an Open Lost report to view suggestions"| Web
+    Web -->|"3.3.3.1 Check the owner suggestion version before a search and every 15 seconds while visible"| Listings
+    Listings -->|"3.3.3.2 Return a suggestion version so the browser can signal new results without replacing the displayed page"| Web
+    Web -->|"3.3.4 GET /api/listings/{id}/suggestions with owner authentication. Load more sends the returned cursor and appends results"| Listings
+    Listings -->|"3.3.5 Return ranked reports, processing status or error. Pending triggers a bounded initial retry. An expired cursor offers Reload suggestions"| Web
+    Web -->|"3.3.6 Fetch each suggested photo revision through its owner-authorized thumbnail URL"| Listings
     Browser -->|"3.4 Open draft card and GET owned draft, photo and analysis"| Web
     Browser -->|"3.5 Save partial fields with PATCH or confirm DELETE on profile"| Web
-    Web -->|"3.6 Forward owner JWT to draft routes"| Listings
-    Browser -->|"4. Create draft with photo, edit and publish with JWT"| Web
-    Web -->|"4.1 Forward body and Authorization header"| Listings
+    Web -->|"3.6 Forward owner access cookie and browser headers to draft routes"| Listings
+    Browser -->|"4. Create draft with photo, edit and publish as the owner"| Web
+    Web -->|"4.1 Forward body, access cookie and browser headers"| Listings
     Browser -->|"4.2 After draft creation, POST traits and embedding"| Web
     Web -->|"4.3 Forward both owner requests for outbox delivery"| Listings
     Browser -->|"4.4 Poll analysis while the owner edits; stop on completion, read error or timeout"| Web
     Web -->|"4.5 Read status and Qwen suggestions from Listings"| Listings
     Browser -->|"4.6 Save partial edits anytime; publish reviewed values after both results or an analysis error or timeout"| Web
+    Listings -->|"4.7 After successful Lost publication, Angular opens the report and loads suggestions via 3.3.4"| Web
 ```
 
 Nginx also routes the public Listings decision API. Matching and private photo routes remain internal. Each backend owns persistence and validation. Upstream HTTP errors reach Angular with their status, and the UI shows failures to the user. An unrecognized API route returns 404. Client-side page links resolve to the Angular entry point.

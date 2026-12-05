@@ -16,8 +16,8 @@ Unknown words, numbers and inscriptions remain searchable.
 
 ## Local setup
 
-1. Apply Listings migrations through `CatalogSearchRefresh` and Matching migrations through
-   `SparseTextRetrieval`. For local Kind, use `./k8s.sh deploy matching` and
+1. Apply Listings migrations through `RefreshMergedCategories` and Matching migrations through
+   `AutomaticSuggestions`. For local Kind, use `./k8s.sh deploy matching` and
    `./k8s.sh deploy listings` to run the respective migration Jobs. Keep the Listings
    Outbox Publish worker and Matching snapshot consumer enabled.
 2. The text stage runs in PostgreSQL. The example configuration has no external encoder.
@@ -41,8 +41,9 @@ PATCH response revision. The APIs on this branch use that sequence.
 | Publish | `POST /api/listings/drafts/{id}/publish` with the revision returned by PATCH. Expect 204 and navigate to `/listings/{id}`. |
 | Edit an Open listing | `PUT /api/listings/{id}` with the current `expectedRevision`, title, description, occurrence date, category IDs, selected traits and optional location, colour and coordinate pair. Expect 204. |
 | Reopen from My listings | `GET /api/listings/mine?state=Open&pageIndex=0&pageSize=12` with the owner token. Navigate with the selected row ID. |
-| Load the owner panel | `GET /api/listings/{id}/suggestions` using the owner's bearer token on the detail route. Reuse that route from My listings. |
-| Continue | Repeat GET with the returned `nextCursor` unchanged. On 409 discard the cursor and restart from the first page. |
+| Check for automatic suggestions | `GET /api/listings/{id}/suggestions/updates` using the Lost owner's bearer token. Read the decimal version at panel opening, while the tab is visible and before a fresh search. |
+| Open suggestions | `GET /api/listings/{id}/suggestions` using the Lost owner's bearer token automatically on opening the detail route, including from My listings. |
+| Load more | Repeat GET with the returned `nextCursor` and append results. On 409 keep the displayed results and offer **Reload suggestions** to get a new cursor. |
 | Show a preview | GET the relative `thumbnailUrl` with the same bearer token. In Angular request a blob and use an object URL. |
 | Dismiss | `PUT /api/listings/{id}/suggestions/{candidateId}/dismissal` with `sourcePhotoId`, `sourcePhotoRevision`, `candidatePhotoId` and `candidatePhotoRevision`. Refresh the feed after 204. |
 
@@ -52,14 +53,17 @@ The result contains `status`, `sourceRevision`, `sourcePhoto`, `items`, `nextCur
 It has not been calibrated as a probability. `matchScore` is null in the legacy mode.
 
 A public page returns zero to three reviewable items, using up to three text batches by default.
-An empty `Ready` page with `hasMoreCandidates: true` must still offer **Continue** using
+An empty `Ready` page with `hasMoreCandidates: true` still offers **Load more** using
 `nextCursor`. A 429 preserves that cursor for retry after `Retry-After`. `Pending` means the source projection, lexical backfill or image vector
 is being prepared. `Failed` means current DINO preparation exhausted retries. `CaughtUp` means a
 fresh read found no reviewable items. `EndOfResults` is an exhausted continuation.
 `Unavailable` means the source cannot participate. Use a fresh request without a cursor to
 discover newly published or newly embedded candidates. Listings rechecks ownership, visibility,
-photo and listing revisions, reservations, and dismissals. There is no Angular trigger call
-after publication.
+photo and listing revisions, reservations, and dismissals. The Angular panel shows
+**Sugestii noi disponibile** when the stored version advances. A version check keeps the
+displayed cards and their order. The owner can append the next group or select **Show new suggestions**
+to rank from the latest data. The update endpoint has its own rate limit and leaves the search
+and continuation budget available.
 
 ## TF-IDF, updates and query plan
 
@@ -78,7 +82,8 @@ matchScore = textWeight * textSimilarity + (1 - textWeight) * visualSimilarity
 
 The inverted index on `LexicalPostings(Term, ListingId)` discovers documents with at least
 one token in common. The shortlist joins dates, authors, availability and compatible
-current photo representations. Its numerator uses shared terms. Each norm includes every
+current photo representations. A Found incident date may be up to 30 calendar days before
+the Lost incident date. The text similarity numerator uses shared terms. Each norm includes every
 term in its document. Stored counts update per affected document in the snapshot transaction,
 including edits, withdrawals and release from reservation. Searches read one MVCC version of
 the counts and compute norms only for the source and the eligible overlapping candidates.
@@ -90,6 +95,17 @@ listing ID. A refill can fetch several independently reranked groups of ten in o
 statement. The cursor binds the source text fingerprint, crop or original image embedding,
 revision, ranking settings and corpus version. An incompatible cursor returns 409. Fresh
 reads discover new candidates. Reading the feed calls no model.
+
+### Automatic pairing
+
+Meaningful projection, embedding and active crop changes queue one affected report in the
+same PostgreSQL transaction. When the snapshot consumer is enabled, the worker evaluates
+that Lost or Found report against eligible reports of the opposite type. It uses the same
+text and visual evidence and score configuration as the ranked feed. It saves one canonical
+Lost–Found pair and increments the Lost report's version for a newly matched photo pair.
+Recalculating the score for the same photo revisions keeps the version. The queue is populated
+by committed changes. Migrations do not scan historical pairs, and the worker only evaluates
+queued reports. [Worker and update endpoint](../src/Services/Matching/README.md#automatic-suggestions-and-update-versions)
 
 ### Catalog changes
 

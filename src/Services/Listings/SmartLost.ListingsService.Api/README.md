@@ -77,8 +77,11 @@ Kind enables the pipeline and sets broker credentials, routing and internal serv
 
 ## Suggestions and Not my item
 
-Use the source owner's bearer token for `GET /api/listings/{id}/suggestions`. The
-response includes `sourceRevision`, `sourcePhoto`, `items`, `nextCursor`, and
+Use the Lost report owner's bearer token for `GET /api/listings/{id}/suggestions` to
+review Found candidates. The Found incident date can be up to 30 days before the Lost
+incident date, inclusive. Listings applies that eligibility rule to the feed, thumbnails
+and dismissals. Feed, updates, thumbnails and dismissals return 404 for a Found
+source. The response includes `sourceRevision`, `sourcePhoto`, `items`, `nextCursor`, and
 `hasUnreviewed` and `hasMoreCandidates`. Each item includes the listing ID and revision, title, current photo metadata,
 visual `similarity`, a separate ranking `matchScore`, and a relative `thumbnailUrl`. Fetch the thumbnail with the same bearer
 token. A withdrawn listing or stale candidate photo reference returns 404. Every request
@@ -91,7 +94,7 @@ in a Matching call. If three visible items are found before the end of a batch, 
 last per-item position determines where the next page starts.
 
 An HTTP 200 page may have `status: "Ready"`, `items: []`, `hasUnreviewed: false` and a
-non-null `nextCursor`. Show **Continue** whenever `hasMoreCandidates` is true (equivalently,
+non-null `nextCursor`. Show **Load more** whenever `hasMoreCandidates` is true (equivalently,
 whenever `nextCursor` is present). That means there are more ranked candidates to examine.
 It gives no guarantee of another visible suggestion. For example, with the first 30
 dismissed and candidate 31 eligible, the first page is empty and the next page can
@@ -122,9 +125,19 @@ An Angular client should keep the current page and the exact requested cursor in
 429 handler, then retry that same URL after the header delay. Budget exhaustion within an
 accepted request returns a 200 continuation.
 
-In the Angular client, enable **Continue** with `page.nextCursor !== null`. This
+In the Angular client, enable **Load more** with `page.nextCursor !== null`. This
 condition applies even when `page.items.length === 0`. The request can be retried
 with the same immutable query parameters.
+
+A Lost owner can check for additions using `GET /api/listings/{id}/suggestions/updates`.
+It returns a `version` as a decimal string for the current listing revision. A newer
+version than the one observed before a fresh search can be shown as an update while
+the user continues to view the current page. Zero can be returned before Matching
+has prepared the source or found any additions. The check verifies the listing's
+ownership, eligibility and current photo before and after the internal call. Missing
+or ineligible sources return 404, a revision conflict returns 409 and a Matching
+failure returns 503. It uses a separate `listing-suggestion-updates` token bucket
+with the same defaults and independent `Capacity` and `RefillInterval` settings.
 
 ```typescript
 // ListingsApi method. Import HttpErrorResponse and HttpParams from @angular/common/http,
@@ -183,7 +196,7 @@ Use `GET /api/listings?authorId={id}` for a public author profile. The response 
 Summaries contain ID/type/title/location/occurrence/publication date, categories and
 optional photo metadata. Details also include the author ID, description, colour, traits and content
 revision. The report page uses the author ID to fetch the public byline from Auth. Photo metadata contains only ID/format/byte size/revision. No private BlobKey,
-image URL or file bytes are included in the JSON. Anonymous clients can request `GET /api/listings/{id}/photo` for the original JPEG/PNG, or add `?preview=true` for a JPEG scaled proportionally to at most 480 pixels per side. Both variants return 404 for missing payloads, Draft or Closed listings. Returning metadata does not imply an uploaded image.
+image URL or file bytes are included in the JSON. Anonymous clients can request `GET /api/listings/{id}/photo` for a full-resolution JPEG or PNG in the uploaded format, or add `?preview=true` for a JPEG scaled proportionally to at most 480 pixels per side. Both variants apply the stored orientation to the pixels and re-encode the image without uploaded metadata such as EXIF/GPS. Full PNG responses retain transparency. Both variants return 404 for missing or unreadable payloads and for Draft or Closed listings. Listings retains the original for authorized draft reads and internal analysis.
 
 ## Local setup
 
@@ -415,8 +428,8 @@ temporary check did not connect to an application database. Hosted CI validation
 
 ## Focus on my item
 
-These owner-only operations are available in Development Swagger for both Lost and
-Found listings, including drafts and published listings after reviewing suggestions.
+These owner-only operations are available in Development Swagger for Lost and Found
+drafts and published listings.
 Use the bearer token and the current photo ID and revision from the draft details or
 suggestions response. The base path below is
 `/api/listings/{listingId}/focus/{photoId}/{revision}`.

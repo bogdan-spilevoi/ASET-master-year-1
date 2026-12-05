@@ -9,6 +9,7 @@ using SmartLost.ListingsService.Application.Dtos;
 using SmartLost.ListingsService.Application.Queries.GetListingById;
 using SmartLost.ListingsService.Application.Queries.GetListingPhoto;
 using SmartLost.ListingsService.Application.Queries.GetListings;
+using SmartLost.ListingsService.Domain.Errors;
 
 namespace SmartLost.ListingsService.Api.Controllers;
 
@@ -38,8 +39,8 @@ public sealed class ListingsController(ISender sender) : ControllerBase
             return this.ToActionResult(result);
         }
 
-        PhotoContentDto photo = result.Value;
-        return preview ? File(ListingPhotoPreview.Create(photo.Bytes), "image/jpeg") : File(photo.Bytes, photo.MediaType);
+        PhotoContentDto? photo = PublicListingPhotoRenderer.Render(result.Value.Bytes, preview);
+        return photo is null ? this.ToActionResult(Result.Failure(ListingErrors.NotFound)) : File(photo.Bytes, photo.MediaType);
     }
 
     [HttpGet("{id:guid}")]

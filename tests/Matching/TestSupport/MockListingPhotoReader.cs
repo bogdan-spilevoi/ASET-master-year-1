@@ -3,7 +3,7 @@ using SmartLost.MatchingService.Application.Contracts;
 using SmartLost.MatchingService.Application.Interfaces;
 using SmartLost.MatchingService.Domain.ValueObjects;
 
-namespace SmartLost.MatchingService.Infrastructure.Mock;
+namespace SmartLost.MatchingService.Tests.Support;
 
 public sealed class MockListingPhotoReader(MockPhotoCatalog catalog) : IListingPhotoReader
 {

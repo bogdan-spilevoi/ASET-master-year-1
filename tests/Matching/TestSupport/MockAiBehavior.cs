@@ -1,4 +1,4 @@
-namespace SmartLost.MatchingService.Infrastructure.Mock;
+namespace SmartLost.MatchingService.Tests.Support;
 
 public enum MockAiBehavior
 {

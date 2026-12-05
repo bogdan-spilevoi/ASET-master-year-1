@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -13,6 +14,7 @@ using SmartLost.MatchingService.Application.Services;
 using SmartLost.MatchingService.Domain.Entities;
 using SmartLost.MatchingService.Domain.ValueObjects;
 using SmartLost.MatchingService.Infrastructure.Persistence;
+using SmartLost.MatchingService.Tests.Support;
 using Testcontainers.PostgreSql;
 using Xunit;
 
@@ -35,11 +37,11 @@ public sealed class VisualSuggestionTests(VisualSuggestionTests.MatchingHost hos
         MatchingDbContext db = scope.ServiceProvider.GetRequiredService<MatchingDbContext>();
         await ClearAsync(db);
         ListingType candidateType = sourceType == ListingType.Lost ? ListingType.Found : ListingType.Lost;
-        int boundaryOffset = sourceType == ListingType.Lost ? -1 : 1;
+        int direction = sourceType == ListingType.Lost ? -1 : 1;
         SearchListing source = Add(db, sourceType, _date, [1f, 0f]);
-        SearchListing boundary = Add(db, candidateType, _date.AddDays(boundaryOffset), [1f, 0f]);
-        SearchListing laterFound = Add(db, candidateType, _date.AddDays(-boundaryOffset), [0f, 1f]);
-        Add(db, candidateType, _date.AddDays(2 * boundaryOffset), [1f, 0f]);
+        SearchListing boundary = Add(db, candidateType, _date.AddDays(30 * direction), [1f, 0f]);
+        SearchListing laterFound = Add(db, candidateType, _date.AddDays(-31 * direction), [0f, 1f]);
+        Add(db, candidateType, _date.AddDays(31 * direction), [1f, 0f]);
         Add(db, sourceType, _date, [1f, 0f]);
         await db.SaveChangesAsync();
 
@@ -214,7 +216,7 @@ public sealed class VisualSuggestionTests(VisualSuggestionTests.MatchingHost hos
             {
                 ["ConnectionStrings:MatchingDatabase"] = _database.GetConnectionString(),
                 ["ListingsPhotos:ApiKey"] = "test-only-visual-key",
-                ["MockAdapters:Enabled"] = "true",
+                ["AiRuntime:BaseUrl"] = "",
                 ["Matching:UseTextFirstSuggestions"] = "false"
             }));
             return base.CreateHost(builder);
@@ -223,6 +225,7 @@ public sealed class VisualSuggestionTests(VisualSuggestionTests.MatchingHost hos
         protected override void ConfigureWebHost(IWebHostBuilder builder)
         {
             builder.UseEnvironment("Production");
+            builder.ConfigureTestServices(services => services.AddSimulatedInference());
         }
 
         Task IAsyncLifetime.DisposeAsync()

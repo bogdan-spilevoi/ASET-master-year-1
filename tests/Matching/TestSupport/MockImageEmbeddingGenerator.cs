@@ -5,7 +5,7 @@ using SmartLost.MatchingService.Application.Contracts;
 using SmartLost.MatchingService.Application.Interfaces;
 using SmartLost.MatchingService.Application.Services;
 
-namespace SmartLost.MatchingService.Infrastructure.Mock;
+namespace SmartLost.MatchingService.Tests.Support;
 
 /// <summary>
 /// Deterministic DINOv3 stand-in. Each appearance token maps to a fixed pseudo-random direction, so photos

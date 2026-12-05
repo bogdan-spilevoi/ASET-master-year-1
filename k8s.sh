@@ -8,6 +8,7 @@ CLUSTER=smartlost-local
 CONTEXT=kind-smartlost-local
 NAMESPACE=smartlost
 KUBE_DIR=deploy/kubernetes
+MATCHING_AI_CONFIG="$KUBE_DIR/local/matching-ai/.env"
 LISTINGS_API_DOCKERFILE=src/Services/Listings/SmartLost.ListingsService.Api/Dockerfile
 LISTINGS_WORKER_DOCKERFILE=src/Services/Listings/SmartLost.ListingsService.Worker/Dockerfile
 LISTINGS_INFRA_PROJECT=src/Services/Listings/SmartLost.ListingsService.Infrastructure
@@ -30,7 +31,7 @@ help_text() {
     cat <<'HELP'
 Usage: ./k8s.sh COMMAND [TARGET]
 
-  up                        Create/reuse local Kind; build/load all; infra, migrate, rollout
+  up                        Validate AI settings, create/reuse Kind, build, migrate and roll out
   deploy [web|listings|auth|matching|rabbitmq|mailpit|all]
                             Rebuild/load and update an existing local cluster (default: all)
   build [TARGET]            Build images only (default: all)
@@ -51,6 +52,7 @@ Usage: ./k8s.sh COMMAND [TARGET]
 Build/load targets: listings-api (api), listings-worker (worker), listings-migrations (migrations),
 auth-api, auth-worker, auth-migrations, matching-api, matching-migrations, rabbitmq, listings, matching, auth, web, all.
 All cluster commands explicitly use kind-smartlost-local / namespace smartlost.
+Successful up and deploy runs clean unused older Kind imports when Python 3 is available.
 No command deletes database volumes, the namespace, or the cluster. No seed runs automatically.
 HELP
 }
@@ -73,7 +75,7 @@ create_cluster() {
 
 config_files() {
     local file
-    for file in "$KUBE_DIR/local/.env" "$KUBE_DIR/local/rabbitmq/.env" "$KUBE_DIR/local/auth/.env" "$KUBE_DIR/local/matching/.env" "$KUBE_DIR/local/redis/.env"; do
+    for file in "$KUBE_DIR/local/.env" "$KUBE_DIR/local/rabbitmq/.env" "$KUBE_DIR/local/auth/.env" "$KUBE_DIR/local/matching/.env" "$MATCHING_AI_CONFIG" "$KUBE_DIR/local/redis/.env"; do
         if [[ ! -e "$file" ]]; then
             (umask 077; cp "$file.example" "$file")
             printf 'Created %s; replace its placeholders before first startup.\n' "$file"
@@ -81,6 +83,43 @@ config_files() {
             printf 'Keeping existing %s\n' "$file"
         fi
     done
+}
+
+matching_ai_settings() {
+    local line base_url= api_key= base_url_found= api_key_found=
+    [[ -f "$MATCHING_AI_CONFIG" ]] || fail "Missing $MATCHING_AI_CONFIG. Run ./k8s.sh config and set base-url and api-key."
+
+    # Read only plain assignments. The values stay local and are sent to kubectl on stdin.
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        line=${line%$'\r'}
+        case "$line" in
+            ''|\#*) ;;
+            base-url=*)
+                [[ -z "$base_url_found" ]] || fail "Duplicate base-url in $MATCHING_AI_CONFIG."
+                base_url_found=yes
+                base_url=${line#base-url=} ;;
+            api-key=*)
+                [[ -z "$api_key_found" ]] || fail "Duplicate api-key in $MATCHING_AI_CONFIG."
+                api_key_found=yes
+                api_key=${line#api-key=} ;;
+            *) fail "Use plain base-url= and api-key= assignments in $MATCHING_AI_CONFIG." ;;
+        esac
+    done < "$MATCHING_AI_CONFIG"
+
+    [[ -n "$base_url" && "$base_url" != *replace-with-* ]] || fail "Set base-url in $MATCHING_AI_CONFIG to the AI runtime HTTPS origin."
+    local host_label='[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?'
+    local origin_pattern="^https://($host_label(\.$host_label)*\.?|\[[a-fA-F0-9:.]*:[a-fA-F0-9:.]*:[a-fA-F0-9:.]*\])(:[0-9]{1,5})?/?$"
+    [[ "$base_url" =~ $origin_pattern && "$base_url" != *:::* ]] ||
+        fail "base-url in $MATCHING_AI_CONFIG must be an HTTPS origin without a path, query, fragment or credentials."
+    if [[ "$base_url" =~ :([0-9]+)/?$ ]]; then
+        local port=${BASH_REMATCH[1]}
+        (( 10#$port >= 1 && 10#$port <= 65535 )) || fail "base-url in $MATCHING_AI_CONFIG has an invalid port."
+    fi
+    [[ -n "$api_key" && "$api_key" != replace-with-* && "$api_key" != *[[:space:][:cntrl:]]* &&
+        "$api_key" != \"*\" && "$api_key" != \'*\' ]] ||
+        fail "Set api-key in $MATCHING_AI_CONFIG to the shared AI runtime key without whitespace or surrounding quotes."
+
+    printf 'base-url=%s\napi-key=%s\n' "$base_url" "$api_key"
 }
 
 ensure_secret() {
@@ -171,14 +210,128 @@ build_images() {
     done <<< "$selected"
 }
 
-load_images() {
+lock_kind_images() {
+    # Retain this descriptor in the calling subshell until its load or cleanup completes.
+    if command -v python3 >/dev/null 2>&1; then
+        exec 9>>"${TMPDIR:-/tmp}/${CLUSTER}-${UID}-images.lock" || return 1
+        python3 -c 'import fcntl; fcntl.flock(9, fcntl.LOCK_EX)'
+    fi
+}
+
+load_images() (
     local selected target image
     selected=$(targets "$1")
+    lock_kind_images
     while IFS= read -r target; do
         image=$(image_for_target "$target")
         kind_local load docker-image "$image" --name "$CLUSTER"
     done <<< "$selected"
-}
+)
+
+cleanup_kind_images() (
+    if ! command -v python3 >/dev/null 2>&1; then
+        printf 'Warning: Kind image cleanup skipped because Python 3 is unavailable.\n' >&2
+        return 0
+    fi
+    if ! lock_kind_images; then
+        printf 'Warning: Kind image cleanup skipped because the image-load lock is unavailable.\n' >&2
+        return 0
+    fi
+    python3 - "$CLUSTER" "$CONTEXT" <<'PY' || printf 'Warning: Kind image cleanup did not complete. The rollout succeeded.\n' >&2
+from datetime import datetime, timedelta, timezone
+import json
+import re
+import subprocess
+import sys
+
+cluster, context = sys.argv[1:]
+kube = ('kubectl', '--context', context, '--request-timeout=10s')
+digest = re.compile(r'sha256:[a-f0-9]{64}')
+dated_import = re.compile(r'import-([0-9]{4}-[0-9]{2}-[0-9]{2})@sha256:[a-f0-9]{64}')
+cutoff = (datetime.now(timezone.utc).date() - timedelta(days=1)).isoformat()
+
+
+def output(*command):
+    return subprocess.check_output(command, text=True, timeout=90)
+
+
+def canonical(reference):
+    prefix = 'docker.io/library/'
+    return reference[len(prefix):] if reference.startswith(prefix) else reference
+
+
+def image_references(value):
+    if isinstance(value, dict):
+        for key, child in value.items():
+            if isinstance(child, str) and key in ('image', 'imageID', 'imageId', 'imageRef', 'reference'):
+                yield canonical(child)
+            else:
+                yield from image_references(child)
+    elif isinstance(value, list):
+        for child in value:
+            yield from image_references(child)
+
+
+def cleanup():
+    node, label, running = output('docker', 'inspect', '--type', 'container', '--format',
+        '{{.Id}} {{index .Config.Labels "io.x-k8s.kind.cluster"}} {{.State.Running}}',
+        f'{cluster}-control-plane').split()
+    if label != cluster or running != 'true':
+        raise ValueError('Docker container is not the running local Kind control plane')
+    runtime = ('docker', 'exec', node)
+    uid_query = ('get', 'namespace', 'kube-system', '-o', 'jsonpath={.metadata.uid}')
+    uid = output(*kube, *uid_query)
+    if not uid or uid != output(*runtime, 'kubectl', '--kubeconfig=/etc/kubernetes/admin.conf', *uid_query):
+        raise ValueError('Docker and kubectl do not point to the same Kind cluster')
+
+    workloads = json.loads(output(*kube, 'get',
+        'pods,deployments,statefulsets,daemonsets,jobs,cronjobs,replicasets,replicationcontrollers', '-A', '-o', 'json'))['items']
+    containers = json.loads(output(*runtime, 'crictl', 'ps', '-a', '-o', 'json'))['containers']
+    images = json.loads(output(*runtime, 'crictl', 'images', '-o', 'json'))['images']
+    entries = [line.split() for line in output(*runtime, 'ctr', '-n', 'k8s.io', 'images', 'ls').splitlines()[1:] if line.strip()]
+    if not workloads or not containers or not entries or any(len(row) < 3 or not digest.fullmatch(row[2]) for row in entries):
+        raise ValueError('Kind image inventory was incomplete')
+    references = set(image_references(workloads)) | set(image_references(containers))
+    references.update(canonical(line.split()[1]) for line in
+        output(*runtime, 'ctr', '-n', 'k8s.io', 'containers', 'list').splitlines()[1:] if line.strip())
+    protected_digests = {value for ref in references for value in digest.findall(ref)}
+    records = [(canonical(row[0]), row[2]) for row in entries]
+
+    candidates = []
+    for image in images:
+        image_id = image['id']
+        aliases = {canonical(ref) for ref in image.get('repoDigests', [])}
+        if image.get('pinned') is not False or image.get('repoTags') or not aliases or not digest.fullmatch(image_id):
+            continue
+        imports = [dated_import.fullmatch(alias) for alias in aliases]
+        if not all(match and match[1] < cutoff for match in imports):
+            continue
+        names = aliases | {image_id}
+        targets = {target for name, target in records if name in names}
+        # CRI removes every reference for an ID. Check containerd's references as well as CRI's list.
+        if {name for name, _ in records if name in names} != names or names & references or targets & protected_digests:
+            continue
+        if image_id in protected_digests or any(name not in names and target in targets for name, target in records):
+            continue
+        candidates.append(image_id)
+
+    if candidates:
+        output(*runtime, 'crictl', 'rmi', *candidates)
+        remaining = {image['id'] for image in json.loads(output(*runtime, 'crictl', 'images', '-o', 'json'))['images']}
+        removed = sum(image_id not in remaining for image_id in candidates)
+        print(f'Kind image cleanup removed {removed} unused older import(s).')
+        if removed != len(candidates):
+            raise ValueError('Some old imports could not be removed')
+    else:
+        print('Kind image cleanup found no unused older imports.')
+
+
+try:
+    cleanup()
+except (subprocess.SubprocessError, OSError, ValueError, KeyError, TypeError, IndexError) as error:
+    sys.exit(f'Kind image cleanup: {error}')
+PY
+)
 
 start_broker() {
     local restart=$1 existing
@@ -324,9 +477,10 @@ restart_target() {
 }
 
 deploy_target() {
-    local target=$1
+    local target=$1 create=${2:-no} ai_settings
     case "$target" in web|listings|auth|matching|rabbitmq|mailpit|all) ;; *) fail "Deploy target must be web, listings, auth, matching, rabbitmq, mailpit or all." ;; esac
-    check_cluster
+    case "$target" in matching|all) ai_settings=$(matching_ai_settings) ;; esac
+    if [[ "$create" == yes ]]; then create_cluster; else check_cluster; fi
     if [[ "$target" == mailpit ]]; then
         kube apply -f "$KUBE_DIR/base/namespace.yaml"
         start_mailpit yes
@@ -343,6 +497,11 @@ deploy_target() {
         rabbitmq) start_broker yes; return ;;
         all) start_broker yes ;;
         listings|auth|matching) start_broker no ;;
+    esac
+    case "$target" in
+        matching|all)
+            kube create secret generic matching-ai-runtime --from-env-file=/dev/stdin --dry-run=client -o yaml <<< "$ai_settings" |
+                kube apply -f - ;;
     esac
     case "$target" in listings|matching|all) start_redis ;; esac
     if [[ "$target" == matching ]]; then
@@ -437,8 +596,8 @@ esac
 case "$command_name" in
     help|-h|--help) help_text ;;
     config) [[ $# -eq 0 ]] || fail 'config takes no arguments.'; config_files ;;
-    up) [[ $# -eq 0 ]] || fail 'up takes no arguments.'; create_cluster; deploy_target all ;;
-    deploy) deploy_target "${1:-all}" ;;
+    up) [[ $# -eq 0 ]] || fail 'up takes no arguments.'; deploy_target all yes; cleanup_kind_images ;;
+    deploy) deploy_target "${1:-all}"; cleanup_kind_images ;;
     build) build_images "${1:-all}" ;;
     load) check_cluster; load_images "${1:-all}" ;;
     migrate) check_cluster; migrate_target "${1:-all}" ;;

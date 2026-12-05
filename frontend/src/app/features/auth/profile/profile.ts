@@ -55,7 +55,7 @@ export class Profile {
     const loginId = this.session.loginId;
     this.logoutError.set('');
     this.pending.set(true);
-    this.api.logout(active.refreshToken).subscribe({
+    this.api.logout().subscribe({
       next: () => {
         if (this.session.loginId === loginId) {
           this.session.signOut();

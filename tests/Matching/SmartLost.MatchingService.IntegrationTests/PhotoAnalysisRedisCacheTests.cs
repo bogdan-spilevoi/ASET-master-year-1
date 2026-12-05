@@ -11,6 +11,7 @@ using SmartLost.Contracts.Listings;
 using SmartLost.MatchingService.Application.Contracts;
 using SmartLost.MatchingService.Application.Interfaces;
 using SmartLost.MatchingService.Domain.ValueObjects;
+using SmartLost.MatchingService.Tests.Support;
 using StackExchange.Redis;
 using Testcontainers.Redis;
 using Xunit;
@@ -80,6 +81,7 @@ public sealed class PhotoAnalysisRedisCacheTests
             builder.ConfigureAppConfiguration(configuration => configuration.AddInMemoryCollection(Settings()));
             builder.ConfigureTestServices(services =>
             {
+                services.AddSimulatedInference();
                 services.RemoveAll<IListingPhotoReader>();
                 services.AddSingleton<IListingPhotoReader>(photos);
                 services.RemoveAll<IPhotoAnalyzer>();
@@ -93,7 +95,7 @@ public sealed class PhotoAnalysisRedisCacheTests
             {
                 ["ConnectionStrings:MatchingDatabase"] = "Host=unused;Database=unused",
                 ["ConnectionStrings:Redis"] = redisConnection,
-                ["MockAdapters:Enabled"] = "true"
+                ["AiRuntime:BaseUrl"] = ""
             };
         }
     }

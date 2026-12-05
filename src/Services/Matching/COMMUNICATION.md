@@ -1,9 +1,16 @@
 # Matching communication diagram
 
 Matching runs as an ASP.NET Core API with its own PostgreSQL database. The Application layer
-implements three MediatR use cases: suggestion ranking, embedding preparation and photo
-analysis. Every request passes through the profiling pipeline behavior and profiling
-decorators. The HTTP adapter calls the laptop runtime with mounted test images. Empty runtime URL selects explicitly enabled demo mocks. The separate ListingsPhotoClient reads uploaded photos on the private service listener. The internal analysis status route requires the shared service key. The demo routes run only in Development.
+implements suggestion ranking, embedding preparation, photo analysis and suggestion update
+reads through MediatR. Every request passes through the profiling pipeline behavior and profiling
+decorators. The HTTP adapter calls the configured laptop runtime. Development demo routes
+use mounted test images. The separate `ListingsPhotoClient` reads uploaded photos on the
+private service listener. The internal analysis status route requires the shared service key.
+Automated tests compose simulated photo and inference adapters.
+
+Browser cookie transport review for the shared ASP.NET Core library. Auth and Listings
+opt into the cookie adapter. Matching's private HTTP routes use the service key, and its
+event consumers use RabbitMQ credentials.
 
 
 
@@ -73,11 +80,11 @@ Arrow 4 is a separate trusted client operation. Upload does not dispatch it auto
 
 ## Current implemented interactions
 
-Solid arrows describe implemented paths. The runtime URL selects the inference adapter.
+Solid arrows describe the implemented runtime paths for Development requests.
 
 ```mermaid
 flowchart LR
-    Client["Developer / .http file / unit tests"]
+    Client["Developer / .http file"]
     Api["MatchingController / MatchingDemoController (Development only)"]
     Seeder["MatchingDemoSeeder"]
     Mediator["MediatR ISender"]
@@ -87,8 +94,7 @@ flowchart LR
     Selector["ProfiledCandidateSelector -> CandidateSelector"]
     Ranker["ProfiledRelevanceRanker -> RelevanceRanker"]
     AiDecorators["ProfiledImageEmbeddingGenerator / ProfiledPhotoAnalyzer"]
-    MockAi["Mock DINOv3 / Qwen adapters"]
-    MockPhotos["Photo reader: mock catalog or mounted JPEG/PNG revision"]
+    TestPhotos["Directory photo reader: mounted JPEG/PNG revision"]
     Profiler["MatchingProfiler / shared IProfilingContext"]
     Logs[("ILogger events 1301-1304 (container stdout)")]
     DB[("matchingservice PostgreSQL: SearchListings, ImageEmbeddings, EmbeddingPreparationTasks")]
@@ -110,15 +116,14 @@ flowchart LR
     Handler -->|"7. Embedding: load task/projection; commit claim"| UOW["MatchingUnitOfWork"]
     UOW -->|"7.0 SaveChanges with xmin concurrency"| DB
     UOW -->|"7.0.1 Competing update: DomainException -> HTTP 409"| Pipeline
-    Handler -->|"7.1 Read photo revision"| MockPhotos
+    Handler -->|"7.1 Read photo revision"| TestPhotos
     Handler -->|"7.2 Embedding call on pending task"| AiDecorators
-    Handler -->|"8.1 Analysis: recheck requested photo access every time"| MockPhotos
+    Handler -->|"8.1 Analysis: recheck requested photo access every time"| TestPhotos
     Handler -->|"8.2 After photo read succeeds, dispatch AnalyzePhotoContentQuery"| AnalysisCache["MediatR CachingBehavior / DistributedQueryCache"]
     AnalysisCache -->|"8.2.1 Read/write smartlost:matching:<env>:... (300-second absolute TTL)"| Redis[("Redis (Compose/Kind; process-local store without ConnectionStrings:Redis)")]
     AnalysisCache -->|"8.3 Miss, unreadable entry or Redis unavailable: analyze permitted photo bytes"| AiDecorators
     AnalysisCache -->|"8.4 Success: deserialized read-only labels, also on other replicas"| Handler
-    AiDecorators -->|"7.3 Bounded call with AI timeout"| MockAi
-    AiDecorators -->|"7.3.1 HTTP mode: POST image + API key via HTTPS tunnel"| Runtime["Laptop inference API"]
+    AiDecorators -->|"7.3 POST JPEG or PNG up to 10 MiB and 16 MP with API key over HTTPS"| Runtime["AI inference API"]
     Runtime -->|"7.3.2 Run two DINO slots and a shared Qwen slot for analysis and localization; DINO queue holds up to 16"| Models["DinoVision or QwenVision"]
     Models -->|"7.3.3 Vector/version or labels; failure becomes 502"| Runtime
     Runtime -->|"7.3.4 JSON, unavailable or timeout. Full DINO queue, 30s queue wait or busy Qwen returns 429 with Retry-After"| AiDecorators
@@ -159,7 +164,9 @@ Failure and retry paths that are implemented:
   retain the bounded AI call and error mapping. Successful nested label lists are frozen
   and come back from Redis as read-only lists; absolute expiry is 300 seconds. If Redis is
   unavailable or an entry is unreadable, inference runs once and the request still
-  succeeds; write failures are only logged (warning 2103/2104). HTTP mode sends the test image to the configured runtime; non-success or malformed responses follow the existing inference failure path.
+    succeeds; write failures are only logged (warning 2103/2104). The HTTP adapter sends the
+    test image to the configured runtime. Non-success or malformed responses follow the
+    existing inference failure path.
 
 ## Listing search snapshot projection
 
@@ -226,6 +233,36 @@ defers it. Other transient failures are retried up to the attempt limit. A repla
 or ineligible photo is marked obsolete rather than receiving a late result. Processing
 uses the configured DINOv3 adapter or the distinct synthetic adapter.
 
+### Automatic suggestion discovery
+
+```mermaid
+sequenceDiagram
+    participant P as Snapshot, embedding or crop writer
+    participant DB as Matching PostgreSQL
+    participant W as Automatic suggestion worker
+    participant L as Listings API for Lost owners
+    participant A as Matching internal API
+    P->>DB: 1. Commit a changed projection or current photo representation
+    DB->>DB: 1.1 Queue the affected report in the same transaction
+    W->>DB: 2. Rank eligible opposite reports, allowing Found up to 30 days before Lost by default
+    DB->>DB: 2.1 Save canonical pairs and advance the Lost version for a new photo pair
+    W->>DB: 2.2 Commit the results and remove the processed work token
+    alt Storage failure
+        W->>DB: 2.3 Defer the same queued work for retry
+    end
+    L->>A: 3. Read suggestion-updates with owner-checked revision and service key
+    A->>DB: 3.1 Read the persisted version for the requested Lost projection
+    A-->>L: 3.2 Return a decimal version or 409 for a newer projection
+```
+
+The worker runs alongside the snapshot consumer and uses the configured ranking score and
+saved vectors. Changes to the same report merge into one queued row. A later write keeps its
+own work token while the earlier evaluation completes. Scoring the same photo pair again keeps
+its version. Migration `AutomaticSuggestions` installs the queue and triggers without an
+automatic historical backfill. The update read returns zero for Found projections. The
+Lost owner's panel uses its version to signal new suggestions while keeping the displayed
+page and cursor. The owner can browse or request a fresh ranking explicitly.
+
 ## Database schema and pgvector
 
 Compose, Kubernetes and the integration tests run Matching's database on the digest-pinned
@@ -286,7 +323,7 @@ sequenceDiagram
     A->>A: 2. Verify X-Listings-Photo-Key
     A->>Q: 3. Validate page request and read source with ranked candidates
     Q->>DB: 4. Execute one search statement with the source revision and cursor
-    DB->>DB: 4.1 Apply eligibility and dates, shortlist by TF-IDF cosine in batches of ten
+    DB->>DB: 4.1 Apply the shared default 30-day date tolerance and shortlist by TF-IDF cosine in batches of ten
     DB->>DB: 4.2 Within each batch compare DINO vectors and order by weighted text and image score then UUID
     DB-->>Q: 5. Source metadata, ranked revisions, raw distances and full-precision ordering keys
     Q-->>A: 6. Return status, similarities and per-hit continuations for ready rows
@@ -313,19 +350,23 @@ its `matching-db-data` volume is not adopted. Solid arrows show the configured l
 ```mermaid
 flowchart LR
     Operator["Developer / k8s.sh in explicit kind-smartlost-local context"]
+    AiConfig["Ignored local/matching-ai/.env"]
+    AiSecret["Required matching-ai-runtime Secret"]
     Build["Matching Dockerfile: default runtime + opt-in migrations target"]
     Images["Kind node image store"]
     Config["ConfigMaps matching-settings + matching-environment; Secret matching-credentials"]
     Database["Headless matching-db:5432 / one PostgreSQL 16 + pgvector pod (UID 70)"]
     Storage[("PVC: database-data-matching-db-0")]
     Migration["Job matching-migrate: EF bundle"]
-    Pod["Deployment matching-service: 2 API pods on :8080 (Development, mocks on)"]
+    Pod["Deployment matching-service: 2 API pods on :8080 (Development)"]
     Service["ClusterIP matching-service:80"]
     Forward["kubectl port-forward: localhost:5083"]
     Client["Browser / HTTP client"]
+    Operator -->|"0. Validate local HTTPS origin and shared key before cluster work"| AiConfig
     Operator -->|"1. Build API and migration images"| Build
     Build -->|"2. Load both images into Kind"| Images
-    Operator -->|"3. Create namespace, Secret, DB Service and StatefulSet; wait for pg_isready"| Database
+    AiConfig -->|"2.1 After namespace setup, apply validated AI settings"| AiSecret
+    Operator -->|"3. Create database Secret, Service and StatefulSet; wait for pg_isready"| Database
     Database -->|"3.1 Initialize or reopen PostgreSQL data"| Storage
     Config -->|"3.2 PostgreSQL password"| Database
     Operator -->|"4. Recreate finished Job; refuse while one is active"| Migration
@@ -333,6 +374,8 @@ flowchart LR
     Migration -->|"4.2 Apply checked-in migrations (EnablePgvector: extension + REINDEX); exit success or failure"| Database
     Operator -->|"5. Apply Matching overlay objects only after Job success; restart pods"| Pod
     Config -->|"5.1 JSON at /app/appsettings.json, envFrom environment, connection Secret"| Pod
+    AiSecret -->|"5.2 Set AiRuntime__BaseUrl and AiRuntime__ApiKey"| Pod
+    Pod -->|"5.3 Send authenticated HTTPS inference requests"| Laptop["Laptop inference API"]
     Pod -->|"6. Readiness /health/ready: connect + read migration history"| Database
     Pod -->|"6.1 Use-case reads/writes (numbered flow above)"| Database
     Client -->|"7. HTTP localhost:5083 (Swagger, Development-only routes)"| Forward
@@ -345,14 +388,14 @@ flowchart LR
     Pod -->|"10. Snapshot and draft-analysis consumers poll their queues (see snapshot sequence)"| Broker
 ```
 
-Failure paths: a failed migration Job exits nonzero, is retained for its logs and stops the
-helper before arrow 5; `backoffLimit: 0` means it is not retried automatically. Startup
-and liveness call `/health/live`, which runs no checks, so a PostgreSQL outage marks the
+Missing or malformed AI values stop the helper at arrow 0. A failed migration Job exits
+nonzero, is retained for its logs and stops the helper before arrow 5. The Job uses
+`backoffLimit: 0`. Startup and liveness call `/health/live`, which runs no checks, so a PostgreSQL outage marks the
 pod unready (arrow 6 returns 503) without restarting it. Readiness never runs a mutating
 endpoint, the demo seed or a migration. Kubernetes restarts crashed containers and recreates
 deleted pods; the PVC survives database pod replacement but not namespace or cluster
-deletion. Swagger and the test endpoints exist only because the local overlay patches
-`matching-environment` to `Development` and `MockAdapters__Enabled=true`. The photo-analysis cache is the shared Redis
+deletion. The local overlay sets `matching-environment` to `Development` for Swagger
+and the demo endpoints. The photo-analysis cache is the shared Redis
 (arrow 9.1), so entries survive API pod replacement. Redis readiness is not part of the
 API readiness probe, and a Redis outage only reruns inference. Matching
 has no NodePort or Kind host mapping. Its test endpoints do not call Listings.
@@ -364,9 +407,10 @@ round-trip them through temporary XMI files. Runtime code does not reference Mod
 
 ## Data ownership
 
-Matching owns the search projection and model evidence in its own database. Its workers
-read authorized photo revisions through Listings. Listings owns review history and applies
-current reservations, recoveries and revision-specific pair rejections to each ranked batch.
+Matching owns the search projection, model evidence, automatic pairs and per-report update
+versions in its own database. Its workers read authorized photo revisions through Listings.
+Listings owns review history and applies current reservations, recoveries and revision-specific
+pair rejections to each ranked batch.
 
 ## Source references
 
@@ -383,6 +427,19 @@ current reservations, recoveries and revision-specific pair rejections to each r
 - [Proposed matching components](../../../docs/diagrams/member-5/smartlost-matching-components.puml)
 
 ## Review notes
+
+- 2026-12-03: Compose publishes the Matching API as `127.0.0.1:8081:8080` and
+  PostgreSQL as `127.0.0.1:5434:5432`. Listings still reaches
+  `matching-service:8080`, and Matching uses `matching-db:5432` inside the Compose
+  network. The Kind and service communication flows still apply.
+
+- 2026-12-03: Kind validates the ignored AI settings before cluster work and supplies
+  both values through the required `matching-ai-runtime` Secret. The API calls the real
+  inference runtime. Automated tests explicitly compose simulated adapters.
+
+- 2026-12-03: The pgvector unit test now shares one `MapCoordinates` migration ID
+  constant for upgrade and rollback SQL generation. The same SQL assertions run
+  offline against the EF model, so the runtime diagrams still apply.
 
 - 2026-11-29: CI now filters out the opt-in `BenchmarkExactSearch` from the required
   Matching test run. The change affects test selection only. The HTTP, broker, database
@@ -516,3 +573,5 @@ shared Outbox publisher. The updated claim and drain behavior applies to Auth an
 BuildingBlocks rate-limit review. Matching keeps its internal request and response contract. Listings charges the public user budget and caps the number of text batches in each internal request.
 
 A version-1 publication snapshot can also carry a latitude and longitude. Matching stores both with the same sequence check, so a pin-only report remains eligible even when the owner omits the landmark.
+
+Profiling test review. The HTTP tests exercise slow success and a hanging adapter with separate deadlines. The runtime still maps an inference timeout to HTTP 503 with `matching.inference_timed_out`.

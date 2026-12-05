@@ -20,19 +20,17 @@ namespace SmartLost.MatchingService.IntegrationTests;
 
 public sealed partial class ListingsSuggestionFeedTests
 {
-    [Theory]
-    [InlineData(ListingType.Lost, ListingType.Found)]
-    [InlineData(ListingType.Found, ListingType.Lost)]
-    public async Task BrokerJourneyFindsTheTwentyFirstItemAfterPagingAndDismissals(ListingType sourceType, ListingType candidateType)
+    [Fact]
+    public async Task BrokerJourneyFindsTheTwentyFirstItemAfterPagingAndDismissals()
     {
         await using var system = new SuggestionHosts(brokered: true);
         await system.StartAsync();
         var images = new JourneyImages(system);
         Guid category = await AddJourneyCategoryAsync(system);
-        JourneyPhoto source = await PublishPhotoAsync(system, images, sourceType, category, 1, [1f, 0f]);
+        JourneyPhoto source = await PublishPhotoAsync(system, images, ListingType.Lost, category, 1, [1f, 0f]);
         for (int index = 2; index <= 21; index++)
         {
-            await PublishPhotoAsync(system, images, candidateType, category, index, [1f, 0f]);
+            await PublishPhotoAsync(system, images, ListingType.Found, category, index, [1f, 0f]);
         }
         await system.PublishOutboxAsync(21);
         await WaitForReadyCountAsync(system, 21);
@@ -58,7 +56,7 @@ public sealed partial class ListingsSuggestionFeedTests
         Assert.Equal(20, seen.Count);
         Assert.Equal(SuggestionFeedState.CaughtUp, (await ReadAsync(owner, source.Draft.ListingId)).Status);
 
-        JourneyPhoto newItem = await PublishPhotoAsync(system, images, candidateType, category, 22, [-1f, 0f]);
+        JourneyPhoto newItem = await PublishPhotoAsync(system, images, ListingType.Found, category, 22, [-1f, 0f]);
         await system.PublishOutboxAsync(1);
         await system.WaitForPreparationAsync(newItem.Draft.ListingId, EmbeddingPreparationState.Ready);
         SuggestionFeedDto fresh = await ReadAsync(owner, source.Draft.ListingId);
@@ -117,26 +115,27 @@ public sealed partial class ListingsSuggestionFeedTests
         system.Models.Locate = () => throw new AiInferenceException("Qwen offline");
         var images = new JourneyImages(system);
         Guid category = await AddJourneyCategoryAsync(system);
-        JourneyPhoto source = await PublishPhotoAsync(system, images, ListingType.Found, category, 1, [1f, 0f]);
-        JourneyPhoto ready = await PublishPhotoAsync(system, images, ListingType.Lost, category, 2, [0f, 1f]);
+        JourneyPhoto found = await PublishPhotoAsync(system, images, ListingType.Found, category, 1, [1f, 0f]);
+        JourneyPhoto lost = await PublishPhotoAsync(system, images, ListingType.Lost, category, 2, [0f, 1f]);
         await system.PublishOutboxAsync(2);
         await WaitForReadyCountAsync(system, 2);
-        using HttpClient owner = system.Client(source.OwnerId);
-        SuggestionFeedDto ordinary = await ReadAsync(owner, source.Draft.ListingId);
-        Assert.Equal(ready.Draft.ListingId, Assert.Single(ordinary.Items).ListingId);
-        await AssertThumbnailAsync(owner, ordinary.Items[0]);
+        using HttpClient foundOwner = system.Client(found.OwnerId);
+        using HttpClient lostOwner = system.Client(lost.OwnerId);
+        SuggestionFeedDto ordinary = await ReadAsync(lostOwner, lost.Draft.ListingId);
+        Assert.Equal(found.Draft.ListingId, Assert.Single(ordinary.Items).ListingId);
+        await AssertThumbnailAsync(lostOwner, ordinary.Items[0]);
 
-        string focus = FocusPath(source.Draft);
+        string focus = FocusPath(found.Draft);
         var proposed = new ProposeFocusRequest(Guid.NewGuid(), "blue bag");
-        using HttpResponseMessage localization = await owner.PostAsJsonAsync(focus + "/proposals", proposed);
+        using HttpResponseMessage localization = await foundOwner.PostAsJsonAsync(focus + "/proposals", proposed);
         Assert.Equal(HttpStatusCode.Accepted, localization.StatusCode);
-        FocusOverview unavailable = await WaitForFocusAsync(owner, focus, proposed.OperationId, "Failed");
+        FocusOverview unavailable = await WaitForFocusAsync(foundOwner, focus, proposed.OperationId, "Failed");
         Assert.Null(unavailable.ActiveCropId);
         var manual = new ConfirmFocusRequest(Guid.NewGuid(), new FocusBox(0, 0, 700, 700), null);
-        await ConfirmAsync(owner, focus, manual);
-        FocusOverview focused = await WaitForFocusAsync(owner, focus, manual.OperationId, "Ready");
+        await ConfirmAsync(foundOwner, focus, manual);
+        FocusOverview focused = await WaitForFocusAsync(foundOwner, focus, manual.OperationId, "Ready");
         Assert.Equal(manual.OperationId, focused.ActiveCropId);
-        Assert.Equal(1d, Assert.Single((await ReadAsync(owner, source.Draft.ListingId)).Items).Similarity);
+        Assert.Equal(1d, Assert.Single((await ReadAsync(lostOwner, lost.Draft.ListingId)).Items).Similarity);
 
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -154,7 +153,7 @@ public sealed partial class ListingsSuggestionFeedTests
         {
             await entered.Task.WaitAsync(TimeSpan.FromSeconds(20));
             Assert.Equal(SuggestionFeedState.Pending, (await ReadAsync(newOwner, outage.Draft.ListingId)).Status);
-            Assert.Equal(ready.Draft.ListingId, Assert.Single((await ReadAsync(owner, source.Draft.ListingId)).Items).ListingId);
+            Assert.Equal(found.Draft.ListingId, Assert.Single((await ReadAsync(lostOwner, lost.Draft.ListingId)).Items).ListingId);
         }
         finally
         {
@@ -163,7 +162,7 @@ public sealed partial class ListingsSuggestionFeedTests
 
         await system.WaitForPreparationAsync(outage.Draft.ListingId, EmbeddingPreparationState.Failed);
         Assert.Equal(SuggestionFeedState.Failed, (await ReadAsync(newOwner, outage.Draft.ListingId)).Status);
-        Assert.Equal(ready.Draft.ListingId, Assert.Single((await ReadAsync(owner, source.Draft.ListingId)).Items).ListingId);
+        Assert.Equal(found.Draft.ListingId, Assert.Single((await ReadAsync(lostOwner, lost.Draft.ListingId)).Items).ListingId);
         Assert.Equal((4, 1, 0), (system.Models.DinoCalls, system.Models.LocalizationCalls, system.Models.LabelCalls));
     }
 

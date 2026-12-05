@@ -56,7 +56,8 @@ public sealed class ListingSnapshotBroker : IAsyncLifetime
         return new Dictionary<string, string?>
         {
             ["ConnectionStrings:MatchingDatabase"] = Database.GetConnectionString(),
-            ["MockAdapters:Enabled"] = "true",
+            ["AiRuntime:BaseUrl"] = "",
+            ["DraftAnalysis:TraitsModelVersion"] = "mock-labels-v1",
             ["Matching:UseTextFirstSuggestions"] = "false",
             ["ListingsPhotos:ApiKey"] = "test-only-photo-key",
             ["ListingSnapshots:ConsumerEnabled"] = "true",

@@ -170,7 +170,8 @@ public sealed partial class ListingsSuggestionFeedTests
         Assert.Equal(HttpStatusCode.NoContent, published.StatusCode);
         await db.Entry(draft).ReloadAsync();
         await system.ProjectAsync(draft, null);
-        Assert.Equal(opposite.Id, Assert.Single((await ReadAsync(owner, draft.Id)).Items).ListingId);
+        using HttpClient lostOwner = system.Client(opposite.AuthorId);
+        Assert.Equal(draft.Id, Assert.Single((await ReadAsync(lostOwner, opposite.Id)).Items).ListingId);
         Assert.Equal((1, 3, 0), (system.Models.DinoCalls, system.Models.LocalizationCalls, system.Models.LabelCalls));
     }
 

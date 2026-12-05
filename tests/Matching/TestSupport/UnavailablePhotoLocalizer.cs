@@ -3,7 +3,7 @@ using SmartLost.MatchingService.Application.Contracts;
 using SmartLost.MatchingService.Application.Exceptions;
 using SmartLost.MatchingService.Application.Interfaces;
 
-namespace SmartLost.MatchingService.Infrastructure.Focus;
+namespace SmartLost.MatchingService.Tests.Support;
 
 public sealed class UnavailablePhotoLocalizer : IPhotoLocalizer
 {

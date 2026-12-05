@@ -115,7 +115,7 @@ unconsumed tokens or bind tokens to the target email.)
 
 ```mermaid
 flowchart LR
-    Client["HTTP client with Bearer JWT"]
+    Client["Browser access cookie or API client bearer JWT"]
     Middleware["JWT authentication + endpoint [Authorize]"]
     API["AuthController"]
     Pipeline["MediatR AuthorizationBehavior"]
@@ -123,7 +123,7 @@ flowchart LR
     User["ICurrentUser / HttpCurrentUser"]
 
     Client -->|"1. GET /api/auth/me"| Middleware
-    Middleware -->|"1.1 Validate JWT and allow endpoint"| API
+    Middleware -->|"1.1 Validate JWT. In browser mode, check origin and expected account"| API
     API -->|"1.2 Dispatch query"| Pipeline
     Pipeline -->|"1.3 Require authenticated ICurrentUser"| Query
     Query -->|"1.4 Read user ID from validated identity"| User
@@ -147,7 +147,7 @@ sequenceDiagram
     participant Auth as Auth API
     participant DB as Auth PostgreSQL
     participant Worker as Auth email worker
-    Owner->>Auth: 1. POST /api/auth/me/verification-email with bearer token
+    Owner->>Auth: 1. POST /api/auth/me/verification-email with access cookie and browser headers
     Auth->>DB: 2. Lock the authenticated account and check confirmation and latest token
     opt Unconfirmed and no token issued in the past minute
         Auth->>DB: 3. Commit a new token hash and encrypted outbox request together
@@ -163,13 +163,13 @@ sequenceDiagram
     actor Browser
     participant Auth as Auth API and LogoutCommand
     participant DB as Auth PostgreSQL
-    Browser->>Auth: 1. POST /api/auth/logout with refresh token
+    Browser->>Auth: 1. POST /api/auth/logout with refresh cookie and same-origin marker
     Auth->>DB: 2. Resolve token hash to its session
     Auth->>DB: 3. For a known session, set RevokedAtUtc if still active
-    Auth-->>Browser: 4. Return 204, including a repeat request
+    Auth-->>Browser: 4. Expire both HttpOnly cookies and return 204, including a repeat request
 ```
 
-Malformed tokens return 400. Following a network or server failure, the profile offers another sign-out attempt. Successful revocation prevents further rotation for that session; existing bearer JWTs retain their signed lifetime.
+Malformed JSON tokens return 400. Following a network or server failure, the profile offers another sign-out attempt. Successful revocation prevents further rotation for that session. Issued access JWTs retain their signed lifetime.
 
 ## Refresh and replay handling
 
@@ -182,7 +182,7 @@ flowchart LR
     Tokens["TokenService"]
     DB[("Auth PostgreSQL via AuthDbContext")]
 
-    Client -->|"1. POST /api/auth/refresh, shared by concurrent Angular requests in one tab"| API
+    Client -->|"1. POST /api/auth/refresh at startup or renewal with refresh cookie, or with a JSON token for API clients"| API
     API -->|"1.1 Dispatch validated command"| Handler
     Handler -->|"1.2 RefreshAsync"| Session
     Session -->|"1.3 Hash supplied token; load history, session and user"| DB
@@ -191,13 +191,17 @@ flowchart LR
     Session -->|"1.5a Replay or rotation conflict: revoke that session"| DB
     Session -->|"1.6 Return success or invalid-token result"| Handler
     Handler -->|"1.7 Return result"| API
-    API -->|"1.8 AuthResponse or error response"| Client
+    API -->|"1.8 Return metadata and rotated cookies to the browser or a JSON token pair to API clients. Rejection expires browser cookies"| Client
 ```
 
 Steps 1.4–1.5 are the valid-token path; 1.5a is the alternative replay/conflict path.
 Unknown tokens and expired/revoked sessions return an invalid-token result without
 rotation. Rotation preserves the session's original expiry. Refresh/session events
 are local domain events and are not exported to the outbox.
+
+Successful browser registration and login set both cookies using the same response path.
+The browser marker is required to use them. The Auth and Listings APIs check same-origin
+request metadata and the expected account before using the access cookie. [Browser session contract](../../../docs/AUTHSERVICE.md#browser-sessions)
 
 ## Durable profile notification and delivery
 
@@ -290,6 +294,10 @@ on `http://localhost:8025` through `./k8s.sh ui mailpit`.
 - [Auth Kubernetes manifests](../../../deploy/kubernetes/base/auth), [Mailpit manifests](../../../deploy/kubernetes/base/mailpit) and [Auth migration Job](../../../deploy/kubernetes/migrations/auth-job.yaml)
 
 ## Review notes
+
+- 2026-12-03: Compose publishes the Auth API as `127.0.0.1:8080:8080` and
+  PostgreSQL as `127.0.0.1:5432:5432`. The API and email worker still use
+  `auth-db:5432` on the Compose network, so the Auth diagrams still apply.
 
 - 2026-11-28: Reviewed the shared BuildingBlocks change that adds `RabbitMqQueueConsumer`
   and a Hosting abstractions dependency to Messaging.RabbitMq. Auth does not register the

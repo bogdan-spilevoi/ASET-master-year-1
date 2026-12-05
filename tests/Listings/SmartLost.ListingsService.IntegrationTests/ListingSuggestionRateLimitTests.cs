@@ -167,6 +167,11 @@ public sealed class ListingSuggestionRateLimitTests
             return Task.FromResult(new VisualSuggestionsResponse(VisualSuggestionStatus.Ready, listingId, sourceRevision, _source.Id, _source.Revision, [], null));
         }
 
+        public Task<SuggestionUpdatesDto> ReadUpdatesAsync(Guid listingId, int sourceRevision, CancellationToken token)
+        {
+            return Task.FromResult(new SuggestionUpdatesDto("0"));
+        }
+
         public Task<SuggestionSnapshot?> ReadAsync(Guid ownerId, Guid listingId, Guid[] candidateIds, CancellationToken token)
         {
             Interlocked.Increment(ref _listingReads);

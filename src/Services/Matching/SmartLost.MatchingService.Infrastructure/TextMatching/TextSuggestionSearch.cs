@@ -15,7 +15,32 @@ namespace SmartLost.MatchingService.Infrastructure.TextMatching;
 
 public sealed class TextSuggestionSearch(MatchingDbContext db, MatchingOptions options) : ITextSuggestionSearch
 {
-    private static readonly string _searchSql = LoadSearchSql();
+    private static readonly string _candidatesSql = VisualSuggestionSearch.RepresentationCtes + ",\n" + ReadSql("TextSuggestionCandidates.sql");
+    private static readonly string _scoringSql = ReadSql("TextSuggestionScoring.sql");
+    private static readonly string _searchSql = WithScoring(ReadSql("TextSuggestionPageBatch.sql")) + ReadSql("TextSuggestionSearch.sql");
+
+    internal static string WithScoring(string batchSql)
+    {
+        return _candidatesSql + batchSql + _scoringSql;
+    }
+
+    internal static NpgsqlParameter[] ScoringParameters(MatchingOptions options, Guid listingId, int revision, TextSuggestionCursor? prior)
+    {
+        return
+        [
+            new NpgsqlParameter<Guid>("listing_id", listingId),
+            new NpgsqlParameter<int>("source_revision", revision),
+            new NpgsqlParameter<string>("model", options.EmbeddingVersion.ModelVersion),
+            new NpgsqlParameter<string>("preprocessing", options.EmbeddingVersion.PreprocessingVersion),
+            new NpgsqlParameter<int>("days", options.FoundBeforeLostToleranceDays),
+            new NpgsqlParameter<bool>("has_cursor", prior is not null),
+            new NpgsqlParameter<Guid>("cursor_embedding", prior?.EmbeddingId ?? Guid.Empty),
+            new NpgsqlParameter<string>("cursor_fingerprint", prior?.Fingerprint ?? string.Empty),
+            new NpgsqlParameter<long>("cursor_corpus", prior?.CorpusVersion ?? 0),
+            new NpgsqlParameter<double>("text_weight", options.TextSimilarityWeight),
+            new NpgsqlParameter<double>("visual_weight", 1 - options.TextSimilarityWeight)
+        ];
+    }
 
     public async Task<Result<VisualSuggestionsResponse>> SearchAsync(Guid listingId, int revision, int limit,
         string? cursor, CancellationToken cancellationToken)
@@ -36,21 +61,13 @@ public sealed class TextSuggestionSearch(MatchingDbContext db, MatchingOptions o
         // Normal reads rank one batch. Refills may request several independently ranked batches in one round trip.
         int windowSize = (limit + LexicalRanking.BatchSize - 1) / LexicalRanking.BatchSize * LexicalRanking.BatchSize;
         List<TextSuggestionRow> rows = await db.Database.SqlQueryRaw<TextSuggestionRow>(_searchSql,
-            new NpgsqlParameter<Guid>("listing_id", listingId),
-            new NpgsqlParameter<int>("source_revision", revision),
-            new NpgsqlParameter<string>("model", options.EmbeddingVersion.ModelVersion),
-            new NpgsqlParameter<string>("preprocessing", options.EmbeddingVersion.PreprocessingVersion),
-            new NpgsqlParameter<int>("days", options.FoundBeforeLostToleranceDays),
-            new NpgsqlParameter<bool>("has_cursor", prior is not null),
-            new NpgsqlParameter<Guid>("cursor_embedding", prior?.EmbeddingId ?? Guid.Empty),
-            new NpgsqlParameter<string>("cursor_fingerprint", prior?.Fingerprint ?? string.Empty),
-            new NpgsqlParameter<long>("cursor_corpus", prior?.CorpusVersion ?? 0),
+        [
+            .. ScoringParameters(options, listingId, revision, prior),
             new NpgsqlParameter<int>("batch_offset", batch * LexicalRanking.BatchSize),
             new NpgsqlParameter<int>("lookahead", windowSize + 1),
             new NpgsqlParameter<int>("window_size", windowSize),
-            new NpgsqlParameter<int>("batch_size", LexicalRanking.BatchSize),
-            new NpgsqlParameter<double>("text_weight", options.TextSimilarityWeight),
-            new NpgsqlParameter<double>("visual_weight", 1 - options.TextSimilarityWeight)).ToListAsync(cancellationToken);
+            new NpgsqlParameter<int>("batch_size", LexicalRanking.BatchSize)
+        ]).ToListAsync(cancellationToken);
 
         TextSuggestionRow source = rows[0];
         if (source.SourceRevision > revision)
@@ -97,13 +114,12 @@ public sealed class TextSuggestionSearch(MatchingDbContext db, MatchingOptions o
             source.SourceRevision, source.CurrentPhotoId, source.CurrentPhotoRevision, suggestions, next));
     }
 
-    private static string LoadSearchSql()
+    private static string ReadSql(string resourceName)
     {
-        const string ResourceName = nameof(TextSuggestionSearch) + ".sql";
-        using Stream stream = typeof(TextSuggestionSearch).Assembly.GetManifestResourceStream(ResourceName)
-            ?? throw new InvalidOperationException($"Missing embedded SQL resource '{ResourceName}'.");
+        using Stream stream = typeof(TextSuggestionSearch).Assembly.GetManifestResourceStream(resourceName)
+            ?? throw new InvalidOperationException($"Missing embedded SQL resource '{resourceName}'.");
         using var reader = new StreamReader(stream);
-        return VisualSuggestionSearch.RepresentationCtes + ",\n" + reader.ReadToEnd();
+        return reader.ReadToEnd();
     }
 
     private Guid RankingStamp()

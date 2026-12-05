@@ -7,7 +7,7 @@ namespace SmartLost.MatchingService.Domain.Suggestions;
 public static class CandidatePolicy
 {
     /// <summary>The baseline permits a Found date at most this many days before the Lost date.</summary>
-    public const int DefaultFoundBeforeLostToleranceDays = 1;
+    public const int DefaultFoundBeforeLostToleranceDays = VisualSuggestionLimits.FoundBeforeLostToleranceDays;
 
     public static bool IsCandidate(SearchListing source, SearchListing candidate,
         int foundBeforeLostToleranceDays = DefaultFoundBeforeLostToleranceDays)
@@ -24,7 +24,7 @@ public static class CandidatePolicy
         }
 
         (SearchListing lost, SearchListing found) = source.Type == ListingType.Lost ? (source, candidate) : (candidate, source);
-        return found.OccurredOn >= lost.OccurredOn.AddDays(-foundBeforeLostToleranceDays);
+        return lost.OccurredOn.DayNumber - found.OccurredOn.DayNumber <= foundBeforeLostToleranceDays;
     }
 
     private static string[] BroadClasses(SearchListing listing)

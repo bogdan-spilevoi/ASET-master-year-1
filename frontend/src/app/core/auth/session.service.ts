@@ -1,11 +1,14 @@
 import { Injectable, signal } from '@angular/core';
 
 export interface Session {
+  userId: string;
   userName: string;
-  accessToken: string;
-  refreshToken: string;
+  email: string;
   expiresAtUtc: string;
+  refreshTokenExpiresAtUtc: string;
 }
+
+export const browserSessionHeaders = { 'X-SmartLost-Session': 'browser' };
 
 @Injectable({ providedIn: 'root' })
 export class SessionService {
@@ -21,14 +24,13 @@ export class SessionService {
     this.rotate(session);
   }
 
-  rotate({ userName, accessToken, expiresAtUtc, refreshToken }: Session) {
-    this.current.set({ userName, accessToken, expiresAtUtc, refreshToken });
+  rotate({ userId, userName, email, expiresAtUtc, refreshTokenExpiresAtUtc }: Session) {
+    this.current.set({ userId, userName, email, expiresAtUtc, refreshTokenExpiresAtUtc });
   }
 
-  token(): string | null {
+  isAccessCurrent(): boolean {
     const session = this.current();
-    if (session && Date.parse(session.expiresAtUtc) > Date.now()) return session.accessToken;
-    return null;
+    return session !== null && Date.parse(session.expiresAtUtc) > Date.now();
   }
 
   signOut() {

@@ -156,6 +156,9 @@ export class ListingEditor {
       }),
       switchMap(updated => action === 'publish' ? this.api.publish(draft.listingId, updated.revision) : of(null)),
       finalize(() => this.busy.set(false))
-    ).subscribe({ next: () => void this.router.navigate(action === 'publish' ? ['/listings', draft.listingId] : ['/profile']), error: e => this.error.set(apiError(e)) });
+    ).subscribe({
+      next: () => void this.router.navigate(action === 'publish' ? ['/listings', draft.listingId] : ['/profile']),
+      error: e => this.error.set(apiError(e))
+    });
   }
 }
