@@ -30,12 +30,14 @@ using SmartLost.ListingsService.Domain.ValueObjects;
 using SmartLost.ListingsService.Infrastructure.Matching;
 using SmartLost.ListingsService.Infrastructure.Persistence;
 using SmartLost.MatchingService.Application.Commands.ApplyListingSnapshot;
+using SmartLost.MatchingService.Application.Contracts;
 using SmartLost.MatchingService.Application.Interfaces;
 using SmartLost.MatchingService.Application.Services;
 using SmartLost.MatchingService.Domain.Entities;
 using SmartLost.MatchingService.Domain.Enums;
 using SmartLost.MatchingService.Domain.ValueObjects;
 using SmartLost.MatchingService.Infrastructure.Ai;
+using SmartLost.MatchingService.Infrastructure.AutomaticSuggestions;
 using SmartLost.MatchingService.Infrastructure.Focus;
 using SmartLost.MatchingService.Infrastructure.Persistence;
 using SmartLost.MatchingService.Infrastructure.TextMatching;
@@ -49,19 +51,16 @@ public sealed partial class ListingsSuggestionFeedTests
 {
     private static readonly DateTime _now = new(2026, 11, 20, 12, 0, 0, DateTimeKind.Utc);
 
-    [Theory]
-    [InlineData(ListingType.Lost, ListingType.Found)]
-    [InlineData(ListingType.Found, ListingType.Lost)]
-    public async Task DismissesTwentyAcrossTwoPagesAndFindsANewLowerRankedCandidateOnFreshVisit(
-        ListingType sourceType, ListingType candidateType)
+    [Fact]
+    public async Task DismissesTwentyAcrossTwoPagesAndFindsANewLowerRankedCandidateOnFreshVisit()
     {
         await using var system = new SuggestionHosts();
         await system.StartAsync();
         await using ListingsDbContext db = system.ListingsDb();
         var category = Category.Create("bag");
-        Listing source = Add(db, sourceType, category, "Source");
-        Listing[] originals = [.. Enumerable.Range(1, 20).Select(i => Add(db, candidateType, category, "Candidate " + i))];
-        Listing newcomer = Add(db, candidateType, category, "New lower ranked candidate", publish: false);
+        Listing source = Add(db, ListingType.Lost, category, "Source");
+        Listing[] originals = [.. Enumerable.Range(1, 20).Select(i => Add(db, ListingType.Found, category, "Candidate " + i))];
+        Listing newcomer = Add(db, ListingType.Found, category, "New lower ranked candidate", publish: false);
         await db.SaveChangesAsync();
         await system.ProjectAsync(source, [1f, 0f]);
         foreach (Listing candidate in originals)
@@ -122,11 +121,10 @@ public sealed partial class ListingsSuggestionFeedTests
         Assert.Empty(await db.MatchDecisions.ToListAsync());
         Assert.Empty(await db.Recoveries.ToListAsync());
 
-        // The reverse owner's feed is independent of the first owner's action.
         Listing original = originals.Single(item => item.Id == repeated.ListingId);
-        using HttpClient reverseOwner = system.Client(original.AuthorId);
-        SuggestionFeedDto reverse = await ReadAsync(reverseOwner, original.Id);
-        Assert.Equal(source.Id, Assert.Single(reverse.Items).ListingId);
+        using HttpClient foundOwner = system.Client(original.AuthorId);
+        using HttpResponseMessage foundFeed = await foundOwner.GetAsync(Feed(original.Id));
+        Assert.Equal(HttpStatusCode.NotFound, foundFeed.StatusCode);
 
         using HttpClient publisher = system.Client(newcomer.AuthorId);
         using HttpResponseMessage published = await publisher.PostAsJsonAsync($"/api/listings/drafts/{newcomer.Id:D}/publish",
@@ -217,7 +215,8 @@ public sealed partial class ListingsSuggestionFeedTests
         Assert.Equal(ordered, (await WalkOwnerItemsAsync(owner, source.Id, first)).Select(item => item.ListingId));
 
         using HttpClient foundOwner = system.Client(rejected.AuthorId);
-        Assert.Equal(SuggestionFeedState.CaughtUp, (await ReadAsync(foundOwner, rejected.Id)).Status);
+        using HttpResponseMessage foundFeed = await foundOwner.GetAsync(Feed(rejected.Id));
+        Assert.Equal(HttpStatusCode.NotFound, foundFeed.StatusCode);
 
         SuggestedListingDto displayed = first.Items[0];
         Listing shown = visible.Single(candidate => candidate.Id == displayed.ListingId);
@@ -314,10 +313,12 @@ public sealed partial class ListingsSuggestionFeedTests
         return $"/api/listings/{listingId:D}/suggestions";
     }
 
-    private static Listing Add(ListingsDbContext db, ListingType type, Category category, string title, bool publish = true)
+    private static Listing Add(ListingsDbContext db, ListingType type, Category category, string title, bool publish = true,
+        DateOnly? occurredOn = null)
     {
         var listing = Listing.CreateDraft(Guid.NewGuid(), type);
-        listing.UpdateDetails(listing.AuthorId, listing.Revision, title, "Description", "Campus", DateOnly.FromDateTime(_now), _now);
+        listing.UpdateDetails(listing.AuthorId, listing.Revision, title, "Description", "Campus", occurredOn ?? DateOnly.FromDateTime(_now),
+            _now, latitude: 46.77, longitude: 23.59);
         listing.AddCategory(listing.AuthorId, listing.Revision, category);
         AttachPhoto(db, listing);
         if (publish)
@@ -373,6 +374,20 @@ public sealed partial class ListingsSuggestionFeedTests
             return await scope.ServiceProvider.GetRequiredService<LexicalBackfill>().BackfillBatchAsync(CancellationToken.None);
         }
 
+        public async Task<bool> RunAutomaticSuggestionsAsync()
+        {
+            await using AsyncServiceScope scope = _matching.Services.CreateAsyncScope();
+            return await scope.ServiceProvider.GetRequiredService<AutomaticSuggestionWork>().ProcessNextAsync(CancellationToken.None);
+        }
+
+        public async Task<string> ReadInternalSuggestionVersionAsync(Listing listing)
+        {
+            using HttpClient client = _matching.CreateClient();
+            client.DefaultRequestHeaders.Add("X-Listings-Photo-Key", Key);
+            return (await client.GetFromJsonAsync<SuggestionUpdatesResponse>(
+                FormattableString.Invariant($"/internal/matching/listings/{listing.Id:D}/suggestion-updates?revision={listing.Revision}")))!.Version;
+        }
+
         public async Task<bool> RunFocusAsync()
         {
             await using AsyncServiceScope scope = _matching.Services.CreateAsyncScope();
@@ -398,7 +413,8 @@ public sealed partial class ListingsSuggestionFeedTests
             Dictionary<string, string?> settings = _broker?.Settings() ?? [];
             settings["ConnectionStrings:MatchingDatabase"] = _matchingConnection;
             settings["ListingsPhotos:ApiKey"] = Key;
-            settings["MockAdapters:Enabled"] = "true";
+            settings["AiRuntime:BaseUrl"] = "";
+            settings["DraftAnalysis:TraitsModelVersion"] = "mock-labels-v1";
             // Text work is stepped explicitly in these tests.
             settings["Matching:UseTextFirstSuggestions"] = "false";
             settings["PhotoFocus:WorkerEnabled"] = brokered ? "true" : "false";

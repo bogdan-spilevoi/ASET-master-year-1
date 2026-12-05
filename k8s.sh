@@ -8,6 +8,7 @@ CLUSTER=smartlost-local
 CONTEXT=kind-smartlost-local
 NAMESPACE=smartlost
 KUBE_DIR=deploy/kubernetes
+MATCHING_AI_CONFIG="$KUBE_DIR/local/matching-ai/.env"
 LISTINGS_API_DOCKERFILE=src/Services/Listings/SmartLost.ListingsService.Api/Dockerfile
 LISTINGS_WORKER_DOCKERFILE=src/Services/Listings/SmartLost.ListingsService.Worker/Dockerfile
 LISTINGS_INFRA_PROJECT=src/Services/Listings/SmartLost.ListingsService.Infrastructure
@@ -30,8 +31,8 @@ help_text() {
     cat <<'HELP'
 Usage: ./k8s.sh COMMAND [TARGET]
 
-  up                        Create/reuse local Kind; build/load all; infra, migrate, rollout
-  deploy [listings|auth|matching|rabbitmq|mailpit|all]
+  up                        Validate AI settings, create/reuse Kind, build, migrate and roll out
+  deploy [web|listings|auth|matching|rabbitmq|mailpit|all]
                             Rebuild/load and update an existing local cluster (default: all)
   build [TARGET]            Build images only (default: all)
   load [TARGET]             Load existing Docker images into Kind (default: all)
@@ -39,18 +40,19 @@ Usage: ./k8s.sh COMMAND [TARGET]
                             Build/load EF bundle(s); recreate finished Job(s); wait and show logs
   migration-add [SERVICE] NAME
                             Generate a local EF migration (SERVICE: listings, auth or matching, default: listings)
-  restart [TARGET]          Restart auth-api/auth-worker/auth-identity/listings-api/listings-worker/auth/listings/matching/mailpit/rabbitmq/redis/all
+  restart [TARGET]          Restart web/auth-api/auth-worker/auth-identity/listings-api/listings-worker/auth/listings/matching/mailpit/rabbitmq/redis/all
   stop                      Stop workloads, Mailpit, Redis, RabbitMQ and PostgreSQL; retain PVCs
   status                    Show local workloads, Services, Jobs and PVCs
-  logs [TARGET] [--follow]  Show api/worker/db/rabbitmq/mailpit/auth-api/auth-worker/auth-identity/auth-db/matching-api/matching-db/matching-migrations/redis/migrations logs
-  ui [rabbitmq|mailpit|matching]     Forward RabbitMQ (15672), Mailpit (8025) or Matching (5083) UI; Ctrl+C stops (default: rabbitmq)
+  logs [TARGET] [--follow]  Show web/api/worker/db/rabbitmq/mailpit/auth-api/auth-worker/auth-identity/auth-db/matching-api/matching-db/matching-migrations/redis/migrations logs
+  ui [web|rabbitmq|mailpit|matching] Forward SmartLost (4200), RabbitMQ (15672), Mailpit (8025) or Matching (5083) UI; Ctrl+C stops (default: rabbitmq)
   config                    Create missing ignored .env files from examples; edit placeholders
   validate                  Render/check the local Kustomize overlay without applying it
   help                      Show this help
 
 Build/load targets: listings-api (api), listings-worker (worker), listings-migrations (migrations),
-auth-api, auth-worker, auth-migrations, matching-api, matching-migrations, rabbitmq, listings, matching, auth, all.
+auth-api, auth-worker, auth-migrations, matching-api, matching-migrations, rabbitmq, listings, matching, auth, web, all.
 All cluster commands explicitly use kind-smartlost-local / namespace smartlost.
+Successful up and deploy runs clean unused older Kind imports when Python 3 is available.
 No command deletes database volumes, the namespace, or the cluster. No seed runs automatically.
 HELP
 }
@@ -73,7 +75,7 @@ create_cluster() {
 
 config_files() {
     local file
-    for file in "$KUBE_DIR/local/.env" "$KUBE_DIR/local/rabbitmq/.env" "$KUBE_DIR/local/auth/.env" "$KUBE_DIR/local/matching/.env" "$KUBE_DIR/local/redis/.env"; do
+    for file in "$KUBE_DIR/local/.env" "$KUBE_DIR/local/rabbitmq/.env" "$KUBE_DIR/local/auth/.env" "$KUBE_DIR/local/matching/.env" "$MATCHING_AI_CONFIG" "$KUBE_DIR/local/redis/.env"; do
         if [[ ! -e "$file" ]]; then
             (umask 077; cp "$file.example" "$file")
             printf 'Created %s; replace its placeholders before first startup.\n' "$file"
@@ -81,6 +83,43 @@ config_files() {
             printf 'Keeping existing %s\n' "$file"
         fi
     done
+}
+
+matching_ai_settings() {
+    local line base_url= api_key= base_url_found= api_key_found=
+    [[ -f "$MATCHING_AI_CONFIG" ]] || fail "Missing $MATCHING_AI_CONFIG. Run ./k8s.sh config and set base-url and api-key."
+
+    # Read only plain assignments. The values stay local and are sent to kubectl on stdin.
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        line=${line%$'\r'}
+        case "$line" in
+            ''|\#*) ;;
+            base-url=*)
+                [[ -z "$base_url_found" ]] || fail "Duplicate base-url in $MATCHING_AI_CONFIG."
+                base_url_found=yes
+                base_url=${line#base-url=} ;;
+            api-key=*)
+                [[ -z "$api_key_found" ]] || fail "Duplicate api-key in $MATCHING_AI_CONFIG."
+                api_key_found=yes
+                api_key=${line#api-key=} ;;
+            *) fail "Use plain base-url= and api-key= assignments in $MATCHING_AI_CONFIG." ;;
+        esac
+    done < "$MATCHING_AI_CONFIG"
+
+    [[ -n "$base_url" && "$base_url" != *replace-with-* ]] || fail "Set base-url in $MATCHING_AI_CONFIG to the AI runtime HTTPS origin."
+    local host_label='[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?'
+    local origin_pattern="^https://($host_label(\.$host_label)*\.?|\[[a-fA-F0-9:.]*:[a-fA-F0-9:.]*:[a-fA-F0-9:.]*\])(:[0-9]{1,5})?/?$"
+    [[ "$base_url" =~ $origin_pattern && "$base_url" != *:::* ]] ||
+        fail "base-url in $MATCHING_AI_CONFIG must be an HTTPS origin without a path, query, fragment or credentials."
+    if [[ "$base_url" =~ :([0-9]+)/?$ ]]; then
+        local port=${BASH_REMATCH[1]}
+        (( 10#$port >= 1 && 10#$port <= 65535 )) || fail "base-url in $MATCHING_AI_CONFIG has an invalid port."
+    fi
+    [[ -n "$api_key" && "$api_key" != replace-with-* && "$api_key" != *[[:space:][:cntrl:]]* &&
+        "$api_key" != \"*\" && "$api_key" != \'*\' ]] ||
+        fail "Set api-key in $MATCHING_AI_CONFIG to the shared AI runtime key without whitespace or surrounding quotes."
+
+    printf 'base-url=%s\napi-key=%s\n' "$base_url" "$api_key"
 }
 
 ensure_secret() {
@@ -116,13 +155,13 @@ targets() {
         migrations|listings-migrations) printf '%s\n' listings-migrations ;;
         auth-api) printf '%s\n' auth-api ;;
         auth-worker) printf '%s\n' auth-worker ;;
-        auth-migrations|matching-api|matching-migrations) printf '%s\n' "$1" ;;
+        web|auth-migrations|matching-api|matching-migrations) printf '%s\n' "$1" ;;
         matching) printf '%s\n' matching-api matching-migrations ;;
         rabbitmq) printf '%s\n' rabbitmq ;;
         listings) printf '%s\n' listings-api listings-worker listings-migrations ;;
         auth) printf '%s\n' auth-api auth-worker auth-migrations ;;
-        all) printf '%s\n' listings-api listings-worker listings-migrations auth-api auth-worker auth-migrations matching-api matching-migrations rabbitmq ;;
-        *) fail "Unknown image target '$1'. Use listings-api, listings-worker, listings-migrations, auth-api, auth-worker, auth-migrations, matching-api, matching-migrations, rabbitmq, listings, matching, auth or all." ;;
+        all) printf '%s\n' listings-api listings-worker listings-migrations auth-api auth-worker auth-migrations matching-api matching-migrations rabbitmq web ;;
+        *) fail "Unknown image target '$1'. Use listings-api, listings-worker, listings-migrations, auth-api, auth-worker, auth-migrations, matching-api, matching-migrations, rabbitmq, web, listings, matching, auth or all." ;;
     esac
 }
 
@@ -134,7 +173,7 @@ image_for_target() {
         auth-api) printf '%s\n' smartlost-auth-api:local ;;
         auth-worker) printf '%s\n' smartlost-auth-worker:local ;;
         auth-migrations) printf '%s\n' smartlost-auth-migrations:local ;;
-        matching-api|matching-migrations) printf 'smartlost-%s:local\n' "$1" ;;
+        web|matching-api|matching-migrations) printf 'smartlost-%s:local\n' "$1" ;;
         rabbitmq) printf '%s\n' smartlost-rabbitmq:local ;;
         *) fail "Unknown image target '$1'." ;;
     esac
@@ -147,6 +186,8 @@ build_images() {
     while IFS= read -r target; do
         image=$(image_for_target "$target")
         case "$target" in
+            web)
+                docker build --provenance=false --tag "$image" frontend ;;
             listings-api)
                 docker build --provenance=false --file "$LISTINGS_API_DOCKERFILE" --tag "$image" . ;;
             listings-migrations)
@@ -169,14 +210,128 @@ build_images() {
     done <<< "$selected"
 }
 
-load_images() {
+lock_kind_images() {
+    # Retain this descriptor in the calling subshell until its load or cleanup completes.
+    if command -v python3 >/dev/null 2>&1; then
+        exec 9>>"${TMPDIR:-/tmp}/${CLUSTER}-${UID}-images.lock" || return 1
+        python3 -c 'import fcntl; fcntl.flock(9, fcntl.LOCK_EX)'
+    fi
+}
+
+load_images() (
     local selected target image
     selected=$(targets "$1")
+    lock_kind_images
     while IFS= read -r target; do
         image=$(image_for_target "$target")
         kind_local load docker-image "$image" --name "$CLUSTER"
     done <<< "$selected"
-}
+)
+
+cleanup_kind_images() (
+    if ! command -v python3 >/dev/null 2>&1; then
+        printf 'Warning: Kind image cleanup skipped because Python 3 is unavailable.\n' >&2
+        return 0
+    fi
+    if ! lock_kind_images; then
+        printf 'Warning: Kind image cleanup skipped because the image-load lock is unavailable.\n' >&2
+        return 0
+    fi
+    python3 - "$CLUSTER" "$CONTEXT" <<'PY' || printf 'Warning: Kind image cleanup did not complete. The rollout succeeded.\n' >&2
+from datetime import datetime, timedelta, timezone
+import json
+import re
+import subprocess
+import sys
+
+cluster, context = sys.argv[1:]
+kube = ('kubectl', '--context', context, '--request-timeout=10s')
+digest = re.compile(r'sha256:[a-f0-9]{64}')
+dated_import = re.compile(r'import-([0-9]{4}-[0-9]{2}-[0-9]{2})@sha256:[a-f0-9]{64}')
+cutoff = (datetime.now(timezone.utc).date() - timedelta(days=1)).isoformat()
+
+
+def output(*command):
+    return subprocess.check_output(command, text=True, timeout=90)
+
+
+def canonical(reference):
+    prefix = 'docker.io/library/'
+    return reference[len(prefix):] if reference.startswith(prefix) else reference
+
+
+def image_references(value):
+    if isinstance(value, dict):
+        for key, child in value.items():
+            if isinstance(child, str) and key in ('image', 'imageID', 'imageId', 'imageRef', 'reference'):
+                yield canonical(child)
+            else:
+                yield from image_references(child)
+    elif isinstance(value, list):
+        for child in value:
+            yield from image_references(child)
+
+
+def cleanup():
+    node, label, running = output('docker', 'inspect', '--type', 'container', '--format',
+        '{{.Id}} {{index .Config.Labels "io.x-k8s.kind.cluster"}} {{.State.Running}}',
+        f'{cluster}-control-plane').split()
+    if label != cluster or running != 'true':
+        raise ValueError('Docker container is not the running local Kind control plane')
+    runtime = ('docker', 'exec', node)
+    uid_query = ('get', 'namespace', 'kube-system', '-o', 'jsonpath={.metadata.uid}')
+    uid = output(*kube, *uid_query)
+    if not uid or uid != output(*runtime, 'kubectl', '--kubeconfig=/etc/kubernetes/admin.conf', *uid_query):
+        raise ValueError('Docker and kubectl do not point to the same Kind cluster')
+
+    workloads = json.loads(output(*kube, 'get',
+        'pods,deployments,statefulsets,daemonsets,jobs,cronjobs,replicasets,replicationcontrollers', '-A', '-o', 'json'))['items']
+    containers = json.loads(output(*runtime, 'crictl', 'ps', '-a', '-o', 'json'))['containers']
+    images = json.loads(output(*runtime, 'crictl', 'images', '-o', 'json'))['images']
+    entries = [line.split() for line in output(*runtime, 'ctr', '-n', 'k8s.io', 'images', 'ls').splitlines()[1:] if line.strip()]
+    if not workloads or not containers or not entries or any(len(row) < 3 or not digest.fullmatch(row[2]) for row in entries):
+        raise ValueError('Kind image inventory was incomplete')
+    references = set(image_references(workloads)) | set(image_references(containers))
+    references.update(canonical(line.split()[1]) for line in
+        output(*runtime, 'ctr', '-n', 'k8s.io', 'containers', 'list').splitlines()[1:] if line.strip())
+    protected_digests = {value for ref in references for value in digest.findall(ref)}
+    records = [(canonical(row[0]), row[2]) for row in entries]
+
+    candidates = []
+    for image in images:
+        image_id = image['id']
+        aliases = {canonical(ref) for ref in image.get('repoDigests', [])}
+        if image.get('pinned') is not False or image.get('repoTags') or not aliases or not digest.fullmatch(image_id):
+            continue
+        imports = [dated_import.fullmatch(alias) for alias in aliases]
+        if not all(match and match[1] < cutoff for match in imports):
+            continue
+        names = aliases | {image_id}
+        targets = {target for name, target in records if name in names}
+        # CRI removes every reference for an ID. Check containerd's references as well as CRI's list.
+        if {name for name, _ in records if name in names} != names or names & references or targets & protected_digests:
+            continue
+        if image_id in protected_digests or any(name not in names and target in targets for name, target in records):
+            continue
+        candidates.append(image_id)
+
+    if candidates:
+        output(*runtime, 'crictl', 'rmi', *candidates)
+        remaining = {image['id'] for image in json.loads(output(*runtime, 'crictl', 'images', '-o', 'json'))['images']}
+        removed = sum(image_id not in remaining for image_id in candidates)
+        print(f'Kind image cleanup removed {removed} unused older import(s).')
+        if removed != len(candidates):
+            raise ValueError('Some old imports could not be removed')
+    else:
+        print('Kind image cleanup found no unused older imports.')
+
+
+try:
+    cleanup()
+except (subprocess.SubprocessError, OSError, ValueError, KeyError, TypeError, IndexError) as error:
+    sys.exit(f'Kind image cleanup: {error}')
+PY
+)
 
 start_broker() {
     local restart=$1 existing
@@ -309,21 +464,23 @@ restart_target() {
         auth-api) kube rollout restart deployment/auth-service; kube rollout status deployment/auth-service --timeout=180s ;;
         auth-identity) kube rollout restart deployment/auth-identity-worker; kube rollout status deployment/auth-identity-worker --timeout=180s ;;
         auth-worker) kube rollout restart deployment/auth-outbox-worker; kube rollout status deployment/auth-outbox-worker --timeout=180s ;;
+        web) kube rollout restart deployment/smartlost-web; kube rollout status deployment/smartlost-web --timeout=180s ;;
         rabbitmq) kube rollout restart statefulset/rabbitmq; kube rollout status statefulset/rabbitmq --timeout=300s ;;
         matching|matching-api) kube rollout restart deployment/matching-service; kube rollout status deployment/matching-service --timeout=180s ;;
         redis) kube rollout restart deployment/redis; kube rollout status deployment/redis --timeout=180s ;;
         mailpit) kube rollout restart deployment/mailpit; kube rollout status deployment/mailpit --timeout=180s ;;
         listings) restart_target listings-api; restart_target listings-worker ;;
         auth) restart_target auth-api; restart_target auth-worker; restart_target auth-identity ;;
-        all) restart_target rabbitmq; restart_target mailpit; restart_target listings; restart_target auth; restart_target matching ;;
-        *) fail "Unknown restart target '$1'. Use listings-api (api), listings-worker (worker), auth-api, auth-worker, auth-identity, matching, redis, listings, auth, rabbitmq, mailpit or all." ;;
+        all) restart_target rabbitmq; restart_target mailpit; restart_target listings; restart_target auth; restart_target matching; restart_target web ;;
+        *) fail "Unknown restart target '$1'. Use listings-api (api), listings-worker (worker), auth-api, auth-worker, auth-identity, matching, redis, web, listings, auth, rabbitmq, mailpit or all." ;;
     esac
 }
 
 deploy_target() {
-    local target=$1
-    case "$target" in listings|auth|matching|rabbitmq|mailpit|all) ;; *) fail "Deploy target must be listings, auth, matching, rabbitmq, mailpit or all." ;; esac
-    check_cluster
+    local target=$1 create=${2:-no} ai_settings
+    case "$target" in web|listings|auth|matching|rabbitmq|mailpit|all) ;; *) fail "Deploy target must be web, listings, auth, matching, rabbitmq, mailpit or all." ;; esac
+    case "$target" in matching|all) ai_settings=$(matching_ai_settings) ;; esac
+    if [[ "$create" == yes ]]; then create_cluster; else check_cluster; fi
     if [[ "$target" == mailpit ]]; then
         kube apply -f "$KUBE_DIR/base/namespace.yaml"
         start_mailpit yes
@@ -332,9 +489,19 @@ deploy_target() {
     build_images "$target"
     load_images "$target"
     case "$target" in
+        web)
+            kube apply -f "$KUBE_DIR/base/namespace.yaml"
+            kube apply -k "$KUBE_DIR/base/web"
+            restart_target web
+            return ;;
         rabbitmq) start_broker yes; return ;;
         all) start_broker yes ;;
         listings|auth|matching) start_broker no ;;
+    esac
+    case "$target" in
+        matching|all)
+            kube create secret generic matching-ai-runtime --from-env-file=/dev/stdin --dry-run=client -o yaml <<< "$ai_settings" |
+                kube apply -f - ;;
     esac
     case "$target" in listings|matching|all) start_redis ;; esac
     if [[ "$target" == matching ]]; then
@@ -378,6 +545,8 @@ deploy_target() {
     restart_target listings
     restart_target auth
     restart_target matching
+    restart_target web
+    printf 'SmartLost web: ./k8s.sh ui web\n'
     printf 'Auth Swagger: http://localhost:5080/swagger\nListings Swagger: http://localhost:5082/swagger\nMatching Swagger: ./k8s.sh ui matching\nMailpit UI: ./k8s.sh ui mailpit\nRabbitMQ UI: ./k8s.sh ui rabbitmq\n'
 }
 
@@ -396,6 +565,7 @@ logs_target() {
         db|listings-db) resource=statefulset/listings-db ;;
         migrations|listings-migrations) resource=job/listings-migrate ;;
         redis) resource=deployment/redis ;;
+        web) resource=deployment/smartlost-web ;;
         matching-api) resource=deployment/matching-service ;;
         matching-db) resource=statefulset/matching-db ;;
         matching-migrations) resource=job/matching-migrate ;;
@@ -406,7 +576,7 @@ logs_target() {
         auth-migrations) resource=job/auth-migrate ;;
         mailpit) resource=deployment/mailpit ;;
         rabbitmq) resource=statefulset/rabbitmq ;;
-        *) fail "Unknown log target '$1'. Use listings-api (api), listings-worker (worker), listings-db (db), listings-migrations (migrations), auth-api (auth), auth-worker, auth-db, auth-migrations, matching-api, matching-db, matching-migrations, redis, mailpit or rabbitmq." ;;
+        *) fail "Unknown log target '$1'. Use listings-api (api), listings-worker (worker), listings-db (db), listings-migrations (migrations), auth-api (auth), auth-worker, auth-db, auth-migrations, matching-api, matching-db, matching-migrations, redis, web, mailpit or rabbitmq." ;;
     esac
     case "$2" in
         '') kube logs "$resource" --tail=100 ;;
@@ -426,8 +596,8 @@ esac
 case "$command_name" in
     help|-h|--help) help_text ;;
     config) [[ $# -eq 0 ]] || fail 'config takes no arguments.'; config_files ;;
-    up) [[ $# -eq 0 ]] || fail 'up takes no arguments.'; create_cluster; deploy_target all ;;
-    deploy) deploy_target "${1:-all}" ;;
+    up) [[ $# -eq 0 ]] || fail 'up takes no arguments.'; deploy_target all yes; cleanup_kind_images ;;
+    deploy) deploy_target "${1:-all}"; cleanup_kind_images ;;
     build) build_images "${1:-all}" ;;
     load) check_cluster; load_images "${1:-all}" ;;
     migrate) check_cluster; migrate_target "${1:-all}" ;;
@@ -455,6 +625,7 @@ case "$command_name" in
     stop)
         [[ $# -eq 0 ]] || fail 'stop takes no arguments.'
         check_cluster
+        scale_if_exists deployment/smartlost-web 0
         scale_if_exists deployment/matching-service 0
         scale_if_exists deployment/auth-service 0
         scale_if_exists deployment/auth-identity-worker 0
@@ -480,6 +651,9 @@ case "$command_name" in
     ui)
         check_cluster
         case "${1:-rabbitmq}" in
+            web)
+                printf 'SmartLost: http://localhost:4200 (Ctrl+C stops forwarding).\n'
+                kube port-forward service/smartlost-web 4200:80 ;;
             rabbitmq)
                 printf 'RabbitMQ: http://localhost:15672 (credentials in deploy/kubernetes/local/rabbitmq/.env). Ctrl+C stops forwarding.\n'
                 kube port-forward service/rabbitmq 15672:15672 ;;
@@ -489,7 +663,7 @@ case "$command_name" in
             matching)
                 printf 'Matching Swagger: http://localhost:%s/swagger (Ctrl+C stops forwarding).\n' "$MATCHING_LOCAL_PORT"
                 kube port-forward service/matching-service "$MATCHING_LOCAL_PORT:80" ;;
-            *) fail "Unknown UI target '$1'. Use rabbitmq, mailpit or matching." ;;
+            *) fail "Unknown UI target '$1'. Use web, rabbitmq, mailpit or matching." ;;
         esac ;;
     validate)
         [[ $# -eq 0 ]] || fail 'validate takes no arguments.'

@@ -1,3 +1,4 @@
+using System.Reflection;
 using System.Text;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
@@ -19,10 +20,10 @@ using SmartLost.MatchingService.Application.Services;
 using SmartLost.MatchingService.Domain.Entities;
 using SmartLost.MatchingService.Domain.ValueObjects;
 using SmartLost.MatchingService.Infrastructure.Demo;
-using SmartLost.MatchingService.Infrastructure.Mock;
 using SmartLost.MatchingService.Infrastructure.Persistence;
 using SmartLost.MatchingService.Infrastructure.Persistence.Repositories;
 using SmartLost.MatchingService.Infrastructure.Projection;
+using SmartLost.MatchingService.Tests.Support;
 using Xunit;
 
 namespace SmartLost.MatchingService.UnitTests.Runtime;
@@ -30,7 +31,7 @@ namespace SmartLost.MatchingService.UnitTests.Runtime;
 public sealed class MatchingInfrastructureTests
 {
     private static readonly IOptions<MockAdapterOptions> _mockOptions =
-        Options.Create(new MockAdapterOptions { Enabled = true, SlowDelay = TimeSpan.FromMilliseconds(10) });
+        Options.Create(new MockAdapterOptions { SlowDelay = TimeSpan.FromMilliseconds(10) });
 
     [Fact]
     public void InitialMigrationCreatesTheThreeMatchingTables()
@@ -56,9 +57,39 @@ public sealed class MatchingInfrastructureTests
         Migration analysis = assembly.CreateMigration(analysisEntry.Value, context.Database.ProviderName!);
         Assert.Equal("PhotoAnalyses", Assert.Single(analysis.DownOperations.OfType<DropTableOperation>()).Name);
         Assert.NotNull(analysis.TargetModel!.FindEntityType(typeof(SmartLost.MatchingService.Infrastructure.Analysis.PhotoAnalysisWork)));
+        KeyValuePair<string, System.Reflection.TypeInfo> categoryEntry = Assert.Single(assembly.Migrations, item => item.Key.EndsWith("_SearchCategoryBroadClass", StringComparison.Ordinal));
+        Migration category = assembly.CreateMigration(categoryEntry.Value, context.Database.ProviderName!);
+        Assert.True(Assert.Single(category.UpOperations.OfType<AddColumnOperation>()).IsNullable);
+        Assert.Equal("BroadClass", Assert.Single(category.DownOperations.OfType<DropColumnOperation>()).Name);
+        Assert.NotNull(category.TargetModel.FindEntityType(typeof(SearchListing).FullName!)?.FindProperty(nameof(SearchListing.BroadClass)));
+        KeyValuePair<string, TypeInfo> coordinates = assembly.Migrations.Single(item => item.Key.EndsWith("_MapCoordinates", StringComparison.Ordinal));
+        Migration pins = assembly.CreateMigration(coordinates.Value, context.Database.ProviderName!);
+        Assert.Equal(2, pins.DownOperations.OfType<DropColumnOperation>().Count());
+        Assert.NotNull(pins.TargetModel.FindEntityType(typeof(SearchListing).FullName!)?.FindProperty(nameof(SearchListing.Latitude)));
         string script = context.GetService<IMigrator>().GenerateScript(options: MigrationsSqlGenerationOptions.Idempotent);
         Assert.Contains("CREATE UNIQUE INDEX \"UX_ImageEmbeddings_Target\"", script, StringComparison.Ordinal);
         Assert.Contains("CK_SearchListings_CurrentPhoto", script, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void AutomaticSuggestionsMigrationCreatesAndRollsBackItsQueueTriggersAndTables()
+    {
+        using MatchingDbContext context = new MatchingDbContextFactory().CreateDbContext([]);
+        IMigrator migrator = context.GetService<IMigrator>();
+        const string Previous = "20261130100000_SparseTextRetrieval";
+        const string AutomaticSuggestions = "20261203120000_AutomaticSuggestions";
+        string up = migrator.GenerateScript(Previous, AutomaticSuggestions);
+        string down = migrator.GenerateScript(AutomaticSuggestions, Previous);
+
+        Assert.Contains("CREATE TABLE \"AutomaticSuggestionWork\"", up, StringComparison.Ordinal);
+        Assert.Contains("CREATE TABLE \"AutomaticSuggestionPairs\"", up, StringComparison.Ordinal);
+        Assert.Contains("CREATE TABLE \"AutomaticSuggestionVersions\"", up, StringComparison.Ordinal);
+        foreach (string trigger in new[] { "search_listing_queue_automatic_suggestions", "image_embedding_queue_automatic_suggestions", "active_crop_queue_automatic_suggestions" })
+        {
+            Assert.Contains($"CREATE TRIGGER {trigger}", up, StringComparison.Ordinal);
+            Assert.Contains($"DROP TRIGGER {trigger}", down, StringComparison.Ordinal);
+        }
+        Assert.Contains("DROP TABLE \"AutomaticSuggestionVersions\", \"AutomaticSuggestionPairs\", \"AutomaticSuggestionWork\"", down, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -106,12 +137,13 @@ public sealed class MatchingInfrastructureTests
         Assert.Equal(5, migration.UpOperations.OfType<SqlOperation>().Count(operation => operation.Sql.StartsWith("REINDEX TABLE ", StringComparison.Ordinal)));
         Assert.NotNull(Assert.Single(migration.DownOperations.OfType<AlterDatabaseOperation>()).OldDatabase.FindAnnotation("Npgsql:PostgresExtension:vector"));
 
+        const string MapCoordinatesMigration = "20261128115324_MapCoordinates";
         IMigrator migrator = context.GetService<IMigrator>();
-        string up = migrator.GenerateScript("20261122204036_AddDraftPhotoAnalyses", entry.Key);
+        string up = migrator.GenerateScript(MapCoordinatesMigration, entry.Key);
         Assert.Contains("CREATE EXTENSION IF NOT EXISTS vector;", up, StringComparison.Ordinal);
         Assert.Contains("REINDEX TABLE \"ImageEmbeddings\";", up, StringComparison.Ordinal);
         Assert.DoesNotContain("ALTER TABLE", up, StringComparison.Ordinal);
-        Assert.Contains("DROP EXTENSION IF EXISTS vector;", migrator.GenerateScript(entry.Key, "20261122204036_AddDraftPhotoAnalyses"), StringComparison.Ordinal);
+        Assert.Contains("DROP EXTENSION IF EXISTS vector;", migrator.GenerateScript(entry.Key, MapCoordinatesMigration), StringComparison.Ordinal);
         Assert.Contains("DROP COLUMN \"IsPublicationWork\";", migrator.GenerateScript(
             "20261128142712_AddPublicationEmbeddingWork", entry.Key), StringComparison.Ordinal);
     }

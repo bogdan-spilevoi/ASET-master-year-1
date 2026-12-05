@@ -1,0 +1,9 @@
+.photo {
+  display: block;
+  width: 100%;
+  height: clamp(10rem, 32vw, 15rem);
+  object-fit: contain;
+  background: #f2f5f0;
+  border-radius: 8px;
+}
+.fields { display: grid; gap: 1rem; min-width: 0; margin: 0; padding: 0; border: 0; }

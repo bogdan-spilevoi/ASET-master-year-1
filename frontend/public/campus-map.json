@@ -1,0 +1,6 @@
+{
+  "latitude": 44.435,
+  "longitude": 26.05,
+  "zoom": 16,
+  "tileUrl": "https://tile.openstreetmap.org/{z}/{x}/{y}.png"
+}

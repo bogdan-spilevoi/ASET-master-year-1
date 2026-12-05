@@ -153,7 +153,6 @@ public sealed class ListingSnapshotProjectionTests
         {
             ["ConnectionStrings:MatchingDatabase"] = "Host=unused;Database=matching",
             ["ListingsPhotos:ApiKey"] = "test-only-key",
-            ["MockAdapters:Enabled"] = "true",
             ["ListingSnapshots:ConsumerEnabled"] = enabled.ToString(),
             ["ListingSnapshots:IdleDelay"] = "00:00:00.250",
             ["RabbitMq:UserName"] = "test",

@@ -18,10 +18,8 @@ namespace SmartLost.MatchingService.IntegrationTests;
 
 public sealed partial class ListingsSuggestionFeedTests
 {
-    [Theory]
-    [InlineData(ListingType.Lost, ListingType.Found)]
-    [InlineData(ListingType.Found, ListingType.Lost)]
-    public async Task CanonicalCategoriesFavorNearTiesWithoutHidingMiscategorizedMatches(ListingType direction, ListingType opposite)
+    [Fact]
+    public async Task CanonicalCategoriesFavorNearTiesWithoutHidingMiscategorizedMatches()
     {
         await using var system = new SuggestionHosts();
         await system.StartAsync();
@@ -31,12 +29,12 @@ public sealed partial class ListingsSuggestionFeedTests
         var dog = Category.Create("dog collar");
         var mug = Category.Create("coffee mug");
         var tea = Category.Create("tea set");
-        Listing source = Add(listings, direction, broad, "Source");
-        Listing candidate = Add(listings, opposite, mug, "Near", publish: false);
+        Listing source = Add(listings, ListingType.Lost, broad, "Source");
+        Listing candidate = Add(listings, ListingType.Found, mug, "Near", publish: false);
         candidate.AddCategory(candidate.AuthorId, candidate.Revision, tea);
         candidate.Publish(candidate.AuthorId, candidate.Revision, _now);
-        Listing miscategorized = Add(listings, opposite, dog, "Miscategorized match");
-        Listing[] fallbacks = [.. Enumerable.Range(0, 4).Select(index => Add(listings, opposite, broad, $"Fallback {index}"))];
+        Listing miscategorized = Add(listings, ListingType.Found, dog, "Miscategorized match");
+        Listing[] fallbacks = [.. Enumerable.Range(0, 4).Select(index => Add(listings, ListingType.Found, broad, $"Fallback {index}"))];
         await listings.SaveChangesAsync();
         await system.ProjectAsync(source, [1f, 0f]);
         await system.ProjectAsync(miscategorized, [1f, 0f]);

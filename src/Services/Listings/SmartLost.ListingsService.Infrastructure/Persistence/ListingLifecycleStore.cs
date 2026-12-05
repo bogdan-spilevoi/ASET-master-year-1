@@ -34,7 +34,7 @@ public sealed class ListingLifecycleStore(ListingsDbContext db) : IListingLifecy
     {
         if (db.Database.IsNpgsql() && db.Database.CurrentTransaction is not null)
         {
-            // Hold assigned catalog entries until publication commits. A pending named category is locked by ResolveCategoryAsync.
+            // Hold assigned catalog entries until publication commits. A pending named category is locked by the category catalog.
             await db.Database.ExecuteSqlInterpolatedAsync($"""
                 SELECT category."Id" FROM "Listings" listing
                 JOIN "ListingCategories" assignment ON assignment."ListingId" = listing."Id"
@@ -52,39 +52,6 @@ public sealed class ListingLifecycleStore(ListingsDbContext db) : IListingLifecy
             ?? throw new DomainException(ListingErrors.NotFound);
     }
 
-    public async Task<Category> ResolveCategoryAsync(string normalizedName, string? broadClass, CancellationToken token)
-    {
-        Category? existing;
-        if (db.Database.IsNpgsql() && db.Database.CurrentTransaction is not null)
-        {
-            await db.Database.ExecuteSqlInterpolatedAsync(
-                $"SELECT pg_advisory_xact_lock(hashtextextended({normalizedName}, 271309))", token);
-            List<Guid> ids = await db.Database.SqlQuery<Guid>($"""
-                SELECT "Id" AS "Value" FROM "Categories" WHERE "NormalizedName" = {normalizedName}
-                ORDER BY "Id" LIMIT 1 FOR NO KEY UPDATE
-                """).ToListAsync(token);
-            existing = ids.Count > 0 ? await db.Categories.SingleAsync(category => category.Id == ids[0], token) : null;
-            if (existing is not null)
-            {
-                await db.Entry(existing).ReloadAsync(token);
-            }
-        }
-        else
-        {
-            existing = await db.Categories.Where(category => category.NormalizedName == normalizedName)
-                .OrderBy(category => category.Id).FirstOrDefaultAsync(token);
-        }
-
-        if (existing is not null)
-        {
-            existing.SetBroadClassIfMissing(broadClass);
-            return existing;
-        }
-        var created = Category.Create(normalizedName, broadClass);
-        db.Categories.Add(created);
-        return created;
-    }
-
     public async Task<List<Category>> GetCategoriesAsync(Guid[] ids, CancellationToken token)
     {
         if (db.Database.IsNpgsql() && db.Database.CurrentTransaction is not null)
@@ -99,7 +66,12 @@ public sealed class ListingLifecycleStore(ListingsDbContext db) : IListingLifecy
         {
             throw new DomainException(ListingErrors.InvalidCategory);
         }
-        return categories;
+        if (!categories.Any(c => c.MergedIntoId.HasValue))
+        {
+            return categories;
+        }
+        Guid[] canonicalIds = [.. categories.Select(c => c.MergedIntoId ?? c.Id).Distinct()];
+        return await db.Categories.Where(c => canonicalIds.Contains(c.Id)).ToListAsync(token);
     }
 
     public Task<List<MatchDecision>> GetUnconfirmedAsync(Guid listingId, CancellationToken token)
@@ -126,6 +98,11 @@ public sealed class ListingLifecycleStore(ListingsDbContext db) : IListingLifecy
         return await db.MatchDecisions.Include(d => d.LostListing).Include(d => d.FoundListing).Include(d => d.Recovery)
             .SingleOrDefaultAsync(d => d.Id == id && d.LostListing.AuthorId == authorId, token)
             ?? throw new DomainException(ListingErrors.DecisionNotFound);
+    }
+
+    public void Remove(Listing draft)
+    {
+        db.Listings.Remove(draft);
     }
 
     public void Add(MatchDecision decision)

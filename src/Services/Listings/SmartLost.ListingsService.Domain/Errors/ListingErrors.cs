@@ -11,6 +11,7 @@ public static class ListingErrors
     public static readonly Error InvalidPatch = new("listings.empty_patch", "Supply at least one draft field.", ErrorKind.Validation);
     public static readonly Error InvalidChoice = new("listings.invalid_choice", "Choose Accept or Reject.", ErrorKind.Validation);
     public static readonly Error InvalidIdentity = new("listings.invalid_identity", "A nonempty identifier is required.", ErrorKind.Validation);
+    public static readonly Error InvalidPin = new("listings.invalid_pin", "Select a valid map location.", ErrorKind.Validation);
     public static readonly Error RequiredText = new("listings.required_text", "A nonblank value is required.", ErrorKind.Validation);
     public static readonly Error InvalidType = new("listings.invalid_type", "The listing type is invalid.", ErrorKind.Validation);
     public static readonly Error InvalidDate = new("listings.invalid_date", "A non-future occurrence date is required.", ErrorKind.Validation);

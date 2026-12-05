@@ -1,0 +1,43 @@
+<h2>Suggestions</h2>
+@if (hasNewSuggestions()) {
+  <p role="status" lang="ro">Sugestii noi disponibile</p>
+  @if (!staleCursor()) {
+    <button type="button" [disabled]="busy()" (click)="search()">Show new suggestions</button>
+  }
+}
+@if (busy()) { <p role="status">Loading suggestions…</p> }
+@if (error()) { <p role="alert">{{ error() }}</p> }
+@if (page(); as result) {
+  @if (result.items.length) {
+    <ul aria-label="Suggested reports">
+      @for (item of result.items; track item.listingId) {
+        <li>
+          <a class="suggestion-card" [routerLink]="['/listings', item.listingId]">
+            <sl-suggestion-thumbnail [url]="item.thumbnailUrl" />
+            <div class="summary">
+              <strong>{{ item.title }}</strong>
+              @if (item.matchScore != null) { <small>Match score {{ item.matchScore | number:'1.2-2' }}</small> }
+            </div>
+          </a>
+        </li>
+      }
+    </ul>
+  }
+  @switch (result.status) {
+    @case ('Ready') {
+      @if (!result.items.length) { <p role="status">No suggestions on this page.</p> }
+    }
+    @case ('Pending') { <p role="status">Your report is still being processed. Check again shortly.</p> }
+    @case ('Unavailable') { <p role="status">Suggestions are unavailable for this report.</p> }
+    @case ('Failed') { <p role="status">Photo processing failed. Try again later.</p> }
+    @case ('CaughtUp') { <p role="status">No new suggestions. Check again when more reports have been posted.</p> }
+    @case ('EndOfResults') { <p role="status">You’ve reached the end of the suggestions.</p> }
+  }
+}
+@if (staleCursor()) {
+  <button type="button" [disabled]="busy()" (click)="search()">Reload suggestions</button>
+} @else if (page()?.nextCursor; as cursor) {
+  <button type="button" [disabled]="busy()" (click)="search(cursor)">Load more</button>
+} @else if (canRetry() && !hasNewSuggestions()) {
+  <button type="button" [disabled]="busy()" (click)="search()">Try again</button>
+}

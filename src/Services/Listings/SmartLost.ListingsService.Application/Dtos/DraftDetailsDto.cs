@@ -5,8 +5,8 @@ namespace SmartLost.ListingsService.Application.Dtos;
 
 public sealed record DraftDetailsDto(Guid Id, ListingType Type, int Revision, string Title, string Description,
     string Location, DateOnly? OccurredOn, string? Colour, IReadOnlyList<string> Traits,
-    IReadOnlyList<CategoryDto> Categories, PhotoDto? Photo, string? DraftCategoryName = null,
-    string? DraftBroadClass = null, double? Latitude = null, double? Longitude = null)
+    IReadOnlyList<CategoryDto> Categories, PhotoDto? Photo, string? DraftCategoryName = null, string? DraftBroadClass = null,
+    double? Latitude = null, double? Longitude = null)
 {
     public static DraftDetailsDto From(Listing draft)
     {

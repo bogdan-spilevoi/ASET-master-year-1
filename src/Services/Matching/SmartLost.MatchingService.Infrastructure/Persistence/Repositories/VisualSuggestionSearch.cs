@@ -105,8 +105,34 @@ public sealed class VisualSuggestionSearch(MatchingDbContext context, MatchingOp
     public async Task<VisualSearchPage> SearchAsync(Guid listingId, int expectedSourceRevision, int pageSize,
         VisualSearchCursor? cursor, CancellationToken cancellationToken)
     {
-        List<SearchRow> rows = await context.Database.SqlQueryRaw<SearchRow>(
-            options.VisualLabelMaximumBonus > 0 ? LabelAssisted + Page : VisualOnly + Page,
+        string sql = RankingSql(options) + Page;
+        List<SearchRow> rows = await context.Database.SqlQueryRaw<SearchRow>(sql,
+        [
+            .. RankingParameters(options, listingId, expectedSourceRevision, pageSize + 1, cursor),
+            new NpgsqlParameter<Guid>("cursor_candidate", cursor?.CandidateId ?? Guid.Empty)
+        ]).ToListAsync(cancellationToken);
+
+        SearchRow source = rows[0];
+        return new VisualSearchPage(source.SourceRevision, source.Eligible.GetValueOrDefault(), source.CurrentPhotoId,
+            source.CurrentPhotoRevision, source.EmbeddingId,
+            [.. rows.Where(row => row.ListingId.HasValue).Select(row => new VisualSearchHit(row.ListingId!.Value,
+                row.ListingRevision!.Value, row.PhotoId!.Value, row.PhotoRevision!.Value, row.Distance!.Value)
+            {
+                RankDistance = row.RankDistance!.Value
+            })],
+            source.PreparationFailed.GetValueOrDefault(), source.CategoryStamp);
+    }
+
+    internal static string RankingSql(MatchingOptions options)
+    {
+        return options.VisualLabelMaximumBonus > 0 ? LabelAssisted : VisualOnly;
+    }
+
+    internal static NpgsqlParameter[] RankingParameters(MatchingOptions options, Guid listingId, int expectedSourceRevision,
+        int pageLimit, VisualSearchCursor? cursor)
+    {
+        return
+        [
             new NpgsqlParameter<int>("trait_kind", (int)DraftAnalysisKind.Traits),
             new NpgsqlParameter<double>("label_bonus", options.VisualLabelMaximumBonus),
             new NpgsqlParameter<double>("category_bonus", MatchingOptions.VisualCategoryBonus),
@@ -120,18 +146,8 @@ public sealed class VisualSuggestionSearch(MatchingDbContext context, MatchingOp
             new NpgsqlParameter<int>("cursor_revision", cursor?.SourceRevision ?? 0),
             new NpgsqlParameter<int>("minimum_date_difference", -options.FoundBeforeLostToleranceDays),
             new NpgsqlParameter<double>("cursor_distance", cursor?.Distance ?? 0d),
-            new NpgsqlParameter<Guid>("cursor_candidate", cursor?.CandidateId ?? Guid.Empty),
-            new NpgsqlParameter<int>("page_limit", pageSize + 1)).ToListAsync(cancellationToken);
-
-        SearchRow source = rows[0];
-        return new VisualSearchPage(source.SourceRevision, source.Eligible.GetValueOrDefault(), source.CurrentPhotoId,
-            source.CurrentPhotoRevision, source.EmbeddingId,
-            [.. rows.Where(row => row.ListingId.HasValue).Select(row => new VisualSearchHit(row.ListingId!.Value,
-                row.ListingRevision!.Value, row.PhotoId!.Value, row.PhotoRevision!.Value, row.Distance!.Value)
-            {
-                RankDistance = row.RankDistance!.Value
-            })],
-            source.PreparationFailed.GetValueOrDefault(), source.CategoryStamp);
+            new NpgsqlParameter<int>("page_limit", pageLimit)
+        ];
     }
 
     private sealed class SearchRow

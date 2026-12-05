@@ -274,6 +274,9 @@ docker compose down -v
 
 ### Local URLs
 
+Compose binds the API and PostgreSQL host ports to IPv4 loopback (`127.0.0.1`).
+Containers reach PostgreSQL through `auth-db:5432` on the Compose network.
+
 - API via Docker: `http://localhost:8080`
 - API via `dotnet run`: `http://localhost:5048` or `https://localhost:7085`
 - PostgreSQL via Docker: `localhost:5432`
@@ -303,7 +306,7 @@ password `change-me-dev-db-password`, SMTP port `1025`, `noreply@smartlost.local
 (`localhost` / `http://localhost:5048/api/auth/confirm-email` vs `auth-db`, `mailpit` /
 `http://localhost:8080/api/auth/confirm-email`). In local Kubernetes, the `auth-settings`
 ConfigMap sets `Worker:Mode=Email`, `OutboxDelivery:PollInterval=00:00:02`, `Smtp:Host=mailpit`
-and `ConfirmationBaseUrl=http://localhost:5080/api/auth/confirm-email`,
+and `ConfirmationBaseUrl=http://localhost:4200/api/auth/confirm-email`,
 while `Jwt__SigningKey` and `ConnectionStrings__AuthDatabase` come from the `auth-credentials` Secret.
 The password in `docker-compose.yml` is for this development stack only. If changing it,
 keep both local connection strings and the database configuration consistent; keep real
@@ -421,19 +424,23 @@ Deployment remains inactive; no workflow currently applies migrations.
 
 | Method | Route | Description |
 | --- | --- | --- |
-| `POST` | `/api/auth/register` | Creates a new user, enqueues an Outbox email confirmation request (`auth.email.confirmation_requested`), and returns access/refresh tokens |
+| `POST` | `/api/auth/register` | Creates a new user, enqueues `auth.email.confirmation_requested` and starts a session |
 | `POST` | `/api/auth/login` | Authenticates by email and password and creates a token session |
-| `POST` | `/api/auth/refresh` | Rotates a refresh token and returns a new access/refresh pair |
+| `POST` | `/api/auth/logout` | Revokes the session identified by the refresh token and returns 204. Browser mode expires both cookies. |
+| `POST` | `/api/auth/refresh` | Rotates the session's access and refresh tokens |
 | `GET` | `/api/auth/confirm-email?token=...` | Renders a safe HTML confirmation page whose button submits `POST /api/auth/confirm-email` (never consumes the token on `GET`) |
 | `POST` | `/api/auth/confirm-email` | Confirms an email address from a `{ "token": "..." }` JSON payload and consumes the single-use token |
-| `GET` | `/api/auth/me` | Returns the current bearer-token identity |
+| `GET` | `/api/auth/me` | Returns the current account and email confirmation status |
+| `POST` | `/api/auth/me/verification-email` | Requests an email confirmation link for the authenticated account |
+| `GET` | `/api/auth/authors/{id}` | Public username and email confirmation status |
 
 Login accepts `{ "email": "user@example.com", "password": "your-password" }`; the previous
 `userNameOrEmail` field is no longer accepted as a login identifier. Email is required, must
 be a valid email address and contain at most 256 characters after trimming.
 
-Register returns 201; login and refresh return 200 with `AuthResponse`: `userId`, `userName`,
-`email`, `accessToken`, `expiresAtUtc`, `refreshToken` and `refreshTokenExpiresAtUtc`.
+Register returns 201. Login and refresh return 200. The JSON token contract for API clients
+contains `userId`, `userName`, `email`, `accessToken`, `expiresAtUtc`, `refreshToken`
+and `refreshTokenExpiresAtUtc`. Angular uses the [browser session contract](#browser-sessions).
 `GET /api/auth/confirm-email?token=...` returns `text/html` (200 with confirmation form/button
 or 400 without confirm button when `token` is blank) with `Referrer-Policy: no-referrer`,
 `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY` and a restrictive CSP header,
@@ -473,22 +480,56 @@ are supported, so the current JWT validation configuration is preserved.
 
 The adapter does not validate JWTs or query users. Signature, issuer, audience and lifetime
 checks remain in `Program.cs`. Restricted endpoints must use authorization; current
-register/login/refresh routes remain public. No current Auth handler consumes this new
-abstraction yet. See [the BuildingBlocks identity guide](BUILDING_BLOCKS.md#current-user-identity)
+register/login/refresh routes remain public. The current-user handler uses the authenticated ID to read the latest profile from Auth storage. See [the BuildingBlocks identity guide](BUILDING_BLOCKS.md#current-user-identity)
 for properties, null behavior and the required-user-ID method.
+
+## Browser sessions
+
+Angular uses same-origin requests through the web proxy. `X-SmartLost-Session: browser` opts
+register, login, refresh and logout into cookie mode. The server checks the request origin
+and Fetch Metadata when supplied. Browser refresh and logout send an empty body.
+
+Register, login and refresh set host-only cookies:
+
+| Cookie | Path | Expiration |
+| --- | --- | --- |
+| `smartlost-access` | `/api` | Access JWT expiry |
+| `smartlost-refresh` | `/api/auth` | Absolute refresh session expiry |
+
+Both use `HttpOnly`, `SameSite=Strict` and `Secure`. The Development loopback URL supports HTTP
+for local Kind. The response JSON includes account identity, `expiresAtUtc` and
+`refreshTokenExpiresAtUtc`. Angular restores these fields when the page loads and keeps them
+in memory. A protected request carries the browser marker and `X-SmartLost-User` with the
+expected account UUID. Auth and Listings check the signed subject against this UUID, so an
+account switch in another tab cannot authorize a request for the previous account.
+Browser tabs share an origin Web Lock for cookie changes when available. API clients use
+`Authorization: Bearer` and the existing JSON token contract.
+
+## Profile logout
+
+The Angular profile reads `GET /api/auth/me`. Browser logout sends the refresh cookie
+to `/api/auth/logout`. Auth revokes the associated session and expires both cookies.
+API clients can post `{ "refreshToken": "<refresh-token>" }` to the same route. A retry
+or an unknown well-formed token returns 204. A malformed JSON token returns 400. Auth
+uses the token hash and session history to revoke the session after access-token expiry.
+Previously issued access JWTs expire according to their signed lifetime.
 
 ## Refresh tokens
 
 Register and login create independent sessions, allowing separate devices to sign in.
 Refresh tokens are opaque, cryptographically random 64-byte values encoded as base64url
-(86 characters). Only SHA-256 hashes are persisted; raw values appear only in success responses.
+(86 characters). The database stores SHA-256 hashes. The raw value is delivered in a cookie
+for the browser and in JSON for API clients.
 Authentication responses set `Cache-Control: no-store`.
 
-Call `POST /api/auth/refresh` with `{ "refreshToken": "the-latest-issued-token" }`.
-An access token is not required, so refresh still works after the JWT expires. Each success
-returns a new JWT and refresh token. Replace the stored refresh token immediately and never
-reuse the previous value. The command validates the token's format (400); unknown, expired,
-revoked or reused tokens return 401 with `auth.invalid_refresh_token`.
+`BrowserSessionTests` exercises cookie flags and JSON metadata, rotation and revocation,
+cross-origin rejection, account switches and the JSON token contract through the HTTP API.
+
+To renew after JWT expiry, the browser sends its refresh cookie to `POST /api/auth/refresh`.
+API clients send `{ "refreshToken": "the-latest-issued-token" }`. Each success delivers a new
+JWT and refresh token. API clients replace the previous refresh token immediately. A malformed
+JSON token returns 400. Unknown, expired, revoked or reused tokens return 401 with
+`auth.invalid_refresh_token`. A browser refresh rejected as invalid also expires both cookies.
 
 `Jwt:ExpiryMinutes` remains the access-token lifetime. `Jwt:RefreshTokenExpiryDays` defaults
 to 7 and accepts 1–90; existing local settings without this property use the default. Session
@@ -500,9 +541,8 @@ The session's current hash and revocation timestamp are EF concurrency tokens. A
 rotation changes the hash and inserts token history atomically. Replaying an old token revokes
 the entire session, including its latest refresh token. Concurrent refresh attempts also revoke
 the session; clients must serialize refresh requests, including across tabs sharing a session.
-Other login sessions are unaffected. Already-issued access JWTs remain valid until their expiry;
-session revocation does not revoke those JWTs. No logout endpoint or automatic session cleanup
-job is implemented. Expired sessions may be removed together with their cascading token history.
+Previously issued access JWTs remain valid until their expiry. Expired sessions may be
+removed together with their cascading token history.
 
 ### Apply the refresh-token migration yourself
 

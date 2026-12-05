@@ -52,8 +52,7 @@ assess until those files exist.
 
 TRX and Coverlet Cobertura reports are retained as `tests-<commit>-<OS>` for 14 days. If Dockerfiles
 exist, scanned image archives, CycloneDX SBOMs and a manifest mapping the commit to Dockerfiles
-are retained as `containers-<commit>` for 7 days. Packaging builds every Dockerfile under `src/Services/` with
-the repository root as build context. It does not push images to a registry or deploy them.
+are retained as `containers-<commit>` for 7 days. Packaging builds the service and infrastructure images from the repository root and builds the Angular/Nginx image with `frontend/` as its context. It does not push images to a registry or deploy them.
 The final aggregate gate is unchanged by individual job or matrix names.
 
 ## Coverlet coverage and test gates
@@ -82,14 +81,14 @@ added lines must appear in coverage, except declaration-only contracts with no e
 pure interfaces, enums, empty records without primary constructors or declared members,
 and static classes containing only const fields.
 The changed-line gate recognizes these with the C# parser bundled with PowerShell,
-regardless of folder or filename. Enum values and const fields are compile-time constants;
+regardless of folder or filename. Interface method parameter defaults, enum values and const fields are compile-time constants;
 mixed implementation files and interfaces with executable bodies or initializers still
 require coverage. Static readonly fields and static constructors still require coverage.
 The empty-record rule includes attribute-only marker queries such as Listings
 `GetCategoriesQuery`: attributes are metadata, while its handler/cache behavior has the
 executable code. It applies only when Coverlet omits the file; positional records and
 records with any declared member still require coverage. Invalid C# syntax is never
-accepted as a declaration-only exception. Seventeen inline regression fixtures exercise
+accepted as a declaration-only exception. Twenty inline regression fixtures exercise
 the classifier in each build/test job, including mixed files and record implementations.
 Coverlet omits these declaration-only files from executable
 line counts. The assembly check evaluates MSBuild's

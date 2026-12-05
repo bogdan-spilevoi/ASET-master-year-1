@@ -12,7 +12,7 @@ public sealed class GetListingsQueryHandler(IListingsReadStore readStore)
     public async Task<Result<PagedResult<ListingSummaryDto>>> Handle(GetListingsQuery request, CancellationToken cancellationToken)
     {
         PageSlice<ListingSummaryDto> page = await readStore.GetOpenListingsAsync(request.Type, request.CategoryId,
-            request.PageIndex, request.PageSize, cancellationToken);
+            request.PageIndex, request.PageSize, cancellationToken, request.Latitude, request.Longitude, request.RadiusMeters, request.AuthorId);
         return Result<PagedResult<ListingSummaryDto>>.Success(new PagedResult<ListingSummaryDto>(page, request.PageIndex, request.PageSize));
     }
 }

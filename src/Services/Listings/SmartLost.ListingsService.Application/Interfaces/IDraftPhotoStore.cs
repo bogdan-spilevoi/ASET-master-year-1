@@ -9,5 +9,6 @@ public interface IDraftPhotoStore
     Task<bool> IsOwnedFocusPhotoAsync(Guid owner, DraftPhotoTarget photo, CancellationToken token);
 
     void Add(Listing draft, byte[] bytes);
-    Task<PrivatePhotoDto?> ReadAsync(Guid listingId, Guid photoId, int revision, CancellationToken cancellationToken);
+    Task<PhotoContentDto?> ReadOwnedDraftPhotoAsync(Guid listingId, Guid authorId, CancellationToken cancellationToken);
+    Task<PhotoContentDto?> ReadAsync(Guid listingId, Guid photoId, int revision, CancellationToken cancellationToken);
 }

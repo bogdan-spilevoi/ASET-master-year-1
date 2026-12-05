@@ -72,9 +72,9 @@ internal sealed class ModelRunner(IConfiguration configuration, IHostEnvironment
             using (var codec = SKCodec.Create(temporary))
             {
                 var expected = extension == ".jpg" ? SKEncodedImageFormat.Jpeg : SKEncodedImageFormat.Png;
-                if (codec is null || codec.EncodedFormat != expected || (long)codec.Info.Width * codec.Info.Height > 4_000_000)
+                if (codec is null || codec.EncodedFormat != expected || (long)codec.Info.Width * codec.Info.Height > 16_000_000)
                 {
-                    return Results.BadRequest("Supply a JPEG or PNG image of at most 4 megapixels.");
+                    return Results.BadRequest("Supply a JPEG or PNG image of at most 16 megapixels.");
                 }
             }
             var start = new ProcessStartInfo("dotnet") { UseShellExecute = false, RedirectStandardOutput = true };

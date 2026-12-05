@@ -1,7 +1,7 @@
 # Auth service
 
 The implemented .NET 10 authentication service provides register, login, refresh,
-current-user and email confirmation endpoints, JWT issuance, persistent refresh sessions,
+logout, current-user and email confirmation endpoints, JWT issuance, persistent refresh sessions,
 hashed single-use email confirmation tokens queued atomically into the PostgreSQL outbox
 (`auth.email.confirmation_requested`) and delivered after commit with retry via SMTP
 (Mailpit in local dev) by `SmartLost.AuthService.Worker` (`Worker:Mode=Email`). Opening
@@ -10,12 +10,24 @@ token; submitting its button calls `POST /api/auth/confirm-email`. A separate wo
 `Publish` mode sends profile creation and identity changes to RabbitMQ. The alternative
 `Batch` mode delivers those same profile events over HTTP. Use one profile transport per database.
 
+The confirmation form uses the SmartLost wordmark, form card and status colours on both desktop and mobile.
+
+Docker Compose publishes the Auth API and PostgreSQL on host loopback only at
+`127.0.0.1:8080` and `127.0.0.1:5432` respectively. Compose services connect to
+PostgreSQL at `auth-db:5432`.
+
+The private profile reads the current email confirmation flag from Auth storage. The public author lookup at `GET /api/auth/authors/{id}` exposes only the username and confirmation flag. An unknown ID returns 404. The private profile can request another confirmation link via `POST /api/auth/me/verification-email`. Auth returns 204 for verified accounts, recently queued emails and successful requests. The email worker uses the same outbox delivery as registration. In local Kubernetes, keep `./k8s.sh ui web` running so recipients can open the confirmation page on port 4200.
+
+Angular signs in and renews through the same-origin browser session flow. Auth sends access
+and refresh tokens in `HttpOnly` cookies and returns metadata for startup restoration.
+API clients use the JSON token and bearer contracts. [Browser sessions](../../../docs/AUTHSERVICE.md#browser-sessions)
+
 The API registers the shared Profiling → ExceptionToResult → Authorization → Validation
 → Caching → Transaction pipeline. Only attributed requests enforce Application authorization; no Auth
 request is cacheable, so identity and token responses are evaluated per request.
 Register/login commands use the transaction behavior and scoped AuthUnitOfWork to commit
 user/session/token/Outbox changes together. Domain events clear only after commit.
-Refresh keeps its own save/revocation flow; the current-user query does not start a transaction.
+Logout revokes the presented refresh-token family using the existing session row. Refresh keeps its own save/revocation flow; the current-user query does not start a transaction.
 AuthDbContext inherits shared OutboxDbContext and only declares tables/mapping.
 AuthUnitOfWork derives from shared EfUnitOfWork<AuthDbContext>; its only customization
 is saving through the Auth repository's error mapping. Transaction/event lifecycle code

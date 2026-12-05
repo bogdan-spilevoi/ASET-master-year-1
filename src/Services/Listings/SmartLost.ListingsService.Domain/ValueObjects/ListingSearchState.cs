@@ -19,4 +19,4 @@ public sealed record ListingSearchState(
     Guid? PhotoId,
     int? PhotoRevision,
     bool Eligible,
-    IReadOnlyList<string>? BroadClasses = null);
+    IReadOnlyList<string>? BroadClasses = null, double? Latitude = null, double? Longitude = null);

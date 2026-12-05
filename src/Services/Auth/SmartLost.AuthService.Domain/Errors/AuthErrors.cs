@@ -4,6 +4,9 @@ namespace SmartLost.AuthService.Domain.Errors;
 
 public static class AuthErrors
 {
+    public static readonly Error UserNotFound = new(
+        "auth.user_not_found", "The account was not found.", ErrorKind.NotFound);
+
     public static readonly Error IdentityConflict = new(
         "auth.identity_conflict", "The user identity changed concurrently. Reload it before retrying.", ErrorKind.Conflict);
 

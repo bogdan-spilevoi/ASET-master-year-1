@@ -18,7 +18,7 @@ data:
         "FromDisplayName": "SmartLost"
       },
       "EmailConfirmation": {
-        "ConfirmationBaseUrl": "http://localhost:5080/api/auth/confirm-email",
+        "ConfirmationBaseUrl": "http://localhost:4200/api/auth/confirm-email",
         "TokenExpiryHours": 24
       },
       "Worker": { "Mode": "Email" },

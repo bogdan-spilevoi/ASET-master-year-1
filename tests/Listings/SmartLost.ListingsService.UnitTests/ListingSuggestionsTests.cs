@@ -32,9 +32,9 @@ public sealed class ListingSuggestionsTests
         using var factory = new ListingsApiFactory(seed: false);
         await using ListingsDbContext db = factory.CreateDbContext();
         var category = Category.Create("bag");
-        Listing source = Add(db, ListingType.Found, category);
-        Listing first = Add(db, ListingType.Lost, category);
-        Listing next = Add(db, ListingType.Lost, category);
+        Listing source = Add(db, ListingType.Lost, category);
+        Listing first = Add(db, ListingType.Found, category);
+        Listing next = Add(db, ListingType.Found, category);
         await db.SaveChangesAsync();
 
         bool refill = false;
@@ -70,10 +70,7 @@ public sealed class ListingSuggestionsTests
                 }));
         }));
         using HttpClient client = host.CreateClient();
-        var jwt = new JwtSecurityToken("AuthService", "AuthService", [new Claim("sub", source.AuthorId.ToString())],
-            expires: DateTime.UtcNow.AddMinutes(5), signingCredentials: new SigningCredentials(
-                new SymmetricSecurityKey(Encoding.UTF8.GetBytes(factory.SigningKey)), SecurityAlgorithms.HmacSha256));
-        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", new JwtSecurityTokenHandler().WriteToken(jwt));
+        SignIn(client, factory, source.AuthorId);
         string route = $"/api/listings/{source.Id:D}/suggestions";
 
         SuggestionFeedDto initial = (await client.GetFromJsonAsync<SuggestionFeedDto>(route))!;
@@ -120,11 +117,195 @@ public sealed class ListingSuggestionsTests
         Assert.Null(SuggestionThumbnail.Render([1, 2, 3]));
     }
 
-    private static Listing Add(ListingsDbContext db, ListingType type, Category category)
+    [Fact]
+    public async Task SuggestionsAllowFoundDatesUpToThirtyDaysBeforeTheLostDate()
+    {
+        using var factory = new ListingsApiFactory(seed: false);
+        await using ListingsDbContext db = factory.CreateDbContext();
+        var category = Category.Create("bag");
+        var lostDate = new DateOnly(2024, 6, 1);
+        Listing lost = Add(db, ListingType.Lost, category, lostDate);
+        Listing atBoundary = Add(db, ListingType.Found, category, lostDate.AddDays(-30));
+        Listing tooEarly = Add(db, ListingType.Found, category, lostDate.AddDays(-31));
+        await db.SaveChangesAsync();
+
+        VisualSuggestion[] hits = [
+            new VisualSuggestion(tooEarly.Id, tooEarly.Revision, tooEarly.Photo!.Id, tooEarly.Photo.Revision, 1),
+            new VisualSuggestion(atBoundary.Id, atBoundary.Revision, atBoundary.Photo!.Id, atBoundary.Photo.Revision, 0.9)
+        ];
+        using WebApplicationFactory<Program> host = factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+            services.AddHttpClient<IMatchingVisualReader, MatchingVisualReader>().ConfigurePrimaryHttpMessageHandler(() =>
+                new Ranker(_ => new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = JsonContent.Create(new VisualSuggestionsResponse(VisualSuggestionStatus.Ready, lost.Id, lost.Revision,
+                        lost.Photo!.Id, lost.Photo.Revision, hits, null))
+                }))));
+        using HttpClient client = host.CreateClient();
+        SignIn(client, factory, lost.AuthorId);
+        string feed = $"/api/listings/{lost.Id:D}/suggestions";
+
+        SuggestionFeedDto page = (await client.GetFromJsonAsync<SuggestionFeedDto>(feed))!;
+        SuggestedListingDto shown = Assert.Single(page.Items);
+        Assert.Equal(atBoundary.Id, shown.ListingId);
+        using HttpResponseMessage thumbnail = await client.GetAsync(shown.ThumbnailUrl);
+        Assert.Equal(HttpStatusCode.OK, thumbnail.StatusCode);
+        using HttpResponseMessage excludedThumbnail = await client.GetAsync($"{feed}/{tooEarly.Id:D}/thumbnail?photoId={tooEarly.Photo.Id:D}&photoRevision={tooEarly.Photo.Revision}");
+        Assert.Equal(HttpStatusCode.NotFound, excludedThumbnail.StatusCode);
+
+        using HttpResponseMessage dismissal = await client.PutAsJsonAsync($"{feed}/{atBoundary.Id:D}/dismissal", new DismissSuggestionRequest(
+            lost.Photo!.Id, lost.Photo.Revision, atBoundary.Photo.Id, atBoundary.Photo.Revision));
+        using HttpResponseMessage excludedDismissal = await client.PutAsJsonAsync($"{feed}/{tooEarly.Id:D}/dismissal", new DismissSuggestionRequest(
+            lost.Photo.Id, lost.Photo.Revision, tooEarly.Photo.Id, tooEarly.Photo.Revision));
+        Assert.Equal(HttpStatusCode.NoContent, dismissal.StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, excludedDismissal.StatusCode);
+        Assert.Single(await db.Set<SuggestionDismissal>().ToListAsync());
+    }
+
+    [Fact]
+    public async Task FoundOwnerCannotReadOrReviewSuggestions()
+    {
+        using var factory = new ListingsApiFactory(seed: false);
+        await using ListingsDbContext db = factory.CreateDbContext();
+        var category = Category.Create("bag");
+        Listing found = Add(db, ListingType.Found, category);
+        Listing lost = Add(db, ListingType.Lost, category);
+        await db.SaveChangesAsync();
+
+        using WebApplicationFactory<Program> host = factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+            services.AddHttpClient<IMatchingVisualReader, MatchingVisualReader>().ConfigurePrimaryHttpMessageHandler(() =>
+                new Ranker(_ => throw new InvalidOperationException("Found sources must not call Matching.")))));
+        using HttpClient client = host.CreateClient();
+        SignIn(client, factory, found.AuthorId);
+
+        string feed = $"/api/listings/{found.Id:D}/suggestions";
+        string candidate = $"{feed}/{lost.Id:D}";
+        using HttpResponseMessage search = await client.GetAsync(feed);
+        using HttpResponseMessage updates = await client.GetAsync($"{feed}/updates");
+        using HttpResponseMessage thumbnail = await client.GetAsync($"{candidate}/thumbnail?photoId={lost.Photo!.Id:D}&photoRevision={lost.Photo.Revision}");
+        using HttpResponseMessage dismissal = await client.PutAsJsonAsync($"{candidate}/dismissal", new DismissSuggestionRequest(
+            found.Photo!.Id, found.Photo.Revision, lost.Photo.Id, lost.Photo.Revision));
+
+        Assert.Equal(HttpStatusCode.NotFound, search.StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, updates.StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, thumbnail.StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, dismissal.StatusCode);
+        Assert.Empty(await db.Set<SuggestionDismissal>().ToListAsync());
+    }
+
+    [Fact]
+    public async Task UpdateVersionIsOwnerOnlyAndHasASeparateBudgetFromSearch()
+    {
+        using var factory = new ListingsApiFactory(seed: false);
+        await using ListingsDbContext db = factory.CreateDbContext();
+        Listing source = Add(db, ListingType.Lost, Category.Create("bag"));
+        await db.SaveChangesAsync();
+        int updateRequests = 0;
+        using WebApplicationFactory<Program> host = factory.WithWebHostBuilder(builder => builder
+            .ConfigureAppConfiguration((_, configuration) => configuration.AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["RateLimiting:Policies:listing-suggestion-updates:Capacity"] = "1",
+                ["RateLimiting:Policies:listing-suggestion-updates:RefillInterval"] = "00:10:00"
+            }))
+            .ConfigureTestServices(services => services.AddHttpClient<IMatchingVisualReader, MatchingVisualReader>()
+                .ConfigurePrimaryHttpMessageHandler(() => new Ranker(request =>
+                {
+                    Uri uri = request.RequestUri!;
+                    Assert.Equal(factory.PhotoReadKey, Assert.Single(request.Headers.GetValues("X-Listings-Photo-Key")));
+                    if (uri.AbsolutePath.EndsWith("suggestion-updates", StringComparison.Ordinal))
+                    {
+                        updateRequests++;
+                        Assert.Equal($"/internal/matching/listings/{source.Id:D}/suggestion-updates", uri.AbsolutePath);
+                        Assert.Equal($"?revision={source.Revision}", uri.Query);
+                        return new HttpResponseMessage(HttpStatusCode.OK) { Content = JsonContent.Create(new SuggestionUpdatesDto("23")) };
+                    }
+
+                    Assert.EndsWith("visual-suggestions", uri.AbsolutePath, StringComparison.Ordinal);
+                    return new HttpResponseMessage(HttpStatusCode.OK)
+                    {
+                        Content = JsonContent.Create(new VisualSuggestionsResponse(VisualSuggestionStatus.Ready, source.Id, source.Revision,
+                            source.Photo!.Id, source.Photo.Revision, [], null))
+                    };
+                }))));
+        using HttpClient client = host.CreateClient();
+        string feed = $"/api/listings/{source.Id:D}/suggestions";
+        string updates = $"{feed}/updates";
+        using HttpResponseMessage anonymous = await client.GetAsync(updates);
+        Assert.Equal(HttpStatusCode.Unauthorized, anonymous.StatusCode);
+        SignIn(client, factory, Guid.NewGuid());
+        using HttpResponseMessage foreign = await client.GetAsync(updates);
+        Assert.Equal(HttpStatusCode.NotFound, foreign.StatusCode);
+        Assert.Equal(0, updateRequests);
+
+        SignIn(client, factory, source.AuthorId);
+        SuggestionUpdatesDto? version = await client.GetFromJsonAsync<SuggestionUpdatesDto>(updates);
+        Assert.Equal("23", version?.Version);
+        using HttpResponseMessage overBudget = await client.GetAsync(updates);
+        Assert.Equal(HttpStatusCode.TooManyRequests, overBudget.StatusCode);
+        Assert.Equal(1, updateRequests);
+        Assert.Equal(SuggestionFeedState.CaughtUp, (await client.GetFromJsonAsync<SuggestionFeedDto>(feed))!.Status);
+    }
+
+    [Fact]
+    public async Task UpdateVersionRechecksSourceAfterMatchingAndMapsUpstreamFailures()
+    {
+        using var factory = new ListingsApiFactory(seed: false);
+        await using ListingsDbContext db = factory.CreateDbContext();
+        Listing source = Add(db, ListingType.Lost, Category.Create("bag"));
+        await db.SaveChangesAsync();
+        HttpStatusCode upstream = HttpStatusCode.Conflict;
+        string version = "invalid";
+        Action? duringRead = null;
+        using WebApplicationFactory<Program> host = factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+            services.AddHttpClient<IMatchingVisualReader, MatchingVisualReader>().ConfigurePrimaryHttpMessageHandler(() =>
+                new Ranker(_ =>
+                {
+                    duringRead?.Invoke();
+                    return new HttpResponseMessage(upstream) { Content = JsonContent.Create(new SuggestionUpdatesDto(version)) };
+                }))));
+        using HttpClient client = host.CreateClient();
+        SignIn(client, factory, source.AuthorId);
+        string updates = $"/api/listings/{source.Id:D}/suggestions/updates";
+
+        using HttpResponseMessage conflict = await client.GetAsync(updates);
+        Assert.Equal(HttpStatusCode.Conflict, conflict.StatusCode);
+        upstream = HttpStatusCode.ServiceUnavailable;
+        using HttpResponseMessage unavailable = await client.GetAsync(updates);
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, unavailable.StatusCode);
+        upstream = HttpStatusCode.OK;
+        using HttpResponseMessage malformed = await client.GetAsync(updates);
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, malformed.StatusCode);
+
+        version = "9";
+        duringRead = () =>
+        {
+            source.UpdateDetails(source.AuthorId, source.Revision, "Edited bag", source.Description, source.Location,
+                source.OccurredOn, DateTime.UtcNow);
+            db.SaveChanges();
+        };
+        using HttpResponseMessage changed = await client.GetAsync(updates);
+        Assert.Equal(HttpStatusCode.Conflict, changed.StatusCode);
+        duringRead = () =>
+        {
+            source.Withdraw(source.AuthorId, source.Revision);
+            db.SaveChanges();
+        };
+        using HttpResponseMessage closed = await client.GetAsync(updates);
+        Assert.Equal(HttpStatusCode.NotFound, closed.StatusCode);
+    }
+
+    private static void SignIn(HttpClient client, ListingsApiFactory factory, Guid owner)
+    {
+        var jwt = new JwtSecurityToken("AuthService", "AuthService", [new Claim("sub", owner.ToString())],
+            expires: DateTime.UtcNow.AddMinutes(5), signingCredentials: new SigningCredentials(
+                new SymmetricSecurityKey(Encoding.UTF8.GetBytes(factory.SigningKey)), SecurityAlgorithms.HmacSha256));
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", new JwtSecurityTokenHandler().WriteToken(jwt));
+    }
+
+    private static Listing Add(ListingsDbContext db, ListingType type, Category category, DateOnly? occurredOn = null)
     {
         var listing = Listing.CreateDraft(Guid.NewGuid(), type);
         DateTime now = DateTime.UtcNow;
-        listing.UpdateDetails(listing.AuthorId, listing.Revision, "Bag", "Blue bag", "Campus", DateOnly.FromDateTime(now), now);
+        listing.UpdateDetails(listing.AuthorId, listing.Revision, "Bag", "Blue bag", "Campus", occurredOn ?? DateOnly.FromDateTime(now), now);
         listing.AddCategory(listing.AuthorId, listing.Revision, category);
         using var bitmap = new SKBitmap(16, 8);
         bitmap.Erase(SKColors.Blue);

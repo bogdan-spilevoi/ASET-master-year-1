@@ -5,6 +5,7 @@ using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Tokens;
 using Microsoft.OpenApi;
 using SmartLost.BuildingBlocks.AspNetCore;
+using SmartLost.BuildingBlocks.AspNetCore.Authentication;
 using SmartLost.BuildingBlocks.Infrastructure.RateLimiting;
 using SmartLost.Contracts.Listings;
 using SmartLost.ListingsService.Api.Photos;
@@ -68,6 +69,19 @@ public partial class Program
                 ValidAlgorithms = [SecurityAlgorithms.HmacSha256],
                 ClockSkew = TimeSpan.FromMinutes(1)
             };
+            options.Events.OnMessageReceived = context =>
+            {
+                context.Token = BrowserSessionTransport.ReadAccessToken(context.Request);
+                return Task.CompletedTask;
+            };
+            options.Events.OnTokenValidated = context =>
+            {
+                if (!BrowserSessionTransport.HasExpectedUser(context.Request, context.Principal))
+                {
+                    context.Fail("The browser session changed.");
+                }
+                return Task.CompletedTask;
+            };
         });
         builder.Services.AddAuthorization();
         builder.Services.AddBuildingBlocksApi();
@@ -77,7 +91,8 @@ public partial class Program
             .ValidateOnStart();
         builder.Services.AddSingleton(provider => provider.GetRequiredService<IOptions<ListingSuggestionOptions>>().Value);
         builder.Services.AddBuildingBlocksRateLimiting(builder.Configuration, "listings")
-            .AddTokenBucketPolicy(builder.Configuration, Controllers.ListingSuggestionsController.ReadPolicy);
+            .AddTokenBucketPolicy(builder.Configuration, Controllers.ListingSuggestionsController.ReadPolicy)
+            .AddTokenBucketPolicy(builder.Configuration, Controllers.ListingSuggestionsController.UpdatesPolicy);
         builder.Services.AddListingsPersistence(builder.Configuration);
         builder.Services.AddSingleton<ISuggestionThumbnailCache, SuggestionThumbnailCache>();
 

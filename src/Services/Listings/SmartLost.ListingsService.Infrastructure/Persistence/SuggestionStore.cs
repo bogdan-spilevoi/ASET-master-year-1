@@ -13,7 +13,7 @@ public sealed class SuggestionStore(ListingsDbContext db) : ISuggestionStore
     {
         // The source and all checked candidates come from one database statement.
         IQueryable<ReadRow> query =
-            from source in Owned(ownerId, listingId)
+            from source in OwnedLost(ownerId, listingId)
             join pair in EligiblePairs(ownerId, listingId, candidateIds) on source.Id equals pair.Source.Id into pairs
             from pair in pairs.DefaultIfEmpty()
             let candidate = pair.Candidate
@@ -50,27 +50,24 @@ public sealed class SuggestionStore(ListingsDbContext db) : ISuggestionStore
             .AnyAsync(pair => pair.Candidate.Photo!.Id == photoId && pair.Candidate.Photo.Revision == photoRevision, token);
     }
 
-    private IQueryable<Listing> Owned(Guid ownerId, Guid listingId)
+    private IQueryable<Listing> OwnedLost(Guid ownerId, Guid listingId)
     {
-        return db.Listings.AsNoTracking().Where(source => source.Id == listingId && source.AuthorId == ownerId);
+        return db.Listings.AsNoTracking().Where(source =>
+            source.Id == listingId && source.AuthorId == ownerId && source.Type == ListingType.Lost);
     }
 
     private IQueryable<Pair> EligiblePairs(Guid ownerId, Guid listingId, Guid[] candidateIds)
     {
-        return from source in Owned(ownerId, listingId)
+        return from source in OwnedLost(ownerId, listingId)
                where source.State == ListingState.Open && source.MatchingAvailability == MatchingAvailability.Available && source.Photo != null
                from candidate in db.Listings.AsNoTracking()
-               where candidateIds.Contains(candidate.Id) && candidate.AuthorId != ownerId && candidate.Type != source.Type &&
+               where candidateIds.Contains(candidate.Id) && candidate.AuthorId != ownerId && candidate.Type == ListingType.Found &&
                    candidate.State == ListingState.Open && candidate.MatchingAvailability == MatchingAvailability.Available &&
                    candidate.Photo != null && db.Set<PhotoPayload>().Any(payload => payload.PhotoId == candidate.Photo.Id)
-               let sourceIsLost = source.Type == ListingType.Lost
-               where (sourceIsLost ? candidate.OccurredOn >= source.OccurredOn.AddDays(-1) :
-                   source.OccurredOn >= candidate.OccurredOn.AddDays(-1)) &&
+               where candidate.OccurredOn >= source.OccurredOn.AddDays(-VisualSuggestionLimits.FoundBeforeLostToleranceDays) &&
                    !db.MatchDecisions.Any(decision => decision.State == MatchDecisionState.Rejected &&
-                       decision.LostListingId == (sourceIsLost ? source.Id : candidate.Id) &&
-                       decision.FoundListingId == (sourceIsLost ? candidate.Id : source.Id) &&
-                       decision.LostRevision == (sourceIsLost ? source.Revision : candidate.Revision) &&
-                       decision.FoundRevision == (sourceIsLost ? candidate.Revision : source.Revision))
+                       decision.LostListingId == source.Id && decision.FoundListingId == candidate.Id &&
+                       decision.LostRevision == source.Revision && decision.FoundRevision == candidate.Revision)
                select new Pair
                {
                    Source = source,

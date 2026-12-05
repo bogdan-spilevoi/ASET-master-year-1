@@ -29,7 +29,14 @@ keys, colour, traits and location. Consumers must apply only a strictly newer se
 
 DraftPhotoTarget identifies one immutable Listings photo revision. DraftAnalysisRequest is the version-1 Outbox payload. DraftAnalysisDto carries independent operation states, embedding metadata and optional PhotoAnalysis suggestions shared by the service APIs.
 
+`GeoCoordinates` defines WGS84 point validation and the spherical distance convention shared by Listings and Matching. Distances use metres.
+
 [VisualSuggestionsResponse](VisualSuggestionsResponse.cs) is the internal HTTP response from
 Matching. Ranked hits carry candidate listing and photo revisions and cosine similarity. The
 owner-facing Listings feed uses these revisions to check the authoritative listing and photo
 before displaying each hit.
+
+[VisualSuggestionLimits](VisualSuggestionLimits.cs) defines shared candidate batch limits
+and the 30-calendar-day Found-before-Lost tolerance used by the Listings feed and Matching defaults.
+
+Publication snapshots include optional latitude and longitude. Older payloads may omit both fields.

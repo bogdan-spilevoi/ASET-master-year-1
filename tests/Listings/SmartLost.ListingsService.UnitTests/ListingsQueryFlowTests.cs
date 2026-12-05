@@ -19,6 +19,29 @@ namespace SmartLost.ListingsService.UnitTests;
 public sealed class ListingsQueryFlowTests
 {
     [Fact]
+    public async Task AuthorFilterPagesOnlyThatAuthorsOpenReports()
+    {
+        using ListingsApiFactory factory = new();
+        using HttpClient client = factory.CreateClient();
+        using IServiceScope scope = factory.Services.CreateScope();
+        ListingsDbContext db = scope.ServiceProvider.GetRequiredService<ListingsDbContext>();
+        Guid owner = await db.Listings.Where(item => item.State == ListingState.Draft).Select(item => item.AuthorId).FirstAsync();
+        List<Guid> visible = await db.Listings.Where(item => item.AuthorId == owner && item.State == ListingState.Open)
+            .OrderByDescending(item => item.PublishedAt).ThenBy(item => item.Id).Select(item => item.Id).ToListAsync();
+        Assert.NotEmpty(visible);
+        for (int index = 0; index < visible.Count; index++)
+        {
+            using JsonDocument page = await GetJsonAsync(client, $"/api/listings?authorId={owner}&pageSize=1&pageIndex={index}");
+            Assert.Equal(visible.Count, page.RootElement.GetProperty("totalCount").GetInt32());
+            Assert.Equal(visible[index], Assert.Single(page.RootElement.GetProperty("items").EnumerateArray()).GetProperty("id").GetGuid());
+        }
+        using JsonDocument unknown = await GetJsonAsync(client, $"/api/listings?authorId={Guid.NewGuid()}");
+        Assert.Empty(unknown.RootElement.GetProperty("items").EnumerateArray());
+        using HttpResponseMessage invalid = await client.GetAsync($"/api/listings?authorId={Guid.Empty}");
+        Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
+    }
+
+    [Fact]
     public async Task PublicQueriesReturnOrderedCategoriesAndOnlyOpenListingsWithSafePhotoMetadata()
     {
         using ListingsApiFactory factory = new();
@@ -36,6 +59,7 @@ public sealed class ListingsQueryFlowTests
             Assert.DoesNotContain("keys", item.GetProperty("title").GetString()!, StringComparison.Ordinal);
             using JsonDocument details = await GetJsonAsync(client, "/api/listings/" + item.GetProperty("id").GetString());
             Assert.Equal(item.GetProperty("id").GetGuid(), details.RootElement.GetProperty("id").GetGuid());
+            Assert.NotEqual(Guid.Empty, details.RootElement.GetProperty("authorId").GetGuid());
             Assert.True(details.RootElement.GetProperty("revision").GetInt32() > 0);
             Assert.Single(details.RootElement.GetProperty("traits").EnumerateArray());
             if (item.GetProperty("photo").ValueKind != JsonValueKind.Null)
@@ -56,6 +80,18 @@ public sealed class ListingsQueryFlowTests
         await readStore.GetOpenListingsAsync(null, null, 0, 10, CancellationToken.None);
         await readStore.GetOpenListingAsync(page.GetProperty("items")[0].GetProperty("id").GetGuid(), CancellationToken.None);
         Assert.Empty(scope.ServiceProvider.GetRequiredService<ListingsDbContext>().ChangeTracker.Entries());
+    }
+
+    [Theory]
+    [InlineData("latitude=0&longitude=0")]
+    [InlineData("latitude=91&longitude=0&radiusMeters=10")]
+    [InlineData("latitude=0&radiusMeters=100")]
+    [InlineData("latitude=0&longitude=0&radiusMeters=50001")]
+    public async Task AreaRequiresAValidPointAndRadius(string query)
+    {
+        using ListingsApiFactory factory = new();
+        using HttpClient client = factory.CreateClient();
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.GetAsync("/api/listings?" + query)).StatusCode);
     }
 
     [Fact]

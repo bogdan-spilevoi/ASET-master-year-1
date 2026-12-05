@@ -22,8 +22,15 @@ public sealed class EditOpenListingCommandHandler(IListingLifecycleStore store, 
         }
 
         List<Category> categories = await store.GetCategoriesAsync(edit.CategoryIds, cancellationToken);
-        listing.UpdateDetails(owner, edit.ExpectedRevision, edit.Title, edit.Description, edit.Location ?? listing.Location,
+        listing.UpdateDetails(owner, edit.ExpectedRevision, edit.Title, edit.Description, edit.Location ?? string.Empty,
             edit.OccurredOn, clock.GetUtcNow().UtcDateTime, edit.Colour, edit.Traits, categories, edit.Latitude, edit.Longitude);
+        if (listing.Revision != edit.ExpectedRevision)
+        {
+            foreach (MatchDecision decision in await store.GetUnconfirmedAsync(listing.Id, cancellationToken))
+            {
+                decision.Invalidate();
+            }
+        }
         return Result.Success();
     }
 }

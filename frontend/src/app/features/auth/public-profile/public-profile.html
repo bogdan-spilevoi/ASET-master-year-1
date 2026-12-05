@@ -1,0 +1,32 @@
+<section class="board">
+  <a routerLink="/">← Item board</a>
+  @if (profile | async; as profileState) {
+    @if (profileState.user; as user) {
+      <div class="profile-identity">
+        <h1>{{ user.userName }}</h1>
+        @if (user.emailConfirmed) { <sl-verified-email-badge /> }
+      </div>
+      <h2>Open reports</h2>
+      @if (profileState.reports | async; as reportState) {
+        @if (reportState.page; as page) {
+          <div class="grid reports">
+            @for (item of page.items; track item.id) {
+              <a class="card" [routerLink]="['/listings', item.id]">
+                @if (item.photo) { <sl-listing-photo [listingId]="item.id" [title]="item.title" [preview]="true" /> }
+                <span class="tag" [class.found]="item.type === 'Found'">{{ item.type }}</span>
+                <h3>{{ item.title }}</h3><time>{{ item.occurredOn }}</time>
+              </a>
+            } @empty { <p>No open reports.</p> }
+          </div>
+          @if (page.totalCount > page.pageSize) {
+            <div class="pager">
+              <button type="button" [disabled]="page.currentPage === 0" (click)="pageRequests.next(page.currentPage - 1)">Previous</button>
+              <span>Page {{ page.currentPage + 1 }}</span>
+              <button type="button" [disabled]="(page.currentPage + 1) * page.pageSize >= page.totalCount" (click)="pageRequests.next(page.currentPage + 1)">Next</button>
+            </div>
+          }
+        } @else { <p role="alert">{{ reportState.error }}</p> }
+      } @else { <p role="status">Loading reports…</p> }
+    } @else { <p role="alert">{{ profileState.error }}</p> }
+  } @else { <p role="status">Loading profile…</p> }
+</section>

@@ -37,7 +37,7 @@ public sealed class ListingPhotoFocusController(ISender sender, IDraftPhotoStore
             return this.ToActionResult(target);
         }
 
-        PrivatePhotoDto? photo = await photos.ReadAsync(listingId, photoId, revision, token);
+        PhotoContentDto? photo = await photos.ReadAsync(listingId, photoId, revision, token);
         byte[]? upright = photo is null ? null : FocusPhotoRenderer.Render(photo.Bytes);
         return upright is null ? NotFound() : File(upright, "image/jpeg");
     }

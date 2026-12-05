@@ -20,6 +20,7 @@ using SmartLost.MatchingService.Domain.Suggestions;
 using SmartLost.MatchingService.Domain.ValueObjects;
 using SmartLost.MatchingService.Infrastructure.Demo;
 using SmartLost.MatchingService.Infrastructure.Persistence;
+using SmartLost.MatchingService.Tests.Support;
 using Xunit;
 
 namespace SmartLost.MatchingService.UnitTests.Runtime;
@@ -86,6 +87,22 @@ public sealed class MatchingApiTests
     }
 
     [Fact]
+    public async Task HangingInferenceMapsToServiceUnavailableAfterItsDeadline()
+    {
+        using MatchingApiFactory factory = new(overrides: new Dictionary<string, string?>
+        {
+            ["Matching:Profiling:AiCallTimeout"] = "00:00:00.200"
+        });
+        using HttpClient client = factory.CreateClient();
+        using HttpResponseMessage seeded = await client.PostAsync("/api/matching/demo/seed", null);
+        seeded.EnsureSuccessStatusCode();
+
+        using HttpResponseMessage timeout = await ProcessAsync(client, "30000000-0000-0000-0000-000000000002");
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, timeout.StatusCode);
+        Assert.Contains("matching.inference_timed_out", await timeout.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task ProfilingScenariosAndStatusesMapToHttpResponses()
     {
         using MatchingApiFactory factory = new();
@@ -93,9 +110,6 @@ public sealed class MatchingApiTests
         await client.PostAsync("/api/matching/demo/seed", null);
 
         Assert.Equal(HttpStatusCode.OK, (await ProcessAsync(client, "30000000-0000-0000-0000-000000000001")).StatusCode);
-        HttpResponseMessage timeout = await ProcessAsync(client, "30000000-0000-0000-0000-000000000002");
-        Assert.Equal(HttpStatusCode.ServiceUnavailable, timeout.StatusCode);
-        Assert.Contains("matching.inference_timed_out", await timeout.Content.ReadAsStringAsync(), StringComparison.Ordinal);
         HttpResponseMessage error = await ProcessAsync(client, "30000000-0000-0000-0000-000000000003");
         Assert.Equal(HttpStatusCode.ServiceUnavailable, error.StatusCode);
         Assert.Contains("matching.inference_unavailable", await error.Content.ReadAsStringAsync(), StringComparison.Ordinal);
@@ -224,11 +238,11 @@ public sealed class MatchingApiTests
     }
 
     [Theory]
-    [InlineData("MockAdapters:Enabled", "false", "MockAdapters:Enabled=true")]
+    [InlineData("MockAdapters:Enabled", "true", "AiRuntime:BaseUrl")]
     [InlineData("ConnectionStrings:MatchingDatabase", "", "ConnectionStrings:MatchingDatabase")]
-    public void StartupRequiresExplicitMockOptInAndConnectionString(string key, string? value, string expected)
+    public void StartupRequiresRealInferenceConfigurationAndConnectionString(string key, string? value, string expected)
     {
-        using MatchingApiFactory factory = new(overrides: new Dictionary<string, string?> { [key] = value });
+        using MatchingApiFactory factory = new(overrides: new Dictionary<string, string?> { [key] = value }, simulateInference: false);
         InvalidOperationException exception = Assert.Throws<InvalidOperationException>(() => factory.CreateClient());
         Assert.Contains(expected, exception.Message, StringComparison.Ordinal);
     }
@@ -251,7 +265,7 @@ public sealed class MatchingApiTests
     }
 }
 
-public sealed class MatchingApiFactory(string environment = "Development", IDictionary<string, string?>? overrides = null)
+public sealed class MatchingApiFactory(string environment = "Development", IDictionary<string, string?>? overrides = null, bool simulateInference = true)
     : WebApplicationFactory<Program>
 {
     private readonly string _database = $"MatchingApiTests-{Guid.NewGuid()}";
@@ -261,11 +275,10 @@ public sealed class MatchingApiFactory(string environment = "Development", IDict
         Dictionary<string, string?> settings = new()
         {
             ["ConnectionStrings:MatchingDatabase"] = "Host=localhost;Database=test-only",
-            ["MockAdapters:Enabled"] = "true",
-            ["MockAdapters:SlowDelay"] = "00:00:00.050",
+            ["AiRuntime:BaseUrl"] = "",
             ["Matching:Profiling:SlowOperationThreshold"] = "00:00:02",
             ["Matching:Profiling:SlowAiCallThreshold"] = "00:00:00.020",
-            ["Matching:Profiling:AiCallTimeout"] = "00:00:00.200"
+            ["Matching:Profiling:AiCallTimeout"] = "00:00:30"
         };
         foreach (KeyValuePair<string, string?> item in overrides ?? new Dictionary<string, string?>())
         {
@@ -281,6 +294,11 @@ public sealed class MatchingApiFactory(string environment = "Development", IDict
         builder.UseEnvironment(environment);
         builder.ConfigureServices(services =>
         {
+            if (simulateInference)
+            {
+                services.AddSimulatedInference(TimeSpan.FromMilliseconds(50));
+            }
+
             services.RemoveAll<DbContextOptions<MatchingDbContext>>();
             services.RemoveAll<DbContextOptions>();
             services.RemoveAll<IDbContextOptionsConfiguration<MatchingDbContext>>();

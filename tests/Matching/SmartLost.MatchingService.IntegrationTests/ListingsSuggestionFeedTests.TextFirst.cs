@@ -13,15 +13,13 @@ namespace SmartLost.MatchingService.IntegrationTests;
 
 public sealed partial class ListingsSuggestionFeedTests
 {
-    [Theory]
-    [InlineData(ListingType.Lost, ListingType.Found)]
-    [InlineData(ListingType.Found, ListingType.Lost)]
-    public async Task TextFirstPublishesSelectedTraitsAndReranksAcrossBatchBoundaries(ListingType direction, ListingType opposite)
+    [Fact]
+    public async Task TextFirstPublishesSelectedTraitsAndReranksAcrossBatchBoundaries()
     {
         await using var system = new SuggestionHosts(brokered: true, textFirst: true);
         await system.StartAsync();
         var images = new JourneyImages(system);
-        JourneyPhoto published = await PublishPhotoAsync(system, images, direction, Guid.Empty, 1, [1f, 0f],
+        JourneyPhoto published = await PublishPhotoAsync(system, images, ListingType.Lost, Guid.Empty, 1, [1f, 0f],
             categoryName: "Rucsac montan", broadClass: "Bagaje", traits: ["fermoar roșu", "negru"]);
         await system.PublishOutboxAsync(1);
         await WaitForReadyCountAsync(system, 1);
@@ -41,7 +39,7 @@ public sealed partial class ListingsSuggestionFeedTests
         var candidates = new JourneyPhoto[12];
         for (int rank = 1; rank <= candidates.Length; rank++)
         {
-            candidates[rank - 1] = await PublishPhotoAsync(system, images, opposite, Guid.Empty, rank + 1,
+            candidates[rank - 1] = await PublishPhotoAsync(system, images, ListingType.Found, Guid.Empty, rank + 1,
                 rank == 8 ? [1f, 0f] : [0f, 1f], categoryName: "Hiking backpack",
                 broadClass: "Luggage", traits: ["red zipper", .. Enumerable.Range(1, rank).Select(number => "modifier" + number)]);
         }
@@ -66,7 +64,7 @@ public sealed partial class ListingsSuggestionFeedTests
         Assert.Equal(SuggestionFeedState.CaughtUp, (await ReadAsync(owner, source)).Status);
 
 
-        JourneyPhoto newcomer = await PublishPhotoAsync(system, images, opposite, assigned, 14, [1f, 0f], traits: ["rank 20"]);
+        JourneyPhoto newcomer = await PublishPhotoAsync(system, images, ListingType.Found, assigned, 14, [1f, 0f], traits: ["rank 20"]);
         await system.PublishOutboxAsync(1);
         await WaitForReadyCountAsync(system, candidates.Length + 2);
         using HttpResponseMessage expired = await owner.GetAsync(Feed(source) + "?cursor=" + Uri.EscapeDataString(first.NextCursor!));

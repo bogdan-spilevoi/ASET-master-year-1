@@ -1,0 +1,43 @@
+<fieldset [disabled]="disabled()">
+  <legend>Photo analysis</legend>
+  @if (analysisPending()) {
+    <p class="analysis-progress" role="status"><span class="spinner" aria-hidden="true"></span>Analyzing photo…</p>
+  }
+  <div aria-live="polite">
+    @for (operation of operations; track operation.kind) {
+      @let status = snapshot()?.[operation.kind];
+      @let error = requestErrors()[operation.kind];
+      <p>{{ operation.label }} ·
+        @if (error && (!status || status.state === 'NotRequested')) {
+          Request unconfirmed. {{ error }}
+          <button type="button" [disabled]="submitting()" (click)="submit([operation.kind])">Retry request</button>
+        } @else if (status?.state === 'Failed') {
+          Failed @if (status?.errorCode) { ({{ status?.errorCode }}) }
+        } @else { {{ status && status.state !== 'NotRequested' ? status.state : 'Waiting' }} }
+      </p>
+    }
+  </div>
+  @if (readError()) {
+    <p role="alert">{{ readError() }}
+      <button type="button" [disabled]="submitting()" (click)="poll()">Check again</button>
+    </p>
+  }
+  @if (hasAnalysisError()) {
+    <p>You can publish with the details and traits you enter.</p>
+  }
+  @if (choices().length) {
+    <p>Select the traits that describe your item.</p>
+    <div class="choices">
+      @for (value of choices(); track value) {
+        <label><input #box type="checkbox" [checked]="selected().includes(value)" (change)="toggle(value, box.checked)">{{ value }}</label>
+      }
+    </div>
+  } @else if (snapshot()?.traits?.state === 'Ready') { <p>No traits were suggested for this photo.</p> }
+  <div class="manual-trait">
+    <label>Custom trait
+      <input type="text" [formControl]="traitText"
+        (keydown.enter)="$event.preventDefault(); addTrait()">
+    </label>
+    <button type="button" [disabled]="!traitText.value.trim()" (click)="addTrait()">Add trait</button>
+  </div>
+</fieldset>

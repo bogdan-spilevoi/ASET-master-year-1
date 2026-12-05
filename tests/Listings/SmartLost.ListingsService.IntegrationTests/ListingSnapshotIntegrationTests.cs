@@ -39,7 +39,7 @@ public sealed class ListingSnapshotIntegrationTests
             await Task.WhenAll(database.StartAsync(token), rabbit.StartAsync(token));
             DbContextOptions<ListingsDbContext> options = Options(database);
             Listing lost = Open(ListingType.Lost, withPhoto: true);
-            Listing found = Open(ListingType.Found);
+            Listing found = Open(ListingType.Found, category: lost.Categories.Single().Category);
             await using (ListingsDbContext seed = new(options))
             {
                 await seed.Database.MigrateAsync(token);
@@ -259,7 +259,7 @@ public sealed class ListingSnapshotIntegrationTests
         }).Build();
     }
 
-    private static Listing Open(ListingType type, bool withPhoto = false)
+    private static Listing Open(ListingType type, bool withPhoto = false, Category? category = null)
     {
         var owner = Guid.NewGuid();
         var listing = Listing.CreateDraft(owner, type);
@@ -269,7 +269,7 @@ public sealed class ListingSnapshotIntegrationTests
         }
 
         listing.UpdateDetails(owner, listing.Revision, "Bag", "Blue bag", "Library", new DateOnly(2026, 11, 1), DateTime.UtcNow);
-        listing.AddCategory(owner, listing.Revision, Category.Create("bag"));
+        listing.AddCategory(owner, listing.Revision, category ?? Category.Create("bag"));
         listing.Publish(owner, listing.Revision, DateTime.UtcNow);
         return listing;
     }

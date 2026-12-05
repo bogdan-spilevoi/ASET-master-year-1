@@ -24,29 +24,13 @@ public static class FocusPhotoRenderer
             return null;
         }
 
-        int w = bitmap.Width;
-        int h = bitmap.Height;
-        SKEncodedOrigin origin = codec.EncodedOrigin;
-        bool swap = origin is SKEncodedOrigin.LeftTop or SKEncodedOrigin.RightTop or SKEncodedOrigin.RightBottom or SKEncodedOrigin.LeftBottom;
-        int uprightWidth = swap ? h : w;
-        int uprightHeight = swap ? w : h;
+        var orientation = PhotoOrientation.From(codec.EncodedOrigin, bitmap.Width, bitmap.Height);
+        int uprightWidth = orientation.Width;
+        int uprightHeight = orientation.Height;
         int left = box is null ? 0 : (int)((long)uprightWidth * box.Left / 1000);
         int top = box is null ? 0 : (int)((long)uprightHeight * box.Top / 1000);
         int right = box is null ? uprightWidth : (int)((((long)uprightWidth * box.Right) + 999) / 1000);
         int bottom = box is null ? uprightHeight : (int)((((long)uprightHeight * box.Bottom) + 999) / 1000);
-
-        // Use the same coordinate transform for the preview and for slicing the original pixels.
-        (float a, float b, float x, float c, float d, float y) = origin switch
-        {
-            SKEncodedOrigin.TopRight => (-1, 0, w, 0, 1, 0),
-            SKEncodedOrigin.BottomRight => (-1, 0, w, 0, -1, h),
-            SKEncodedOrigin.BottomLeft => (1, 0, 0, 0, -1, h),
-            SKEncodedOrigin.LeftTop => (0, 1, 0, 1, 0, 0),
-            SKEncodedOrigin.RightTop => (0, -1, h, 1, 0, 0),
-            SKEncodedOrigin.RightBottom => (0, -1, h, -1, 0, w),
-            SKEncodedOrigin.LeftBottom => (0, 1, 0, -1, 0, w),
-            _ => (1, 0, 0, 0, 1, 0)
-        };
 
         int cropWidth = right - left;
         int cropHeight = bottom - top;
@@ -61,16 +45,9 @@ public static class FocusPhotoRenderer
         using var output = new SKBitmap(width, height);
         using var canvas = new SKCanvas(output);
         canvas.Clear(SKColors.White);
-        var transform = new SKMatrix
-        {
-            ScaleX = a * sx,
-            SkewX = b * sx,
-            TransX = (x - left) * sx,
-            SkewY = c * sy,
-            ScaleY = d * sy,
-            TransY = (y - top) * sy,
-            Persp2 = 1
-        };
+        canvas.Scale(sx, sy);
+        canvas.Translate(-left, -top);
+        SKMatrix transform = orientation.Transform;
         canvas.Concat(in transform);
         canvas.DrawBitmap(bitmap, 0, 0);
         using SKData? encoded = output.Encode(SKEncodedImageFormat.Jpeg, 92);

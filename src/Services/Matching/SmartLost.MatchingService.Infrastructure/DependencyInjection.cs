@@ -6,8 +6,8 @@ using SmartLost.BuildingBlocks.Infrastructure;
 using SmartLost.BuildingBlocks.Messaging.RabbitMq;
 using SmartLost.MatchingService.Application.Interfaces;
 using SmartLost.MatchingService.Infrastructure.Ai;
+using SmartLost.MatchingService.Infrastructure.AutomaticSuggestions;
 using SmartLost.MatchingService.Infrastructure.Demo;
-using SmartLost.MatchingService.Infrastructure.Mock;
 using SmartLost.MatchingService.Infrastructure.Persistence;
 using SmartLost.MatchingService.Infrastructure.Persistence.Repositories;
 using SmartLost.MatchingService.Infrastructure.TextMatching;
@@ -30,6 +30,8 @@ public static class DependencyInjection
         services.AddScoped<ISearchListingRepository, SearchListingRepository>();
         services.AddScoped<IVisualSuggestionSearch, VisualSuggestionSearch>();
         services.AddScoped<ITextSuggestionSearch, TextSuggestionSearch>();
+        services.AddScoped<AutomaticSuggestionWork>();
+        services.AddScoped<ISuggestionUpdatesReader, SuggestionUpdatesReader>();
         services.AddScoped<LexicalBackfill>();
         services.AddScoped<IImageEmbeddingRepository, ImageEmbeddingRepository>();
         services.AddScoped<IEmbeddingPreparationTaskRepository, EmbeddingPreparationTaskRepository>();
@@ -75,6 +77,7 @@ public static class DependencyInjection
         if (listingSnapshots)
         {
             services.AddHostedService<Projection.PublishedEmbeddingWorker>();
+            services.AddHostedService<AutomaticSuggestionWorker>();
             if (configuration.GetValue("Matching:UseTextFirstSuggestions", true))
             {
                 services.AddHostedService<LexicalBackfillWorker>();
@@ -83,9 +86,11 @@ public static class DependencyInjection
                 settings => configuration.GetSection("ListingSnapshots").Bind(settings));
         }
         services.AddScoped<MatchingDemoSeeder>();
-        string? url = configuration["AiRuntime:BaseUrl"];
-        if (!string.IsNullOrWhiteSpace(url))
+        string photoDirectory = Path.GetFullPath(configuration["AiRuntime:PhotoDirectory"] ?? "ai-photos");
+        services.AddSingleton<IListingPhotoReader>(new DirectoryPhotoReader(photoDirectory));
+        services.AddHttpClient<AiRuntimeClient>(client =>
         {
+            string? url = configuration["AiRuntime:BaseUrl"];
             if (!Uri.TryCreate(url, UriKind.Absolute, out Uri? address) ||
                 !(address.Scheme == Uri.UriSchemeHttps || (address.IsLoopback && address.Scheme == Uri.UriSchemeHttp)) ||
                 address.PathAndQuery != "/" || address.UserInfo.Length != 0 || address.Fragment.Length != 0)
@@ -97,36 +102,14 @@ public static class DependencyInjection
             {
                 throw new InvalidOperationException("Configure AiRuntime:ApiKey for HTTP inference.");
             }
-            string photoDirectory = Path.GetFullPath(configuration["AiRuntime:PhotoDirectory"] ?? "ai-photos");
-            services.AddSingleton<IListingPhotoReader>(new DirectoryPhotoReader(photoDirectory));
-            services.AddHttpClient<AiRuntimeClient>(client =>
-            {
-                client.BaseAddress = address;
-                client.Timeout = Timeout.InfiniteTimeSpan; // MatchingProfiler enforces the request deadline.
-                client.MaxResponseContentBufferSize = 1024 * 1024;
-                client.DefaultRequestHeaders.Add("X-Api-Key", key);
-            }).ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
-            services.AddTransient<IImageEmbeddingGenerator>(provider => provider.GetRequiredService<AiRuntimeClient>());
-            services.AddTransient<IPhotoAnalyzer>(provider => provider.GetRequiredService<AiRuntimeClient>());
-            services.AddTransient<IPhotoLocalizer>(provider => provider.GetRequiredService<AiRuntimeClient>());
-            return services;
-        }
-
-        IConfigurationSection mockSection = configuration.GetSection(MockAdapterOptions.SectionName);
-        if (!mockSection.GetValue<bool>(nameof(MockAdapterOptions.Enabled)))
-        {
-            throw new InvalidOperationException(
-                "Configure AiRuntime:BaseUrl or set MockAdapters:Enabled=true for local testing.");
-        }
-
-        services.AddOptions<MockAdapterOptions>().Bind(mockSection)
-            .Validate(options => options.SlowDelay > TimeSpan.Zero, "MockAdapters:SlowDelay must be positive.")
-            .ValidateOnStart();
-        services.AddSingleton<MockPhotoCatalog>();
-        services.AddSingleton<IListingPhotoReader, MockListingPhotoReader>();
-        services.AddSingleton<IImageEmbeddingGenerator, MockImageEmbeddingGenerator>();
-        services.AddSingleton<IPhotoAnalyzer, MockPhotoAnalyzer>();
-        services.AddSingleton<IPhotoLocalizer, Focus.UnavailablePhotoLocalizer>();
+            client.BaseAddress = address;
+            client.Timeout = Timeout.InfiniteTimeSpan; // MatchingProfiler enforces the request deadline.
+            client.MaxResponseContentBufferSize = 1024 * 1024;
+            client.DefaultRequestHeaders.Add("X-Api-Key", key);
+        }).ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
+        services.AddTransient<IImageEmbeddingGenerator>(provider => provider.GetRequiredService<AiRuntimeClient>());
+        services.AddTransient<IPhotoAnalyzer>(provider => provider.GetRequiredService<AiRuntimeClient>());
+        services.AddTransient<IPhotoLocalizer>(provider => provider.GetRequiredService<AiRuntimeClient>());
         return services;
     }
 }

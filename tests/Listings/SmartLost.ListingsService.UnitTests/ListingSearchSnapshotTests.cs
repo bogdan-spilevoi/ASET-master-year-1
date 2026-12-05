@@ -131,7 +131,7 @@ public sealed class ListingSearchSnapshotTests
         }
 
         Listing lost = Open(ListingType.Lost, withPhoto: true);
-        Listing found = Open(ListingType.Found);
+        Listing found = Open(ListingType.Found, category: lost.Categories.Single().Category);
         await using (ListingsDbContext context = Context(connection))
         {
             context.AddRange(lost, found);
@@ -176,7 +176,7 @@ public sealed class ListingSearchSnapshotTests
         await using ListingsDbContext context = Context(connection);
         await context.Database.EnsureCreatedAsync();
         Listing first = Open(ListingType.Lost, withPhoto: true);
-        Listing second = Open(ListingType.Found);
+        Listing second = Open(ListingType.Found, category: first.Categories.Single().Category);
         var draft = Listing.CreateDraft(Guid.NewGuid(), ListingType.Lost);
         context.AddRange(first, second, draft);
         await context.SaveChangesAsync();
@@ -272,7 +272,7 @@ public sealed class ListingSearchSnapshotTests
         return Assert.IsType<ListingChanged>(listing.DomainEvents.Last()).Snapshot;
     }
 
-    private static Listing Open(ListingType type, bool withPhoto = false)
+    private static Listing Open(ListingType type, bool withPhoto = false, Category? category = null)
     {
         var owner = Guid.NewGuid();
         var listing = Listing.CreateDraft(owner, type);
@@ -282,7 +282,7 @@ public sealed class ListingSearchSnapshotTests
         }
 
         listing.UpdateDetails(owner, listing.Revision, "Bag", "Blue bag", "Library", new DateOnly(2026, 11, 16), _now);
-        listing.AddCategory(owner, listing.Revision, Category.Create("bag"));
+        listing.AddCategory(owner, listing.Revision, category ?? Category.Create("bag"));
         listing.Publish(owner, listing.Revision, _now);
         return listing;
     }

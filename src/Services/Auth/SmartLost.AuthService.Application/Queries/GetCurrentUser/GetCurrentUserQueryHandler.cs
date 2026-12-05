@@ -1,16 +1,16 @@
 using MediatR;
 using SmartLost.AuthService.Application.Contracts;
+using SmartLost.AuthService.Application.Interfaces;
 using SmartLost.BuildingBlocks.Application.Authentication;
 using SmartLost.BuildingBlocks.Core.Results;
 
 namespace SmartLost.AuthService.Application.Queries.GetCurrentUser;
 
-public sealed class GetCurrentUserQueryHandler(ICurrentUser currentUser)
+public sealed class GetCurrentUserQueryHandler(ICurrentUser currentUser, IUserProfileReader profiles)
     : IRequestHandler<GetCurrentUserQuery, Result<CurrentUserDetails>>
 {
-    public Task<Result<CurrentUserDetails>> Handle(GetCurrentUserQuery request, CancellationToken cancellationToken)
+    public async Task<Result<CurrentUserDetails>> Handle(GetCurrentUserQuery request, CancellationToken cancellationToken)
     {
-        return Task.FromResult(Result<CurrentUserDetails>.Success(
-            new CurrentUserDetails(currentUser.UserId, currentUser.UserName, currentUser.Email)));
+        return Result<CurrentUserDetails>.Success(await profiles.GetAsync(currentUser.GetRequiredUserId(), cancellationToken));
     }
 }

@@ -25,7 +25,7 @@ public sealed class InternalPhotosController(IDraftPhotoStore store, IConfigurat
         {
             return Unauthorized();
         }
-        PrivatePhotoDto? photo = await store.ReadAsync(listingId, photoId, revision, cancellationToken);
+        PhotoContentDto? photo = await store.ReadAsync(listingId, photoId, revision, cancellationToken);
         return photo is null ? NotFound() : File(photo.Bytes, photo.MediaType);
     }
 
@@ -56,7 +56,7 @@ public sealed class InternalPhotosController(IDraftPhotoStore store, IConfigurat
                 return BadRequest();
             }
         }
-        PrivatePhotoDto? photo = await store.ReadAsync(listingId, photoId, revision, token);
+        PhotoContentDto? photo = await store.ReadAsync(listingId, photoId, revision, token);
         byte[]? image = photo is null ? null : FocusPhotoRenderer.Render(photo.Bytes, box);
         return image is null ? NotFound() : File(image, "image/jpeg");
     }

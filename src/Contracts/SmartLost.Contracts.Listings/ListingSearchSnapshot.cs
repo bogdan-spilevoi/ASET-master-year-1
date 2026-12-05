@@ -22,7 +22,7 @@ public sealed record ListingSearchSnapshot(
     string? Colour,
     IReadOnlyList<string> Traits,
     string Location,
-    IReadOnlyList<string>? BroadClasses = null)
+    IReadOnlyList<string>? BroadClasses = null, double? Latitude = null, double? Longitude = null)
 {
     public const string RoutingKey = "listings.listing.search-snapshot";
     public const int Version = 1;

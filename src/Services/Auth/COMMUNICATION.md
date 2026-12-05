@@ -9,7 +9,7 @@ whose implementation is absent. Auth owns every database table shown here.
 
 ```mermaid
 flowchart LR
-    Client["HTTP client"]
+    Browser["Angular client"] -->|"1.0 Same-origin login or registration"| Client["smartlost-web Nginx or direct API client"]
     API["AuthController / AutoMapper"]
     Pipeline["MediatR: Profiling / ExceptionToResult / Authorization / Validation / Caching / Transaction"]
     Handler["RegisterUserCommandHandler or LoginUserCommandHandler"]
@@ -103,7 +103,7 @@ flowchart LR
 
 Link-preview/email scanners opening `GET /api/auth/confirm-email?token=...` only receive a safe
 HTML confirmation page (`Referrer-Policy: no-referrer`, `X-Frame-Options: DENY`, `Content-Security-Policy`)
-whose button triggers `POST /api/auth/confirm-email` via `fetch`. Confirmation links carry the raw
+with inline styles and the SmartLost mark. Selecting the confirmation button triggers `POST /api/auth/confirm-email` via `fetch`. Confirmation links carry the raw
 32-byte Base64Url token, while EmailConfirmationTokens stores its SHA-256 hex digest with `ExpiresAtUtc`
 and single-use `UsedAtUtc`. Confirming marks `EmailConfirmationToken.UsedAtUtc` and
 `UserAccount.EmailConfirmed` / `EmailConfirmedAtUtc` atomically via `AuthDbContext.SaveChangesAsync`
@@ -115,7 +115,7 @@ unconsumed tokens or bind tokens to the target email.)
 
 ```mermaid
 flowchart LR
-    Client["HTTP client with Bearer JWT"]
+    Client["Browser access cookie or API client bearer JWT"]
     Middleware["JWT authentication + endpoint [Authorize]"]
     API["AuthController"]
     Pipeline["MediatR AuthorizationBehavior"]
@@ -123,16 +123,53 @@ flowchart LR
     User["ICurrentUser / HttpCurrentUser"]
 
     Client -->|"1. GET /api/auth/me"| Middleware
-    Middleware -->|"1.1 Validate JWT and allow endpoint"| API
+    Middleware -->|"1.1 Validate JWT. In browser mode, check origin and expected account"| API
     API -->|"1.2 Dispatch query"| Pipeline
     Pipeline -->|"1.3 Require authenticated ICurrentUser"| Query
-    Query -->|"1.4 Read identity claims"| User
-    API -->|"1.5 Return CurrentUserResponse"| Client
+    Query -->|"1.4 Read user ID from validated identity"| User
+    Query -->|"1.5 Read current account and confirmation flag"| DB["Auth PostgreSQL"]
+    API -->|"1.6 Return private profile"| Client
+    Browser["Public report page"] -->|"2. GET /api/auth/authors/{id}"| API
+    API -->|"2.1 Dispatch GetPublicAuthorQuery"| Author["Public author handler"]
+    Author -->|"2.2 Read account by author ID"| DB
+    API -->|"2.3 Return username and confirmation flag, or 404"| Browser
 ```
 
 The HTTP attribute rejects unauthenticated requests before the action executes. The Application
 attribute separately protects direct MediatR dispatches; register, login and refresh requests
 have no Application authorization attribute and remain public.
+
+## Request a verification email from Profile
+
+```mermaid
+sequenceDiagram
+    actor Owner
+    participant Auth as Auth API
+    participant DB as Auth PostgreSQL
+    participant Worker as Auth email worker
+    Owner->>Auth: 1. POST /api/auth/me/verification-email with access cookie and browser headers
+    Auth->>DB: 2. Lock the authenticated account and check confirmation and latest token
+    opt Unconfirmed and no token issued in the past minute
+        Auth->>DB: 3. Commit a new token hash and encrypted outbox request together
+        Worker->>DB: 4. Read the committed request for normal SMTP delivery and retries
+    end
+    Auth-->>Owner: 5. Return 204
+```
+
+## Profile sign-out
+
+```mermaid
+sequenceDiagram
+    actor Browser
+    participant Auth as Auth API and LogoutCommand
+    participant DB as Auth PostgreSQL
+    Browser->>Auth: 1. POST /api/auth/logout with refresh cookie and same-origin marker
+    Auth->>DB: 2. Resolve token hash to its session
+    Auth->>DB: 3. For a known session, set RevokedAtUtc if still active
+    Auth-->>Browser: 4. Expire both HttpOnly cookies and return 204, including a repeat request
+```
+
+Malformed JSON tokens return 400. Following a network or server failure, the profile offers another sign-out attempt. Successful revocation prevents further rotation for that session. Issued access JWTs retain their signed lifetime.
 
 ## Refresh and replay handling
 
@@ -145,7 +182,7 @@ flowchart LR
     Tokens["TokenService"]
     DB[("Auth PostgreSQL via AuthDbContext")]
 
-    Client -->|"1. POST /api/auth/refresh"| API
+    Client -->|"1. POST /api/auth/refresh at startup or renewal with refresh cookie, or with a JSON token for API clients"| API
     API -->|"1.1 Dispatch validated command"| Handler
     Handler -->|"1.2 RefreshAsync"| Session
     Session -->|"1.3 Hash supplied token; load history, session and user"| DB
@@ -154,13 +191,17 @@ flowchart LR
     Session -->|"1.5a Replay or rotation conflict: revoke that session"| DB
     Session -->|"1.6 Return success or invalid-token result"| Handler
     Handler -->|"1.7 Return result"| API
-    API -->|"1.8 AuthResponse or error response"| Client
+    API -->|"1.8 Return metadata and rotated cookies to the browser or a JSON token pair to API clients. Rejection expires browser cookies"| Client
 ```
 
 Steps 1.4–1.5 are the valid-token path; 1.5a is the alternative replay/conflict path.
 Unknown tokens and expired/revoked sessions return an invalid-token result without
 rotation. Rotation preserves the session's original expiry. Refresh/session events
 are local domain events and are not exported to the outbox.
+
+Successful browser registration and login set both cookies using the same response path.
+The browser marker is required to use them. The Auth and Listings APIs check same-origin
+request metadata and the expected account before using the access cookie. [Browser session contract](../../../docs/AUTHSERVICE.md#browser-sessions)
 
 ## Durable profile notification and delivery
 
@@ -228,11 +269,13 @@ flowchart LR
     IdentityWorker -->|"3.2 Claim profile events from the same Outbox"| AuthDb
     IdentityWorker -->|"3.3 Publish to smartlost.events with exact identity routing keys"| Rabbit
     Dev -.->|"4. ./k8s.sh ui mailpit -> kubectl port-forward (:8025)"| Mailpit
+    Dev -->|"4.1 Open email link and submit confirmation on localhost:4200"| Web["smartlost-web Nginx"]
+    Web -->|"4.2 Forward GET and POST /api/auth/confirm-email"| K8sApi
 ```
 
 In the local Kubernetes Kind overlay (`deploy/kubernetes/overlays/local`), `auth-service` mounts
 the `auth-settings` ConfigMap (`EmailConfirmation:ConfirmationBaseUrl` pointing to
-`http://localhost:5080/api/auth/confirm-email`) at `/app/appsettings.json` without connecting to
+`http://localhost:4200/api/auth/confirm-email`) at `/app/appsettings.json` without connecting to
 SMTP directly. `auth-outbox-worker` runs as a dedicated read-only rootfs non-root Deployment
 mounting `auth-settings` (`Worker:Mode=Email`, `Smtp:Host=mailpit`, `OutboxDelivery:PollInterval=00:00:02`)
 at `/app/outboxsettings.json` and `ConnectionStrings__AuthDatabase` from the `auth-credentials`
@@ -251,6 +294,10 @@ on `http://localhost:8025` through `./k8s.sh ui mailpit`.
 - [Auth Kubernetes manifests](../../../deploy/kubernetes/base/auth), [Mailpit manifests](../../../deploy/kubernetes/base/mailpit) and [Auth migration Job](../../../deploy/kubernetes/migrations/auth-job.yaml)
 
 ## Review notes
+
+- 2026-12-03: Compose publishes the Auth API as `127.0.0.1:8080:8080` and
+  PostgreSQL as `127.0.0.1:5432:5432`. The API and email worker still use
+  `auth-db:5432` on the Compose network, so the Auth diagrams still apply.
 
 - 2026-11-28: Reviewed the shared BuildingBlocks change that adds `RabbitMqQueueConsumer`
   and a Hosting abstractions dependency to Messaging.RabbitMq. Auth does not register the

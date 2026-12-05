@@ -7,6 +7,7 @@ using SmartLost.AuthService.Application;
 using SmartLost.AuthService.Infrastructure;
 using SmartLost.AuthService.Infrastructure.Authentication;
 using SmartLost.BuildingBlocks.AspNetCore;
+using SmartLost.BuildingBlocks.AspNetCore.Authentication;
 
 WebApplicationBuilder builder = WebApplication.CreateBuilder(args);
 
@@ -37,6 +38,19 @@ builder.Services.AddOptions<JwtBearerOptions>(JwtBearerDefaults.AuthenticationSc
             IssuerSigningKey = signingKey,
             ValidateLifetime = true,
             ClockSkew = TimeSpan.FromMinutes(1)
+        };
+        options.Events.OnMessageReceived = context =>
+        {
+            context.Token = BrowserSessionTransport.ReadAccessToken(context.Request);
+            return Task.CompletedTask;
+        };
+        options.Events.OnTokenValidated = context =>
+        {
+            if (!BrowserSessionTransport.HasExpectedUser(context.Request, context.Principal))
+            {
+                context.Fail("The browser session changed.");
+            }
+            return Task.CompletedTask;
         };
     });
 

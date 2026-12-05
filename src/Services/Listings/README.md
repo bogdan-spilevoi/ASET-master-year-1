@@ -4,7 +4,19 @@ Listings owns the lost/found domain model, confirmed categories, photo metadata,
 match decisions, recoveries and the credibility ledger. Credibility is a module within
 Listings for the semester MVP.
 
+Public report details include the stored author ID. The web client resolves the current username and email confirmation status through Auth. The public profile reads `GET /api/listings?authorId={id}` for that author’s Open reports. The filter applies before counting and pagination.
+
+## Report locations
+
+Draft PATCH accepts numeric WGS84 `latitude` and `longitude` together. Omitting both preserves the pin. Drafts can be saved without a pin. Public API publication requires a pin and accepts an empty landmark (`location`). Existing published text-only reports remain readable. For example, `GET /api/listings?latitude=44.435&longitude=26.05&radiusMeters=500` returns nearby open reports. Supply all three parameters with a radius of 1–50000 metres. Reports without coordinates appear in the unfiltered board and are omitted from radius searches.
+
 ## Current state
+
+The authenticated owner list includes drafts, open and closed reports. The [API guide](SmartLost.ListingsService.Api/README.md#my-listings) describes its filters.
+
+Browser requests use the access cookie set by Auth, along with same-origin browser headers and
+the expected account ID. Listings validates the JWT and checks the signed account. Swagger and
+API clients can authenticate with a bearer JWT. [Browser session contract](../../../docs/AUTHSERVICE.md#browser-sessions)
 
 The [Domain model](SmartLost.ListingsService.Domain/README.md) has conventional .NET
 entities with shared aggregate/entity bases, guarded partial methods, private setters,
@@ -15,15 +27,17 @@ retains generated ModelElements, metamodel metadata and XMI samples.
 [Infrastructure](SmartLost.ListingsService.Infrastructure/README.md) now implements
 ListingsDbContext, entity configurations, a design-time factory, scoped DI registration
 and the InitialCreate, AddListingsOutbox, AddPhotoPayloads, AddListingMatchingAvailability
-AddSuggestionDismissals, PublishedCategoryMetadata and CatalogSearchRefresh migrations. [Root Compose](../../../docker-compose.yml) manages
+AddSuggestionDismissals, PublishedCategoryMetadata and catalog refresh migrations through RefreshMergedCategories. [Root Compose](../../../docker-compose.yml) manages
 its local PostgreSQL container alongside the Auth and Matching databases. The executable [API](SmartLost.ListingsService.Api/README.md)
 now exposes public category/listing/detail reads through [Application CQRS](SmartLost.ListingsService.Application/README.md).
 Its [Dockerfile](SmartLost.ListingsService.Api/Dockerfile) and the root Compose file
 run the API beside its own database, retaining a separate data volume.
 A standalone [worker](SmartLost.ListingsService.Worker/README.md) supports read-only Inspect,
 RabbitMQ Publish and a finite snapshot Backfill mode. Local Kubernetes enables confirmed, persistent publishing to
-a durable queue. Authenticated users can [upload a draft with a photo](SmartLost.ListingsService.Api/README.md#upload-a-draft-from-swagger). Owners can request Qwen traits and DINO embeddings separately and poll the analysis from Listings Swagger. Owners can edit and publish drafts, then record manual decisions, recovery or withdrawal. See the [Swagger walkthrough](SmartLost.ListingsService.Api/README.md#publish-and-recover-from-swagger).
+a durable queue. Authenticated users can [upload a draft with a photo](SmartLost.ListingsService.Api/README.md#upload-a-draft-from-swagger). Owners can request Qwen traits and DINO embeddings separately and poll the analysis from Listings Swagger. Owners can reopen, edit, delete and publish drafts, then record manual decisions, recovery or withdrawal. See the [Swagger walkthrough](SmartLost.ListingsService.Api/README.md#publish-and-recover-from-swagger).
 Runtime layers do not reference Modeling or NMF.
+
+The public board requests a JPEG preview for visible report cards. The detail page requests a JPEG or PNG at full resolution. Both reads check that the listing is Open and re-encode the stored pixels upright without copying uploaded metadata such as EXIF/GPS. Listings retains the original for the private draft editor and internal analysis.
 
 The API registers shared profiling, authorization and caching behaviors. Catalog and Open listing reads are public. Private drafts require the owner. Only GetCategoriesQuery is cacheable. Profiling observes every MediatR
 request, while listing/detail reads still query current data.
@@ -59,12 +73,12 @@ values and existing JSON representation are unchanged; no database migration is 
 Only Listings accesses its database; private photo payloads live in its PostgreSQL database. Auth user IDs and Matching
 identifiers are logical references, without cross-service physical foreign keys.
 Listings checks ownership, reviewed revisions, active reservations and consumed Found eligibility.
-Withdrawal invalidates outstanding decisions. The unit of work saves domain changes and their
+Owners can edit or withdraw Open reports from their profile. A changed revision or withdrawal invalidates unconfirmed decisions. The unit of work saves domain changes and their
 Outbox messages together. Every change sequence of a published listing stages a version-1
 search snapshot for Matching's projection, including reservation, release, withdrawal and
 recovery of each affected listing; drafts stage none. Matching also receives explicit draft
-analysis requests. The owner-only suggestions feed uses Matching for rank and Listings for
-visibility, current revisions and review history. Apply `AddSuggestionDismissals` before using
+analysis requests. The suggestions feed lets Lost owners review Found candidates. It uses Matching
+for rank and Listings for visibility, current revisions and review history. Apply `AddSuggestionDismissals` before using
 the feed. [Listings API contract](SmartLost.ListingsService.Api/README.md#suggestions-and-not-my-item)
 
 ## Development
@@ -132,6 +146,10 @@ See [container setup, seed and lifecycle commands](SmartLost.ListingsService.Api
 - [Listings component diagrams](../../../docs/diagrams/member-4/README.md)
 - [Azure and local AI plan](../../../docs/AZURE_STUDENT_ARCHITECTURE.md)
 
+## Reusable categories
+
+A draft stores the owner’s proposed item type and optional broader class. Publication resolves the normalized name in the Listings catalog and attaches its ID in the same transaction as the listing. A new category is immediately selectable on subsequent catalog reads. Operators can periodically [review and merge synonyms](SmartLost.ListingsService.Infrastructure/README.md#category-review).
+
 ## Category query caching
 
 GetCategoriesQuery uses the shared attribute-driven MediatR cache with a 300-second
@@ -143,15 +161,19 @@ List/detail reads still execute their
 Open-only SQL queries. See [flow, policy and AOP explanation](../../../docs/QUERY_CACHING.md).
 
 Owners can request Qwen localization and confirm manual or proposed crops on draft
-and open listings. The original remains the display photo, and personal dismissals
+and open listings. Public display uses the full, uncropped photo, and personal dismissals
 keep their original-photo scope. [Focus API and Swagger steps](SmartLost.ListingsService.Api/README.md#focus-on-my-item)
 
 My listings reads the authenticated owner’s listings at `GET /api/listings/mine`.
 
-The owner suggestions feed defaults to three internal ten-candidate batches per request and returns up to
-three results. An empty page can carry a continuation. The feed GET uses a named per-owner Redis-backed policy when Redis is configured. Matching shortlists across categories using TF-IDF over saved catalog categories and traits, then reranks each batch visually. Overfetched results remain reachable through the public cursor. The API
+The Lost owner suggestions feed defaults to three internal ten-candidate batches per request and returns up to
+three results. Listings accepts Found incident dates up to 30 days before the Lost incident date, inclusive, for the feed, thumbnails and dismissals. An empty page can carry a continuation. The feed GET uses a named per-owner Redis-backed policy when Redis is configured. Matching shortlists across categories using TF-IDF over saved catalog categories and traits, then reranks each batch visually. Overfetched results remain reachable through the public cursor. The API
 rechecks thumbnail access on every request and caches rendered bytes per replica by
 original photo ID, photo revision and rendering version. See [local performance validation](../../../docs/MATCHING_PERFORMANCE.md).
+
+The suggestion updates endpoint reads a version from Matching after checking that the
+source is an owned, eligible Lost listing. Its separate request budget lets the client check for new
+suggestions while the current ranking page stays visible. See the [API contract](SmartLost.ListingsService.Api/README.md#suggestions-and-not-my-item).
 
 Listings forwards Matching’s ranking cursors unchanged for owner suggestions. When Matching’s
 trait bonus, source category, or active crop changes, a 409 tells the client to restart with no cursor.
@@ -159,4 +181,4 @@ trait bonus, source category, or active crop changes, a 409 tells the client to 
 
 Category renames and broad-class edits enqueue refresh work by category ID. The Outbox Publish
 worker stages new snapshots in bounded batches without changing listing/photo revisions.
-Apply the `CatalogSearchRefresh` migration before starting the updated worker.
+Apply migrations through `RefreshMergedCategories` before starting the updated worker.

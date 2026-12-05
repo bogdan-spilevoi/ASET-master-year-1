@@ -21,7 +21,7 @@ public sealed partial class ListingsSuggestionFeedTests
         await using ListingsDbContext listings = system.ListingsDb();
         var sourceCategory = Category.Create("Umbrelă");
         var renamed = Category.Create("Qzx");
-        var untouched = Category.Create("Qzx");
+        var untouched = Category.Create("Qzx other");
         listings.Categories.AddRange(sourceCategory, renamed, untouched);
         await listings.SaveChangesAsync();
 

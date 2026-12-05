@@ -85,8 +85,7 @@ public sealed class DraftAnalysisProcessor(MatchingDbContext db, ListingsPhotoCl
                 {
                     PhotoAnalysis analysis = await analyzer.AnalyzeAsync(photo, token);
                     row.SuggestionsJson = JsonSerializer.Serialize(analysis, JsonSerializerOptions.Web);
-                    row.ModelVersion = configuration["DraftAnalysis:TraitsModelVersion"] ??
-                        (string.IsNullOrWhiteSpace(configuration["AiRuntime:BaseUrl"]) ? "mock-labels-v1" : "qwen3-vl-4b-instruct:image-labels-v1");
+                    row.ModelVersion = configuration["DraftAnalysis:TraitsModelVersion"] ?? "qwen3-vl-4b-instruct:image-labels-v1";
                 }
                 else
                 {

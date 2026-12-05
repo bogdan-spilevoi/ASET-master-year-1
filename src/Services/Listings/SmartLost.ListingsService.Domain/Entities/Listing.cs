@@ -27,6 +27,16 @@ public partial class Listing : AggregateRoot<Guid>
 
     public string Description { get; private set; } = string.Empty;
 
+    public double? Latitude
+    {
+        get; private set;
+    }
+
+    public double? Longitude
+    {
+        get; private set;
+    }
+
     public string Location { get; private set; } = string.Empty;
 
     public DateOnly OccurredOn
@@ -40,16 +50,6 @@ public partial class Listing : AggregateRoot<Guid>
     }
 
     public string? DraftBroadClass
-    {
-        get; private set;
-    }
-
-    public double? Latitude
-    {
-        get; private set;
-    }
-
-    public double? Longitude
     {
         get; private set;
     }
@@ -104,20 +104,32 @@ public partial class Listing : AggregateRoot<Guid>
         EnsureEditable(actorId, expectedRevision);
         string newTitle = ListingRules.Text(title);
         string newDescription = ListingRules.Text(description);
-        string newLocation = ListingRules.Text(location);
+        Guard.Against((latitude.HasValue || longitude.HasValue) && !GeoCoordinates.IsValid(latitude, longitude), ListingErrors.InvalidPin);
+        double? newLatitude = latitude ?? Latitude;
+        double? newLongitude = longitude ?? Longitude;
+        string newLocation = newLatitude.HasValue ? location.Trim() : ListingRules.Text(location);
+        Guard.Against(categories is { Count: 0 }, ListingErrors.CategoriesRequired);
         ListingRules.Utc(changedAtUtc);
         Guard.Against(occurredOn == default || occurredOn > DateOnly.FromDateTime(changedAtUtc), ListingErrors.InvalidDate);
         string[] newTraits = traits?.Select(ListingRules.Text).Distinct(StringComparer.Ordinal).ToArray() ?? [];
-        UpdatePoint(latitude, longitude);
+        string? newColour = string.IsNullOrWhiteSpace(colour) ? null : colour.Trim();
+        if (categories is not null && Title == newTitle && Description == newDescription && Location == newLocation &&
+            Latitude == newLatitude && Longitude == newLongitude && OccurredOn == occurredOn && Colour == newColour &&
+            _traits.SequenceEqual(newTraits) && _categories.Select(c => c.CategoryId).ToHashSet().SetEquals(categories.Select(c => c.Id)))
+        {
+            return;
+        }
         if (categories is not null)
         {
             ReplaceCategories(categories);
         }
+        Latitude = newLatitude;
+        Longitude = newLongitude;
         Title = newTitle;
         Description = newDescription;
         Location = newLocation;
         OccurredOn = occurredOn;
-        Colour = string.IsNullOrWhiteSpace(colour) ? null : colour.Trim();
+        Colour = newColour;
         _traits.Clear();
         foreach (string trait in newTraits)
         {
@@ -134,28 +146,28 @@ public partial class Listing : AggregateRoot<Guid>
         EnsureEditable(actorId, expectedRevision);
         Guard.Against(State != ListingState.Draft, ListingErrors.InvalidState);
         Guard.Against(title is null && description is null && location is null && occurredOn is null &&
-            colour is null && traits is null && categories is null && categoryName is null && latitude is null && longitude is null,
-            ListingErrors.InvalidPatch);
-        Guard.Against((categories is not null && categoryName is not null) ||
-            (broadClass is not null && string.IsNullOrWhiteSpace(categoryName)) ||
-            categoryName?.Length > 100 || broadClass?.Length > 100, ListingErrors.InvalidCategory);
-        UpdatePoint(latitude, longitude);
-        if (categories is not null || categoryName is not null)
-        {
-            DraftCategoryName = string.IsNullOrWhiteSpace(categoryName) ? null : Category.NormalizeName(categoryName);
-            DraftBroadClass = Category.NormalizeBroadClass(broadClass);
-            if (categoryName is not null && DraftCategoryName is null)
-            {
-                categories = [];
-            }
-        }
+            colour is null && traits is null && categories is null && categoryName is null && latitude is null && longitude is null, ListingErrors.InvalidPatch);
+        Guard.Against((latitude.HasValue || longitude.HasValue) && !GeoCoordinates.IsValid(latitude, longitude), ListingErrors.InvalidPin);
         ListingRules.Utc(changedAtUtc);
         Guard.Against(occurredOn.HasValue && (occurredOn == default(DateOnly) || occurredOn > DateOnly.FromDateTime(changedAtUtc)),
             ListingErrors.InvalidDate);
 
+        Guard.Against((categories is not null && categoryName is not null) || (categoryName is null && broadClass is not null), ListingErrors.InvalidCategory);
         string[]? newTraits = traits?.Select(ListingRules.Text).Distinct(StringComparer.Ordinal).ToArray();
+        if (categoryName is not null || categories is not null)
+        {
+            string? normalizedName = string.IsNullOrWhiteSpace(categoryName) ? null : Category.NormalizeName(categoryName);
+            DraftBroadClass = normalizedName is null || string.IsNullOrWhiteSpace(broadClass) ? null : Category.NormalizeName(broadClass);
+            DraftCategoryName = normalizedName;
+            if (categoryName is not null)
+            {
+                categories = [];
+            }
+        }
         Title = title?.Trim() ?? Title;
         Description = description?.Trim() ?? Description;
+        Latitude = latitude ?? Latitude;
+        Longitude = longitude ?? Longitude;
         Location = location?.Trim() ?? Location;
         OccurredOn = occurredOn ?? OccurredOn;
         if (colour is not null)
@@ -186,16 +198,6 @@ public partial class Listing : AggregateRoot<Guid>
         {
             _categories.Add(ListingCategory.Create(this, category));
         }
-    }
-
-    private void UpdatePoint(double? latitude, double? longitude)
-    {
-        Guard.Against(latitude.HasValue != longitude.HasValue ||
-            (latitude.HasValue && (!double.IsFinite(latitude.Value) || latitude.Value is < -90 or > 90)) ||
-            (longitude.HasValue && (!double.IsFinite(longitude.Value) || longitude.Value is < -180 or > 180)),
-            ListingErrors.InvalidPatch);
-        Latitude = latitude ?? Latitude;
-        Longitude = longitude ?? Longitude;
     }
 
     public void AddCategory(Guid actorId, int expectedRevision, Category category)
@@ -254,11 +256,11 @@ public partial class Listing : AggregateRoot<Guid>
         ListingRules.Utc(publishedAtUtc);
         Guard.Against(State != ListingState.Draft || PublishedAt.HasValue || ClosureReason.HasValue || ChangeSequence != 0,
             ListingErrors.InvalidState);
+        ValidatePublication(publishedAtUtc, resolvedCategory);
         if (resolvedCategory is not null)
         {
-            ReplaceCategories([resolvedCategory]);
+            _categories.Add(ListingCategory.Create(this, resolvedCategory));
         }
-        ValidatePublication(publishedAtUtc);
         DraftCategoryName = null;
         DraftBroadClass = null;
         State = ListingState.Open;
@@ -319,7 +321,7 @@ public partial class Listing : AggregateRoot<Guid>
         return new ListingSearchState(Id, AuthorId, Type, State, Revision, ChangeSequence, OccurredOn, Location, Colour,
             [.. _traits], categoryKeys, Photo?.Id, Photo?.Revision,
             State == ListingState.Open && MatchingAvailability == MatchingAvailability.Available,
-            [.. _categories.Select(row => row.Category.BroadClass).OfType<string>().Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)]);
+            [.. _categories.Select(row => row.Category.BroadClass).OfType<string>().Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)], Latitude, Longitude);
     }
 
     internal void Reserve()
@@ -347,15 +349,18 @@ public partial class Listing : AggregateRoot<Guid>
         MatchingAvailability = MatchingAvailability.Consumed;
     }
 
-    private void ValidatePublication(DateTime publishedAtUtc)
+    private void ValidatePublication(DateTime publishedAtUtc, Category? resolvedCategory)
     {
         Guard.Against(!Enum.IsDefined(Type), ListingErrors.InvalidType);
         _ = ListingRules.Text(Title);
         _ = ListingRules.Text(Description);
-        _ = ListingRules.Text(Location);
+        if (Latitude is null)
+        {
+            _ = ListingRules.Text(Location);
+        }
         Guard.Against(OccurredOn == default || OccurredOn > DateOnly.FromDateTime(publishedAtUtc), ListingErrors.InvalidDate);
-        Guard.Against(Categories.Count == 0, ListingErrors.CategoriesRequired);
-        HashSet<Guid> categoryIds = [];
+        Guard.Against((Categories.Count == 0 || DraftCategoryName is not null) && resolvedCategory is null, ListingErrors.CategoriesRequired);
+        HashSet<Guid> categoryIds = resolvedCategory is null ? [] : [resolvedCategory.Id];
         foreach (ListingCategory assignment in Categories)
         {
             Guard.Against(assignment.Category is null || assignment.Category.Id == Guid.Empty ||

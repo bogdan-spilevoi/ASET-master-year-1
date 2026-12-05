@@ -58,7 +58,7 @@ Candidate selection uses the searchable projection: opposite listing type,
 different author, Open state, category compatibility, temporal plausibility,
 no active reservation and no consumed/recovered eligibility. Rejection applies
 to the pair and reviewed revisions. The baseline permits a Found occurrence
-date at most one calendar day before the Lost date, regardless of which type
+date up to 30 calendar days before the Lost date, regardless of which type
 initiates the query. Category synonyms and ranking settings remain subject to
 the calibration decision D01.
 

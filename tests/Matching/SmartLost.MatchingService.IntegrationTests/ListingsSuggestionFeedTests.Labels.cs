@@ -19,10 +19,8 @@ public sealed partial class ListingsSuggestionFeedTests
 {
     private static readonly string[] _neutralLabels = ["Stale", "Failed", "Ambiguous", "Broad", "Cropped", "Uncertain"];
 
-    [Theory]
-    [InlineData(ListingType.Lost, ListingType.Found)]
-    [InlineData(ListingType.Found, ListingType.Lost)]
-    public async Task LabelEvidenceReordersAClosestPairAcrossTheOwnerPageBoundary(ListingType sourceType, ListingType candidateType)
+    [Fact]
+    public async Task LabelEvidenceReordersAClosestPairAcrossTheOwnerPageBoundary()
     {
         const double Bonus = 0.04;
         var metrics = new SearchCommandTiming();
@@ -30,15 +28,15 @@ public sealed partial class ListingsSuggestionFeedTests
         await system.StartAsync();
         await using ListingsDbContext listings = system.ListingsDb();
         var category = Category.Create("backpack");
-        Listing source = Add(listings, sourceType, category, "Source");
-        Listing[] leaders = [.. Enumerable.Range(0, 2).Select(i => Add(listings, candidateType, category, $"Leader {i}"))];
-        Listing visual = Add(listings, candidateType, category, "Raw boundary");
-        Listing near = Add(listings, candidateType, category, "Text boundary");
-        Listing far = Add(listings, candidateType, category, "Beyond cap");
-        Listing unmarked = Add(listings, candidateType, category, "Without marking");
-        Listing marking = Add(listings, candidateType, category, "Marking");
-        Listing[] neutral = [.. _neutralLabels.Select(title => Add(listings, candidateType, category, title))];
-        Listing[] trailing = [.. Enumerable.Range(0, 4).Select(i => Add(listings, candidateType, category, $"Tail {i}"))];
+        Listing source = Add(listings, ListingType.Lost, category, "Source");
+        Listing[] leaders = [.. Enumerable.Range(0, 2).Select(i => Add(listings, ListingType.Found, category, $"Leader {i}"))];
+        Listing visual = Add(listings, ListingType.Found, category, "Raw boundary");
+        Listing near = Add(listings, ListingType.Found, category, "Text boundary");
+        Listing far = Add(listings, ListingType.Found, category, "Beyond cap");
+        Listing unmarked = Add(listings, ListingType.Found, category, "Without marking");
+        Listing marking = Add(listings, ListingType.Found, category, "Marking");
+        Listing[] neutral = [.. _neutralLabels.Select(title => Add(listings, ListingType.Found, category, title))];
+        Listing[] trailing = [.. Enumerable.Range(0, 4).Select(i => Add(listings, ListingType.Found, category, $"Tail {i}"))];
         await listings.SaveChangesAsync();
 
         foreach (Listing listing in leaders.Append(source))
@@ -110,7 +108,7 @@ public sealed partial class ListingsSuggestionFeedTests
         metrics.Commands.Clear();
         long started = Stopwatch.GetTimestamp();
         SuggestionFeedDto first = await ReadAsync(owner, source.Id);
-        ReportCommands($"label-assisted {sourceType}", started, metrics);
+        ReportCommands("label-assisted Lost", started, metrics);
         Assert.Single(metrics.Commands, command => command.Matching);
         Assert.Equal(2, metrics.Commands.Count(command => !command.Matching));
         Assert.Equal(3, first.Items.Count);

@@ -31,8 +31,8 @@ public sealed class MatchingDemoSeeder(MatchingDbContext context, MatchingOption
             "keys", "grey", "Library", 0, true, "grey-keys"),
         new("20000000-0000-0000-0000-000000000005", "excluded: same author as source", ListingType.Found, _studentA,
             "backpack", "black", "Library", 0, true, null),
-        new("20000000-0000-0000-0000-000000000006", "excluded: found three days before loss", ListingType.Found, _studentB,
-            "backpack", "black", "Library", -3, true, null),
+        new("20000000-0000-0000-0000-000000000006", "excluded: found 31 days before loss", ListingType.Found, _studentB,
+            "backpack", "black", "Library", -31, true, null),
         new("30000000-0000-0000-0000-000000000001", "profiling: slow AI call", ListingType.Found, _studentB,
             "backpack", "black", "Library", 0, false, "slow:black-backpack"),
         new("30000000-0000-0000-0000-000000000002", "profiling: AI timeout", ListingType.Found, _studentB,
@@ -64,7 +64,8 @@ public sealed class MatchingDemoSeeder(MatchingDbContext context, MatchingOption
             var listingId = Guid.Parse(seed.Id);
             PhotoReference? photo = seed.Appearance is null ? null : new PhotoReference(DerivePhotoId(listingId), 1);
             context.SearchListings.Add(SearchListing.Create(listingId, 1, 1, seed.Type, seed.AuthorId, photo, [seed.Category],
-                seed.Colour, [], _day.AddDays(seed.DayOffset), seed.Location, seed.Eligible));
+                seed.Colour, [], _day.AddDays(seed.DayOffset), seed.Location, seed.Eligible,
+                broadClass: seed.Category == "backpack" ? "containers" : "keys"));
             Guid? taskId = null;
             if (photo is not null)
             {

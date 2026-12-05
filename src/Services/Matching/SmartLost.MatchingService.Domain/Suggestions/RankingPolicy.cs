@@ -8,13 +8,15 @@ public sealed record RankingPolicy
 {
     public static RankingPolicy Baseline { get; } = new();
 
-    public string Version { get; init; } = "baseline-uncalibrated-v1";
+    public string Version { get; init; } = "baseline-uncalibrated-v2";
 
     public double CategoryWeight { get; init; } = 0.30;
 
     public double ColourWeight { get; init; } = 0.15;
 
     public double LocationWeight { get; init; } = 0.15;
+
+    public int LocationWindowMeters { get; init; } = 1000;
 
     public double DateWeight { get; init; } = 0.10;
 
@@ -33,7 +35,7 @@ public sealed record RankingPolicy
     {
         double[] weights = [CategoryWeight, ColourWeight, LocationWeight, DateWeight, VisualWeight];
         if (string.IsNullOrWhiteSpace(Version) || weights.Any(weight => !double.IsFinite(weight) || weight < 0) ||
-            weights.Sum() <= 0 || !IsUnitInterval(MinimumRelevance) || !IsUnitInterval(ReasonThreshold) || DateWindowDays < 1)
+            weights.Sum() <= 0 || !IsUnitInterval(MinimumRelevance) || !IsUnitInterval(ReasonThreshold) || DateWindowDays < 1 || LocationWindowMeters < 1)
         {
             throw new InvalidOperationException(
                 "Ranking policy requires a version, nonnegative finite weights with a positive sum, thresholds in [0, 1] and a positive date window.");

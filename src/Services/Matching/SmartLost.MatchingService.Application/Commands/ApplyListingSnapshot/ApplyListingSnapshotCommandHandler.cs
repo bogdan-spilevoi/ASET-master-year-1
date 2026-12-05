@@ -30,7 +30,7 @@ public sealed class ApplyListingSnapshotCommandHandler(ISearchListingRepository 
             };
             projection = SearchListing.Create(snapshot.ListingId, snapshot.SourceRevision, snapshot.ChangeSequence, snapshot.Type,
                 snapshot.OwnerId, photo, snapshot.CategoryKeys ?? [], snapshot.Colour, snapshot.Traits ?? [], snapshot.OccurredOn,
-                snapshot.Location, snapshot.Eligible, snapshot.BroadClasses);
+                snapshot.Location, snapshot.Eligible, latitude: snapshot.Latitude, longitude: snapshot.Longitude, broadClasses: snapshot.BroadClasses);
         }
         catch (DomainException)
         {

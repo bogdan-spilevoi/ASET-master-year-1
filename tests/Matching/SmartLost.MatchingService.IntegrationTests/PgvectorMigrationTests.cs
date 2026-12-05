@@ -18,6 +18,7 @@ namespace SmartLost.MatchingService.IntegrationTests;
 public sealed class PgvectorMigrationTests
 {
     private const string PrecedingMigration = "20261122204036_AddDraftPhotoAnalyses";
+    private const string PgvectorMigration = "20261128123746_EnablePgvector";
     private const string DataDirectory = "/var/lib/postgresql/data";
     private const string PhotoModelIndex = "IX_ImageEmbeddings_PhotoId_ModelVersion_PreprocessingVersion";
     private const int Dinov3Dimensions = 1024;
@@ -125,10 +126,10 @@ public sealed class PgvectorMigrationTests
 
             await using (MatchingDbContext context = Context(current))
             {
-                Assert.Equal(["20261128123746_EnablePgvector", "20261128142712_AddPublicationEmbeddingWork", "20261128150630_AddPhotoFocus", "20261128154158_TrackFocusCapacityResponses", "20261128215015_CanonicalPhotoCategories", "20261129102349_ListingTextRetrieval", "20261130100000_SparseTextRetrieval"],
-                    await context.Database.GetPendingMigrationsAsync());
+                Assert.Equal(PrecedingMigration, (await context.Database.GetAppliedMigrationsAsync()).Last());
+                Assert.Contains(PgvectorMigration, await context.Database.GetPendingMigrationsAsync());
                 await context.Database.MigrateAsync();
-                Assert.Empty(await context.Database.GetPendingMigrationsAsync());
+                Assert.Equal(context.Database.GetMigrations(), await context.Database.GetAppliedMigrationsAsync());
 
                 ImageEmbedding existing = Assert.Single(await new ImageEmbeddingRepository(context)
                     .GetAsync([photo], MatchingOptions.Dinov3Version, CancellationToken.None));

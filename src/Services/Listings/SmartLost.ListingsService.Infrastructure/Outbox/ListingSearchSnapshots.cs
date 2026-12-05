@@ -13,7 +13,7 @@ public static class ListingSearchSnapshots
         ArgumentNullException.ThrowIfNull(state);
         return new ListingSearchSnapshot(state.ListingId, state.AuthorId, state.Type, state.OccurredOn, state.Revision,
             state.ChangeSequence, state.PhotoId, state.PhotoRevision, state.Eligible, state.CategoryKeys, state.Colour,
-            state.Traits, state.Location, state.BroadClasses);
+            state.Traits, state.Location, state.BroadClasses, state.Latitude, state.Longitude);
     }
 
     public static OutboxEnvelope ToEnvelope(Guid messageId, ListingSearchState state, DateTimeOffset occurredOn)

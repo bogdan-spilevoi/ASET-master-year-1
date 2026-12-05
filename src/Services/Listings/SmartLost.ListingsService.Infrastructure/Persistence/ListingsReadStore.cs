@@ -13,14 +13,20 @@ public sealed class ListingsReadStore(ListingsDbContext context) : IListingsRead
 {
     public async Task<IReadOnlyList<CategoryDto>> GetCategoriesAsync(CancellationToken cancellationToken)
     {
-        return await context.Categories.AsNoTracking().OrderBy(category => category.NormalizedName).ThenBy(category => category.Id)
+        return await context.Categories.AsNoTracking().Where(category => category.MergedIntoId == null)
+            .OrderBy(category => category.NormalizedName).ThenBy(category => category.Id)
             .Select(category => new CategoryDto(category.Id, category.NormalizedName, category.BroadClass)).ToListAsync(cancellationToken);
     }
 
     public async Task<PageSlice<ListingSummaryDto>> GetOpenListingsAsync(ListingType? type, Guid? categoryId,
-        int pageIndex, int pageSize, CancellationToken cancellationToken)
+        int pageIndex, int pageSize, CancellationToken cancellationToken, double? latitude = null, double? longitude = null, int? radiusMeters = null, Guid? authorId = null)
     {
         IQueryable<Listing> query = context.Listings.AsNoTracking().Where(listing => listing.State == ListingState.Open);
+        if (authorId.HasValue)
+        {
+            query = query.Where(listing => listing.AuthorId == authorId.Value);
+        }
+
         if (type.HasValue)
         {
             query = query.Where(listing => listing.Type == type.Value);
@@ -28,7 +34,20 @@ public sealed class ListingsReadStore(ListingsDbContext context) : IListingsRead
 
         if (categoryId.HasValue)
         {
-            query = query.Where(listing => listing.Categories.Any(assignment => assignment.CategoryId == categoryId.Value));
+            IQueryable<Guid> canonical = context.Categories.Where(c => c.Id == categoryId.Value).Select(c => c.MergedIntoId ?? c.Id);
+            query = query.Where(listing => listing.Categories.Any(assignment => canonical.Contains(assignment.CategoryId)));
+        }
+
+        if (latitude is double lat && longitude is double lon && radiusMeters is int radius)
+        {
+            const double Radians = GeoCoordinates.RadiansPerDegree;
+            double cosLatitude = Math.Cos(lat * Radians);
+            double limit = Math.Pow(Math.Sin(radius / (2 * GeoCoordinates.EarthRadiusMeters)), 2);
+            // Compare the haversine directly so both count and pagination run against the filtered SQL query.
+            query = query.Where(item => item.Latitude.HasValue && item.Longitude.HasValue &&
+                Math.Pow(Math.Sin((item.Latitude.Value - lat) * (Radians / 2)), 2) +
+                (cosLatitude * Math.Cos(item.Latitude.Value * Radians) *
+                Math.Pow(Math.Sin((item.Longitude.Value - lon) * (Radians / 2)), 2)) <= limit);
         }
 
         int count = await query.CountAsync(cancellationToken);
@@ -38,21 +57,9 @@ public sealed class ListingsReadStore(ListingsDbContext context) : IListingsRead
                 listing.OccurredOn, listing.PublishedAt,
                 listing.Categories.OrderBy(assignment => assignment.Category.NormalizedName).ThenBy(assignment => assignment.CategoryId)
                     .Select(assignment => new CategoryDto(assignment.CategoryId, assignment.Category.NormalizedName, assignment.Category.BroadClass)).ToList(),
-                listing.Photo == null ? null : new PhotoDto(listing.Photo.Id, listing.Photo.Format, listing.Photo.ByteSize, listing.Photo.Revision)))
+                listing.Photo == null ? null : new PhotoDto(listing.Photo.Id, listing.Photo.Format, listing.Photo.ByteSize, listing.Photo.Revision), listing.Latitude, listing.Longitude))
             .ToListAsync(cancellationToken);
         return new PageSlice<ListingSummaryDto>(items, count);
-    }
-
-    public Task<ListingDetailsDto?> GetOpenListingAsync(Guid id, CancellationToken cancellationToken)
-    {
-        return context.Listings.AsNoTracking().Where(listing => listing.Id == id && listing.State == ListingState.Open)
-            .Select(listing => new ListingDetailsDto(listing.Id, listing.Type, listing.Title, listing.Description,
-                listing.Location, listing.OccurredOn, listing.Colour, listing.Traits, listing.Revision, listing.PublishedAt,
-                listing.Categories.OrderBy(assignment => assignment.Category.NormalizedName).ThenBy(assignment => assignment.CategoryId)
-                    .Select(assignment => new CategoryDto(assignment.CategoryId, assignment.Category.NormalizedName, assignment.Category.BroadClass)).ToList(),
-                listing.Photo == null ? null : new PhotoDto(listing.Photo.Id, listing.Photo.Format, listing.Photo.ByteSize, listing.Photo.Revision),
-                listing.Latitude, listing.Longitude))
-            .SingleOrDefaultAsync(cancellationToken);
     }
 
     public async Task<PageSlice<OwnedListingDto>> GetOwnedListingsAsync(Guid ownerId, GetMyListingsQuery filter,
@@ -83,5 +90,24 @@ public sealed class ListingsReadStore(ListingsDbContext context) : IListingsRead
                 listing.Title, listing.Location, listing.OccurredOn == default ? null : listing.OccurredOn, listing.Revision))
             .ToListAsync(cancellationToken);
         return new PageSlice<OwnedListingDto>(items, count);
+    }
+
+    public Task<PhotoContentDto?> GetOpenListingPhotoAsync(Guid listingId, CancellationToken cancellationToken)
+    {
+        return (from photo in context.Photos
+                join payload in context.Set<PhotoPayload>() on photo.Id equals payload.PhotoId
+                where photo.ListingId == listingId && photo.Listing.State == ListingState.Open
+                select new PhotoContentDto(photo.Format, payload.Bytes)).SingleOrDefaultAsync(cancellationToken);
+    }
+
+    public Task<ListingDetailsDto?> GetOpenListingAsync(Guid id, CancellationToken cancellationToken)
+    {
+        return context.Listings.AsNoTracking().Where(listing => listing.Id == id && listing.State == ListingState.Open)
+            .Select(listing => new ListingDetailsDto(listing.Id, listing.Type, listing.Title, listing.Description,
+                listing.Location, listing.OccurredOn, listing.Colour, listing.Traits, listing.Revision, listing.PublishedAt,
+                listing.Categories.OrderBy(assignment => assignment.Category.NormalizedName).ThenBy(assignment => assignment.CategoryId)
+                    .Select(assignment => new CategoryDto(assignment.CategoryId, assignment.Category.NormalizedName, assignment.Category.BroadClass)).ToList(),
+                listing.Photo == null ? null : new PhotoDto(listing.Photo.Id, listing.Photo.Format, listing.Photo.ByteSize, listing.Photo.Revision), listing.Latitude, listing.Longitude, listing.AuthorId))
+            .SingleOrDefaultAsync(cancellationToken);
     }
 }

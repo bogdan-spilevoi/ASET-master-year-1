@@ -10,6 +10,24 @@ namespace SmartLost.MatchingService.UnitTests.Runtime;
 public sealed class MatchingRankingTests
 {
     [Fact]
+    public void EligibleExactTypesTakePriorityOverTheBroaderClass()
+    {
+        static SearchListing Item(ListingType type, string key, string group, bool eligible = true) =>
+            SearchListing.Create(Guid.NewGuid(), 1, 1, type, Guid.NewGuid(), null, [key], null, [],
+                MatchingData.Day, "campus", eligible, group);
+        SearchListing source = Item(ListingType.Lost, "headphones", "electronics");
+        SearchListing exact = Item(ListingType.Found, "headphones", "electronics");
+        SearchListing broader = Item(ListingType.Found, "phone", "electronics");
+        SearchListing unrelated = Item(ListingType.Found, "wallet", "accessories");
+        Assert.Equal([exact], CandidatePolicy.Select(source, [broader, exact]));
+        Assert.Equal([broader], CandidatePolicy.Select(source, [unrelated, broader, Item(ListingType.Found, "headphones", "electronics", false)]));
+        Assert.Empty(CandidatePolicy.Select(source, [unrelated]));
+        var multiClass = SearchListing.Create(Guid.NewGuid(), 1, 1, ListingType.Found, Guid.NewGuid(), null,
+            ["tablet"], null, [], MatchingData.Day, "campus", true, broadClasses: ["computers", "electronics"]);
+        Assert.Equal([multiClass], CandidatePolicy.Select(source, [multiClass]));
+    }
+
+    [Fact]
     public void CandidatePolicyAppliesEligibilityRules()
     {
         var author = Guid.NewGuid();
@@ -25,20 +43,29 @@ public sealed class MatchingRankingTests
     }
 
     [Fact]
-    public void FoundDateMayBeAtMostOneDayBeforeLostDateRegardlessOfSourceType()
+    public void FoundDateMayBeAtMostThirtyDaysBeforeLostDateRegardlessOfSourceType()
     {
         SearchListing lost = MatchingData.Listing(ListingType.Lost);
-        SearchListing foundDayBefore = MatchingData.Listing(ListingType.Found, occurredOn: MatchingData.Day.AddDays(-1));
-        SearchListing foundTwoDaysBefore = MatchingData.Listing(ListingType.Found, occurredOn: MatchingData.Day.AddDays(-2));
-        SearchListing foundLater = MatchingData.Listing(ListingType.Found, occurredOn: MatchingData.Day.AddDays(10));
+        SearchListing boundary = MatchingData.Listing(ListingType.Found, occurredOn: MatchingData.Day.AddDays(-30));
+        SearchListing tooEarly = MatchingData.Listing(ListingType.Found, occurredOn: MatchingData.Day.AddDays(-31));
+        SearchListing foundLater = MatchingData.Listing(ListingType.Found, occurredOn: MatchingData.Day.AddDays(31));
 
-        Assert.True(CandidatePolicy.IsCandidate(lost, foundDayBefore));
-        Assert.False(CandidatePolicy.IsCandidate(lost, foundTwoDaysBefore));
+        Assert.True(CandidatePolicy.IsCandidate(lost, boundary));
+        Assert.True(CandidatePolicy.IsCandidate(boundary, lost));
+        Assert.False(CandidatePolicy.IsCandidate(lost, tooEarly));
         Assert.True(CandidatePolicy.IsCandidate(lost, foundLater));
-        Assert.False(CandidatePolicy.IsCandidate(foundTwoDaysBefore, lost));
-        Assert.True(CandidatePolicy.IsCandidate(foundTwoDaysBefore, lost, foundBeforeLostToleranceDays: 2));
-        Assert.Equal([foundDayBefore, foundLater],
-            CandidatePolicy.Select(lost, [foundDayBefore, foundTwoDaysBefore, foundLater]));
+        Assert.False(CandidatePolicy.IsCandidate(tooEarly, lost));
+        Assert.True(CandidatePolicy.IsCandidate(tooEarly, lost, foundBeforeLostToleranceDays: 31));
+        Assert.Equal([boundary, foundLater], CandidatePolicy.Select(lost, [boundary, tooEarly, foundLater]));
+    }
+
+    [Fact]
+    public void CandidatePolicyCanCompareTheEarliestSupportedDates()
+    {
+        SearchListing found = MatchingData.Listing(ListingType.Found, occurredOn: DateOnly.MinValue.AddDays(1));
+        SearchListing lost = MatchingData.Listing(ListingType.Lost, occurredOn: DateOnly.MinValue.AddDays(2));
+
+        Assert.True(CandidatePolicy.IsCandidate(lost, found));
     }
 
     [Fact]
@@ -53,7 +80,7 @@ public sealed class MatchingRankingTests
         Assert.Equal(expected, withoutVisual.Relevance, 6);
         Assert.Null(withoutVisual.VisualSimilarity);
         Assert.Equal([MatchReason.SameCategory, MatchReason.CloseDates], withoutVisual.Reasons);
-        Assert.Equal("baseline-uncalibrated-v1", withoutVisual.RankingVersion);
+        Assert.Equal("baseline-uncalibrated-v2", withoutVisual.RankingVersion);
 
         MatchSuggestion withVisual = RelevanceScorer.Score(source, MatchingData.Listing(ListingType.Found), 0.9, RankingPolicy.Baseline);
         Assert.Contains(MatchReason.VisualSimilarity, withVisual.Reasons);
@@ -66,6 +93,20 @@ public sealed class MatchingRankingTests
             DateWeight = 0,
             ColourWeight = 0
         }).Relevance);
+    }
+
+    [Fact]
+    public void GeographicEvidenceDecreasesWithDistanceAcrossTheDateLine()
+    {
+        static SearchListing Pinned(ListingType type, double longitude) =>
+            SearchListing.Create(Guid.NewGuid(), 1, 1, type, Guid.NewGuid(), null, ["bag"], null, [],
+                MatchingData.Day, string.Empty, true, latitude: 0, longitude: longitude);
+        SearchListing source = Pinned(ListingType.Lost, 179.999);
+        double ScoreAt(double longitude) =>
+            RelevanceScorer.Score(source, Pinned(ListingType.Found, longitude), null, RankingPolicy.Baseline).Relevance;
+        Assert.True(ScoreAt(179.999) > ScoreAt(-179.999));
+        Assert.True(ScoreAt(-179.999) > ScoreAt(-179.98));
+        Assert.True(ScoreAt(-179.98) > 0);
     }
 
     [Fact]

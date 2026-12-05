@@ -136,6 +136,8 @@ namespace SmartLost.MatchingService.Infrastructure.Persistence.Migrations
                     b.Property<Guid>("AuthorId")
                         .HasColumnType("uuid");
 
+                    b.Property<string>("BroadClass")
+                        .HasColumnType("text");
                     b.PrimitiveCollection<string[]>("BroadClasses")
                         .IsRequired()
                         .ValueGeneratedOnAdd()
@@ -168,10 +170,16 @@ namespace SmartLost.MatchingService.Infrastructure.Persistence.Migrations
                     b.Property<bool>("Eligible")
                         .HasColumnType("boolean");
 
+                    b.Property<double?>("Latitude")
+                        .HasColumnType("double precision");
+
                     b.Property<string>("Location")
                         .IsRequired()
                         .HasMaxLength(200)
                         .HasColumnType("character varying(200)");
+
+                    b.Property<double?>("Longitude")
+                        .HasColumnType("double precision");
 
                     b.Property<DateOnly>("OccurredOn")
                         .HasColumnType("date");
@@ -205,6 +213,8 @@ namespace SmartLost.MatchingService.Infrastructure.Persistence.Migrations
 
                     b.ToTable("SearchListings", null, t =>
                         {
+                            t.HasCheckConstraint("CK_SearchListings_Coordinates", "(\"Latitude\" IS NULL AND \"Longitude\" IS NULL) OR (\"Latitude\" IS NOT NULL AND \"Longitude\" IS NOT NULL AND \"Latitude\" BETWEEN -90 AND 90 AND \"Longitude\" BETWEEN -180 AND 180)");
+
                             t.HasCheckConstraint("CK_SearchListings_CurrentPhoto", "(\"CurrentPhotoId\" IS NULL) = (\"CurrentPhotoRevision\" IS NULL)");
                         });
                 });

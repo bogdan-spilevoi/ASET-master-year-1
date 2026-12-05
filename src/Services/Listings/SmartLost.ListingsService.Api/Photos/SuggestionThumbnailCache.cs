@@ -10,11 +10,11 @@ public sealed class SuggestionThumbnailCache : ISuggestionThumbnailCache, IDispo
     private readonly MemoryCache _cache = new(new MemoryCacheOptions { SizeLimit = 32 * 1024 * 1024 });
     private readonly SemaphoreSlim[] _stripes = [.. Enumerable.Range(0, 64).Select(_ => new SemaphoreSlim(1, 1))];
 
-    public async Task<PrivatePhotoDto?> GetOrCreateAsync(Guid photoId, int revision,
-        Func<CancellationToken, Task<PrivatePhotoDto?>> readOriginal, CancellationToken token)
+    public async Task<PhotoContentDto?> GetOrCreateAsync(Guid photoId, int revision,
+        Func<CancellationToken, Task<PhotoContentDto?>> readOriginal, CancellationToken token)
     {
         (Guid, int, int) key = (photoId, revision, RenderingVersion);
-        if (_cache.TryGetValue(key, out PrivatePhotoDto? cached))
+        if (_cache.TryGetValue(key, out PhotoContentDto? cached))
         {
             return cached;
         }
@@ -29,14 +29,14 @@ public sealed class SuggestionThumbnailCache : ISuggestionThumbnailCache, IDispo
                 return cached;
             }
 
-            PrivatePhotoDto? original = await readOriginal(token);
+            PhotoContentDto? original = await readOriginal(token);
             byte[]? png = original is null ? null : SuggestionThumbnail.Render(original.Bytes);
             if (png is null)
             {
                 return null;
             }
 
-            var thumbnail = new PrivatePhotoDto("image/png", png);
+            var thumbnail = new PhotoContentDto("image/png", png);
             _cache.Set(key, thumbnail, new MemoryCacheEntryOptions
             {
                 Size = png.Length,

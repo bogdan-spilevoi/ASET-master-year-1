@@ -252,7 +252,7 @@ in Redis when `ConnectionStrings:Redis` is configured, or in a process-local sto
 otherwise. Keys are scoped as `smartlost:<service>:<environment>:`. Same-key misses are
 coordinated within a process. Store outages and unreadable entries run the handler once
 instead of failing the request. See [complete policy, tests and AOP explanation](QUERY_CACHING.md).
-No mutation invalidation is implemented.
+Listings passes its persisted category catalog version into the query key. The shared cache expires previous entries after their TTL.
 
 ## Pagination
 
@@ -347,9 +347,12 @@ reads the first authenticated `ClaimsIdentity` in `HttpContext.User`. It never d
 an Authorization header or validates a JWT itself. The host must configure authentication,
 call `UseAuthentication()` before authorization/endpoints and protect restricted endpoints
 with `[Authorize]` or a policy. Auth already has authentication middleware and calls
-`AddBuildingBlocksApi()`, so the adapter is registered there. Its register/login/refresh routes
-remain public; `/api/auth/me` requires a bearer token and sends the `[Authorize]`
-`GetCurrentUserQuery` through the Application behavior.
+`AddBuildingBlocksApi()`, so the adapter is registered there. Its register, login and refresh routes
+are anonymous. `/api/auth/me` validates the access JWT and sends the `[Authorize]`
+`GetCurrentUserQuery` through the Application behavior. Auth and Listings integrate
+[`BrowserSessionTransport`](../src/BuildingBlocks/SmartLost.BuildingBlocks.AspNetCore/Authentication/BrowserSessionTransport.cs)
+to read an access cookie from same-origin browser requests and bind the signed subject to the
+account the tab is using. [Browser session contract](AUTHSERVICE.md#browser-sessions)
 
 | Member | Source / behavior |
 | --- | --- |

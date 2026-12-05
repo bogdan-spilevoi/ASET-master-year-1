@@ -35,6 +35,59 @@ namespace SmartLost.AuthService.UnitTests;
 
 public sealed class EmailConfirmationTests
 {
+    private static async Task AssertProfileVisibilityAsync(HttpClient client, AuthResponse registered, bool expectedConfirmed)
+    {
+        JsonElement author = await client.GetFromJsonAsync<JsonElement>($"/api/auth/authors/{registered.UserId}");
+        Assert.Equal(["emailConfirmed", "userName"], author.EnumerateObject().Select(property => property.Name).Order(StringComparer.Ordinal));
+        Assert.Equal(registered.UserName, author.GetProperty("userName").GetString());
+        Assert.Equal(expectedConfirmed, author.GetProperty("emailConfirmed").GetBoolean());
+
+        using HttpRequestMessage request = new(HttpMethod.Get, "/api/auth/me");
+        request.Headers.Authorization = new("Bearer", registered.AccessToken);
+        using HttpResponseMessage response = await client.SendAsync(request);
+        response.EnsureSuccessStatusCode();
+        CurrentUserResponse profile = (await response.Content.ReadFromJsonAsync<CurrentUserResponse>())!;
+        Assert.Equal(expectedConfirmed, profile.EmailConfirmed);
+        Assert.Equal(registered.UserId, profile.UserId);
+    }
+
+    [Fact]
+    public async Task VerificationEmailUsesAuthenticatedAccountAndOnlyQueuesWhenEligible()
+    {
+        const string Route = "/api/auth/me/verification-email";
+        using SqliteConfirmFixture fixture = new();
+        using HttpResponseMessage anonymous = await fixture.Client.PostAsync(Route, null);
+        Assert.Equal(HttpStatusCode.Unauthorized, anonymous.StatusCode);
+        using HttpResponseMessage registration = await fixture.Client.PostAsJsonAsync("/api/auth/register", new RegisterRequest
+        {
+            UserName = "verify.owner",
+            Email = "verify.owner@example.com",
+            Password = "ValidPassword123!"
+        });
+        AuthResponse owner = (await registration.Content.ReadFromJsonAsync<AuthResponse>())!;
+        fixture.Client.DefaultRequestHeaders.Authorization = new("Bearer", owner.AccessToken);
+        using IServiceScope scope = fixture.Factory.Services.CreateScope();
+        AuthDbContext db = scope.ServiceProvider.GetRequiredService<AuthDbContext>();
+        using HttpResponseMessage recent = await fixture.Client.PostAsync(Route, null);
+        Assert.Equal(HttpStatusCode.NoContent, recent.StatusCode);
+        Assert.Equal(1, await db.EmailConfirmationTokens.CountAsync());
+
+        DateTime earlier = DateTime.UtcNow.AddMinutes(-2);
+        await db.EmailConfirmationTokens.ExecuteUpdateAsync(update => update.SetProperty(token => token.CreatedAtUtc, earlier));
+        using HttpResponseMessage resend = await fixture.Client.PostAsync(Route, null);
+        Assert.Equal(HttpStatusCode.NoContent, resend.StatusCode);
+        Assert.Equal(2, await db.EmailConfirmationTokens.CountAsync(token => token.UserId == owner.UserId));
+        Assert.Equal(2, await db.OutboxMessages.CountAsync(message => message.Type == AuthOutboxMessageTypes.ConfirmationEmailRequested));
+
+        UserAccount account = await db.Users.SingleAsync();
+        account.ConfirmEmail(DateTime.UtcNow);
+        await db.SaveChangesAsync();
+        await db.EmailConfirmationTokens.ExecuteUpdateAsync(update => update.SetProperty(token => token.CreatedAtUtc, earlier));
+        using HttpResponseMessage verified = await fixture.Client.PostAsync(Route, null);
+        Assert.Equal(HttpStatusCode.NoContent, verified.StatusCode);
+        Assert.Equal(2, await db.EmailConfirmationTokens.CountAsync());
+    }
+
     [Fact]
     public async Task RegisterStagesOutboxEmailAndGetPageDoesNotConsumeBeforePostConfirmation()
     {
@@ -48,6 +101,10 @@ public sealed class EmailConfirmationTests
         });
         Assert.Equal(HttpStatusCode.Created, registerResponse.StatusCode);
         AuthResponse registered = (await registerResponse.Content.ReadFromJsonAsync<AuthResponse>())!;
+
+        await AssertProfileVisibilityAsync(fixture.Client, registered, false);
+        using HttpResponseMessage missing = await fixture.Client.GetAsync($"/api/auth/authors/{Guid.NewGuid()}");
+        Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
 
         RecordingEmailSender emailSender = new();
         using (IServiceScope scope = fixture.Factory.Services.CreateScope())
@@ -111,6 +168,7 @@ public sealed class EmailConfirmationTests
         Assert.Equal(registered.UserId, confirmed.UserId);
         Assert.Equal("confirm.user@example.com", confirmed.Email);
         Assert.True(confirmed.EmailConfirmed);
+        await AssertProfileVisibilityAsync(fixture.Client, registered, true);
 
         using (IServiceScope scope = fixture.Factory.Services.CreateScope())
         {

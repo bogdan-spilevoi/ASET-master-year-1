@@ -21,7 +21,7 @@ public sealed class ListingsPersistenceTests
         Assert.Equal("Npgsql.EntityFrameworkCore.PostgreSQL", context.Database.ProviderName);
         Assert.False(context.Database.HasPendingModelChanges());
         IMigrationsAssembly assembly = context.GetService<IMigrationsAssembly>();
-        Assert.Equal(7, assembly.Migrations.Count);
+        Assert.Equal(10, assembly.Migrations.Count);
         KeyValuePair<string, System.Reflection.TypeInfo> entry = Assert.Single(assembly.Migrations, item => item.Key.EndsWith("_InitialCreate", StringComparison.Ordinal));
         Assert.EndsWith("_InitialCreate", entry.Key, StringComparison.Ordinal);
         Migration migration = assembly.CreateMigration(entry.Value, context.Database.ProviderName!);
@@ -41,7 +41,8 @@ public sealed class ListingsPersistenceTests
         Assert.Contains("CREATE UNIQUE INDEX \"IX_Photos_ListingId\"", script, StringComparison.Ordinal);
         Assert.Contains("CREATE UNIQUE INDEX \"IX_Recoveries_MatchDecisionId\"", script, StringComparison.Ordinal);
         Assert.Contains("CREATE UNIQUE INDEX \"IX_CredibilityEntries_RecoveryId\"", script, StringComparison.Ordinal);
-        string rollback = context.GetService<IMigrator>().GenerateScript(entry.Key, Migration.InitialDatabase);
+        string rollback = context.GetService<IMigrator>().GenerateScript(assembly.Migrations.Keys.Last(), Migration.InitialDatabase);
+        Assert.Contains("DROP PROCEDURE merge_listing_category", rollback, StringComparison.Ordinal);
         Assert.Contains("DROP TABLE \"Listings\"", rollback, StringComparison.Ordinal);
 
         KeyValuePair<string, System.Reflection.TypeInfo> availabilityEntry = Assert.Single(assembly.Migrations,
@@ -66,9 +67,12 @@ public sealed class ListingsPersistenceTests
         KeyValuePair<string, System.Reflection.TypeInfo> publishEntry = Assert.Single(assembly.Migrations,
             item => item.Key.EndsWith("_PublishedCategoryMetadata", StringComparison.Ordinal));
         Migration publish = assembly.CreateMigration(publishEntry.Value, context.Database.ProviderName!);
-        string[] added = [.. publish.UpOperations.OfType<AddColumnOperation>().Select(column => column.Name).Order(StringComparer.Ordinal)];
-        Assert.Equal(["BroadClass", "DraftBroadClass", "DraftCategoryName", "Latitude", "Longitude"], added);
-        Assert.Equal(added, publish.DownOperations.OfType<DropColumnOperation>().Select(column => column.Name).Order(StringComparer.Ordinal));
+        Assert.Contains("ADD COLUMN IF NOT EXISTS", Assert.Single(publish.UpOperations.OfType<SqlOperation>()).Sql, StringComparison.Ordinal);
+        Assert.Empty(publish.DownOperations);
+        Migration refresh = assembly.CreateMigration(assembly.Migrations.Single(row =>
+            row.Key.EndsWith("_RefreshMergedCategories", StringComparison.Ordinal)).Value, context.Database.ProviderName!);
+        Assert.Contains("category_merged", Assert.Single(refresh.UpOperations.OfType<SqlOperation>()).Sql, StringComparison.Ordinal);
+        Assert.Contains("DROP TRIGGER", Assert.Single(refresh.DownOperations.OfType<SqlOperation>()).Sql, StringComparison.Ordinal);
     }
 
     [Fact]

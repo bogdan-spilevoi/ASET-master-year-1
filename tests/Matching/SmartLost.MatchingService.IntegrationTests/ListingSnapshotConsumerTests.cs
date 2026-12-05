@@ -28,6 +28,7 @@ using SmartLost.MatchingService.Domain.Enums;
 using SmartLost.MatchingService.Infrastructure.Ai;
 using SmartLost.MatchingService.Infrastructure.Analysis;
 using SmartLost.MatchingService.Infrastructure.Persistence;
+using SmartLost.MatchingService.Tests.Support;
 using Xunit;
 
 namespace SmartLost.MatchingService.IntegrationTests;
@@ -57,7 +58,7 @@ public sealed class ListingSnapshotConsumerTests(ListingSnapshotBroker broker) :
         var photo = Photo.Create("drafts/bag.png", "image/png", 12);
         DateOnly occurredOn = new(2026, 11, 20);
         listing.ReplacePhoto(owner, listing.Revision, photo);
-        listing.UpdateDetails(owner, listing.Revision, "Bag", "Blue bag", "Library", occurredOn, DateTime.UtcNow);
+        listing.UpdateDetails(owner, listing.Revision, "Bag", "Blue bag", string.Empty, occurredOn, DateTime.UtcNow, latitude: 46.77, longitude: 23.59);
         listing.AddCategory(owner, listing.Revision, Category.Create("bag"));
         listings.Add(listing);
         var unitOfWork = new ListingsUnitOfWork(listings);
@@ -104,6 +105,8 @@ public sealed class ListingSnapshotConsumerTests(ListingSnapshotBroker broker) :
             inference.Release.TrySetResult();
         }
 
+        SearchListing projected = await ReadAsync(listing.Id);
+        Assert.Equal((46.77, 23.59), (projected.Latitude, projected.Longitude));
         await WaitForEmbeddingAsync(listing.Id, photo.Id);
         listing.UpdateDetails(owner, listing.Revision, "Blue bag", "Blue bag", "Library", occurredOn, DateTime.UtcNow);
         await unitOfWork.SaveChangesAsync(CancellationToken.None);
@@ -407,6 +410,7 @@ public sealed class ListingSnapshotConsumerTests(ListingSnapshotBroker broker) :
             builder.ConfigureLogging(logging => logging.AddProvider(_logs));
             builder.ConfigureTestServices(services =>
             {
+                services.AddSimulatedInference();
                 if (inference is not null)
                 {
                     services.AddHttpClient(nameof(ListingsPhotoClient)).ConfigurePrimaryHttpMessageHandler(() => new PublishedPhotoHandler(inference));

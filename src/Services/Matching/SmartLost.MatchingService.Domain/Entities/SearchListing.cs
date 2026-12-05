@@ -59,6 +59,11 @@ public sealed class SearchListing : AggregateRoot<Guid>
 
     public IReadOnlySet<string> CategoryKeys { get; private set; } = new HashSet<string>();
 
+    public string? BroadClass
+    {
+        get; private set;
+    }
+
     public string[] BroadClasses
     {
         get; private set;
@@ -74,6 +79,16 @@ public sealed class SearchListing : AggregateRoot<Guid>
     public IReadOnlySet<string> Traits { get; private set; } = new HashSet<string>();
 
     public DateOnly OccurredOn
+    {
+        get; private set;
+    }
+
+    public double? Latitude
+    {
+        get; private set;
+    }
+
+    public double? Longitude
     {
         get; private set;
     }
@@ -99,6 +114,7 @@ public sealed class SearchListing : AggregateRoot<Guid>
         DateOnly occurredOn,
         string location,
         bool eligible,
+        string? broadClass = null, double? latitude = null, double? longitude = null,
         IEnumerable<string>? broadClasses = null)
     {
         Guard.Against(listingId == Guid.Empty, MatchingErrors.ListingIdRequired);
@@ -106,10 +122,22 @@ public sealed class SearchListing : AggregateRoot<Guid>
         Guard.Against(changeSequence < 0, MatchingErrors.InvalidChangeSequence);
         Guard.Against(!Enum.IsDefined(type), MatchingErrors.InvalidListingType);
         Guard.Against(authorId == Guid.Empty, MatchingErrors.AuthorIdRequired);
-        Guard.NotNullOrWhiteSpace(location, MatchingErrors.LocationRequired, MaximumLocationLength);
+        if (latitude.HasValue || longitude.HasValue)
+        {
+            Guard.Against(!GeoCoordinates.IsValid(latitude, longitude), MatchingErrors.InvalidCoordinates);
+            Guard.Against(location?.Trim().Length > MaximumLocationLength, MatchingErrors.LocationRequired);
+        }
+        else
+        {
+            Guard.NotNullOrWhiteSpace(location, MatchingErrors.LocationRequired, MaximumLocationLength);
+        }
         Guard.Against(colour is not null && (string.IsNullOrWhiteSpace(colour) || colour.Trim().Length > MaximumColourLength),
             MatchingErrors.InvalidColour);
 
+        string? group = broadClass?.Trim().ToLowerInvariant();
+        Guard.Against(group is { Length: 0 or > MaximumKeyLength }, MatchingErrors.InvalidCategoryKey);
+        string[] classes = [.. NormalizeKeys(broadClasses ?? (group is null ? [] : [group]), MatchingErrors.InvalidCategoryKey)
+            .Order(StringComparer.Ordinal)];
         return new SearchListing
         {
             Id = listingId,
@@ -119,12 +147,15 @@ public sealed class SearchListing : AggregateRoot<Guid>
             AuthorId = authorId,
             CurrentPhotoId = currentPhoto?.PhotoId,
             CurrentPhotoRevision = currentPhoto?.Revision,
+            BroadClass = group ?? classes.FirstOrDefault(),
             CategoryKeys = NormalizeKeys(categoryKeys, MatchingErrors.InvalidCategoryKey),
-            BroadClasses = [.. NormalizeKeys(broadClasses ?? [], MatchingErrors.InvalidCategoryKey).Order(StringComparer.Ordinal)],
+            BroadClasses = classes,
             Colour = colour?.Trim().ToLowerInvariant(),
             Traits = NormalizeKeys(traits, MatchingErrors.InvalidTrait),
             OccurredOn = occurredOn,
-            Location = location.Trim(),
+            Location = location?.Trim() ?? string.Empty,
+            Latitude = latitude,
+            Longitude = longitude,
             Eligible = eligible
         };
     }

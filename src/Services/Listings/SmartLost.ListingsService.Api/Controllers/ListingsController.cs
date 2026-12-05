@@ -1,13 +1,15 @@
 using MediatR;
-using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using SmartLost.BuildingBlocks.AspNetCore.Results;
 using SmartLost.BuildingBlocks.Core.Pagination;
+using SmartLost.BuildingBlocks.Core.Results;
 using SmartLost.ListingsService.Api.Contracts;
+using SmartLost.ListingsService.Api.Photos;
 using SmartLost.ListingsService.Application.Dtos;
 using SmartLost.ListingsService.Application.Queries.GetListingById;
+using SmartLost.ListingsService.Application.Queries.GetListingPhoto;
 using SmartLost.ListingsService.Application.Queries.GetListings;
-using SmartLost.ListingsService.Application.Queries.GetMyListings;
+using SmartLost.ListingsService.Domain.Errors;
 
 namespace SmartLost.ListingsService.Api.Controllers;
 
@@ -20,17 +22,25 @@ public sealed class ListingsController(ISender sender) : ControllerBase
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status400BadRequest)]
     public async Task<IActionResult> Get([FromQuery] GetListingsRequest request, CancellationToken cancellationToken)
     {
-        var query = new GetListingsQuery(request.Type, request.CategoryId, request.PageIndex, request.PageSize);
+        var query = new GetListingsQuery(request.Type, request.CategoryId, request.PageIndex, request.PageSize,
+            request.Latitude, request.Longitude, request.RadiusMeters, request.AuthorId);
         return this.ToActionResult(await sender.Send(query, cancellationToken));
     }
 
-    [Authorize]
-    [HttpGet("mine")]
+    [HttpGet("{id:guid}/photo")]
     [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
-    [ProducesResponseType<PagedResult<OwnedListingDto>>(StatusCodes.Status200OK)]
-    public async Task<IActionResult> Mine([FromQuery] GetMyListingsQuery query, CancellationToken cancellationToken)
+    [ProducesResponseType<FileContentResult>(StatusCodes.Status200OK, "image/jpeg", "image/png")]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> GetPhoto(Guid id, [FromQuery] bool preview, CancellationToken cancellationToken)
     {
-        return this.ToActionResult(await sender.Send(query, cancellationToken));
+        Result<PhotoContentDto> result = await sender.Send(new GetListingPhotoQuery(id), cancellationToken);
+        if (result.IsFailure)
+        {
+            return this.ToActionResult(result);
+        }
+
+        PhotoContentDto? photo = PublicListingPhotoRenderer.Render(result.Value.Bytes, preview);
+        return photo is null ? this.ToActionResult(Result.Failure(ListingErrors.NotFound)) : File(photo.Bytes, photo.MediaType);
     }
 
     [HttpGet("{id:guid}")]
