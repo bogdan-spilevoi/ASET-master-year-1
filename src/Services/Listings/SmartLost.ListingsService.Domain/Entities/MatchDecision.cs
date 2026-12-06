@@ -61,38 +61,65 @@ public partial class MatchDecision : AggregateRoot<Guid>
         };
     }
 
-    /// <summary>The application must separately enforce exclusive reservations across all decisions.</summary>
-    public void Accept(Guid actorId, DateTime decidedAtUtc)
+    // Existing Accepted rows were accepted by the Lost owner. The finder must still respond.
+    private bool IsLegacyReservation => State == MatchDecisionState.Accepted && DecidedBy != FoundListing.AuthorId;
+
+    public MatchDecisionState ReviewState => IsLegacyReservation ? MatchDecisionState.Requested : State;
+
+    public void Request(Guid actorId, DateTime requestedAtUtc)
     {
-        Decide(actorId, decidedAtUtc, MatchDecisionState.Accepted);
+        DecideAsLost(actorId, requestedAtUtc, MatchDecisionState.Requested);
     }
 
     public void Reject(Guid actorId, DateTime decidedAtUtc)
     {
-        Decide(actorId, decidedAtUtc, MatchDecisionState.Rejected);
+        DecideAsLost(actorId, decidedAtUtc, MatchDecisionState.Rejected);
+    }
+
+    public void Respond(Guid actorId, DateTime decidedAtUtc, bool approve)
+    {
+        ListingRules.Identity(Id);
+        (Listing lost, Listing found) = ListingRules.CurrentPair(this);
+        ListingRules.Owner(found.AuthorId, actorId);
+        ListingRules.Utc(decidedAtUtc);
+        Guard.Against(ReviewState != MatchDecisionState.Requested || Recovery is not null ||
+            decidedAtUtc < DecidedAt, ListingErrors.InvalidState);
+        bool hasReservation = IsLegacyReservation;
+        if (approve && !hasReservation)
+        {
+            EnsurePairAvailable(lost, found);
+        }
+
+        EnsureSequencesAvailable(lost, found);
+        if (approve)
+        {
+            lost.Reserve();
+            found.Reserve();
+        }
+        else if (hasReservation)
+        {
+            lost.Release();
+            found.Release();
+        }
+
+        RecordDecision(lost, found, actorId, decidedAtUtc, approve ? MatchDecisionState.Accepted : MatchDecisionState.Rejected);
     }
 
     public void CancelAcceptance(Guid actorId)
     {
         ListingRules.Identity(Id);
-        Guard.Against(State != MatchDecisionState.Accepted || Recovery is not null, ListingErrors.InvalidState);
-        (Listing lost, Listing found) = ListingRules.CurrentPair(this);
+        Guard.Against(State is not (MatchDecisionState.Requested or MatchDecisionState.Accepted) ||
+            Recovery is not null, ListingErrors.InvalidState);
+        (Listing lost, _) = ListingRules.CurrentPair(this);
         ListingRules.Owner(lost.AuthorId, actorId);
-        EnsureSequencesAvailable(lost, found);
-        State = MatchDecisionState.Suggested;
-        DecidedBy = null;
-        DecidedAt = null;
-        lost.Release();
-        found.Release();
-        AdvanceSequences(lost, found);
-        RecordChange();
+        Invalidate();
     }
 
     /// <summary>Invalidates an unconfirmed decision after a source change, even when its reviewed revisions are stale.</summary>
     public void Invalidate()
     {
         ListingRules.Identity(Id);
-        Guard.Against(State is not (MatchDecisionState.Suggested or MatchDecisionState.Accepted or MatchDecisionState.Rejected) ||
+        Guard.Against(State is not (MatchDecisionState.Suggested or MatchDecisionState.Requested or MatchDecisionState.Accepted or MatchDecisionState.Rejected) ||
             Recovery is not null, ListingErrors.InvalidState);
         Guard.NotNull(LostListing, ListingErrors.InvalidPair);
         Guard.NotNull(FoundListing, ListingErrors.InvalidPair);
@@ -111,27 +138,35 @@ public partial class MatchDecision : AggregateRoot<Guid>
         RecordChange();
     }
 
-    private void Decide(Guid actorId, DateTime decidedAtUtc, MatchDecisionState state)
+    private void DecideAsLost(Guid actorId, DateTime decidedAtUtc, MatchDecisionState state)
     {
         ListingRules.Identity(Id);
         (Listing lost, Listing found) = ListingRules.CurrentPair(this);
         ListingRules.Owner(lost.AuthorId, actorId);
         ListingRules.Utc(decidedAtUtc);
         Guard.Against(State != MatchDecisionState.Suggested || Recovery is not null, ListingErrors.InvalidState);
-        Guard.Against(state == MatchDecisionState.Accepted && (lost.MatchingAvailability != MatchingAvailability.Available ||
-            found.MatchingAvailability != MatchingAvailability.Available), ListingErrors.PairUnavailable);
+        if (state == MatchDecisionState.Requested)
+        {
+            EnsurePairAvailable(lost, found);
+        }
+
         EnsureSequencesAvailable(lost, found);
+        RecordDecision(lost, found, actorId, decidedAtUtc, state);
+    }
+
+    private void RecordDecision(Listing lost, Listing found, Guid actorId, DateTime decidedAtUtc, MatchDecisionState state)
+    {
         State = state;
         DecidedBy = actorId;
         DecidedAt = decidedAtUtc;
-        if (state == MatchDecisionState.Accepted)
-        {
-            lost.Reserve();
-            found.Reserve();
-        }
-
         AdvanceSequences(lost, found);
         RecordChange();
+    }
+
+    private static void EnsurePairAvailable(Listing lost, Listing found)
+    {
+        Guard.Against(lost.MatchingAvailability != MatchingAvailability.Available ||
+            found.MatchingAvailability != MatchingAvailability.Available, ListingErrors.PairUnavailable);
     }
 
     internal void ConfirmRecovery(Recovery recovery)

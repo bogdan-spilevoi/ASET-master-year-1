@@ -20,6 +20,7 @@
     <Literals Value="2" Name="Rejected" />
     <Literals Value="3" Name="Confirmed" />
     <Literals Value="4" Name="Invalidated" />
+    <Literals Value="5" Name="Requested" />
   </Types>
   <Types xsi:type="nmeta:Class" IdentifierScope="Global" Identifier="#//Listing/id" Name="Listing">
     <References IsContainment="true" Opposite="#//Photo/listing" ReferenceType="nmeta:Class #//Photo" IsOrdered="true" IsUnique="true" Name="photo" />

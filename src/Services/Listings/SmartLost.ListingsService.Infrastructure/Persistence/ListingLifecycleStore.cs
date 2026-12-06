@@ -100,6 +100,32 @@ public sealed class ListingLifecycleStore(ListingsDbContext db) : IListingLifecy
             ?? throw new DomainException(ListingErrors.DecisionNotFound);
     }
 
+    public async Task<MatchDecision> GetFinderDecisionAsync(Guid id, Guid finderId, CancellationToken token)
+    {
+        return await db.MatchDecisions.Include(d => d.LostListing).Include(d => d.FoundListing).Include(d => d.Recovery)
+            .SingleOrDefaultAsync(d => d.Id == id && d.FoundListing.AuthorId == finderId, token)
+            ?? throw new DomainException(ListingErrors.DecisionNotFound);
+    }
+
+    public Task<List<MatchDecision>> GetPendingCompetitorsAsync(Guid lostId, Guid foundId, CancellationToken token)
+    {
+        return db.MatchDecisions.Include(d => d.LostListing).Include(d => d.FoundListing)
+            .Where(d => d.State == MatchDecisionState.Requested &&
+                (d.LostListingId == lostId || d.FoundListingId == foundId)).ToListAsync(token);
+    }
+
+    public async Task<List<MatchDecision>> GetDecisionsForListingAsync(Guid listingId, Guid authorId, CancellationToken token)
+    {
+        if (!await db.Listings.AnyAsync(l => l.Id == listingId && l.AuthorId == authorId && l.State != ListingState.Draft, token))
+        {
+            throw new DomainException(ListingErrors.NotFound);
+        }
+
+        return await db.MatchDecisions.AsNoTracking().Include(d => d.LostListing).Include(d => d.FoundListing)
+            .Where(d => (d.LostListingId == listingId || d.FoundListingId == listingId) && d.State != MatchDecisionState.Suggested)
+            .OrderByDescending(d => d.DecidedAt).ThenBy(d => d.Id).ToListAsync(token);
+    }
+
     public void Remove(Listing draft)
     {
         db.Listings.Remove(draft);

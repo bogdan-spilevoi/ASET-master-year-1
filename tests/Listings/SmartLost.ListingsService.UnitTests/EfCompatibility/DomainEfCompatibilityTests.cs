@@ -68,7 +68,8 @@ public sealed class DomainEfCompatibilityTests
         context.ChangeTracker.Clear();
         decision = context.Set<MatchDecision>().Include(value => value.LostListing)
             .Include(value => value.FoundListing).Single();
-        decision.Accept(lost.AuthorId, _now);
+        decision.Request(lost.AuthorId, _now);
+        decision.Respond(decision.FoundListing.AuthorId, _now, true);
         var recovery = Recovery.Confirm(decision, lost.AuthorId, _now.AddMinutes(1));
         context.SaveChanges();
         context.ChangeTracker.Clear();

@@ -48,32 +48,51 @@ public sealed partial class ListingsBehaviorTests
     }
 
     [Fact]
-    public void LostOwnerCanAcceptCancelAndRejectWithoutClosingOrAwarding()
+    public void FinderCanRejectOrApproveOnlyAfterTheLostOwnerRequests()
     {
         Listing lost = Open();
         Listing found = Open(ListingType.Found);
         var decision = MatchDecision.CreateSuggested(lost, found);
-        decision.Accept(lost.AuthorId, _now);
-        Assert.Equal(MatchDecisionState.Accepted, decision.State);
+        Fails(ListingErrors.InvalidState, () => decision.Respond(found.AuthorId, _now, true));
+        decision.Request(lost.AuthorId, _now);
+        Assert.Equal(MatchDecisionState.Requested, decision.State);
         Assert.Equal(lost.AuthorId, decision.DecidedBy);
-        Assert.Equal(_now, decision.DecidedAt);
-        Assert.Equal(2, lost.ChangeSequence);
-        Assert.Equal(2, found.ChangeSequence);
-        Assert.Equal(ListingState.Open, lost.State);
-        Assert.Equal(ListingState.Open, found.State);
-        Assert.Null(decision.Recovery);
-        decision.CancelAcceptance(lost.AuthorId);
-        Assert.Equal(MatchDecisionState.Suggested, decision.State);
-        Assert.Null(decision.DecidedBy);
-        Assert.Null(decision.DecidedAt);
-        Assert.Equal(3, lost.ChangeSequence);
-        decision.Reject(lost.AuthorId, _now);
+        Assert.Equal(MatchingAvailability.Available, found.MatchingAvailability);
+        Fails(ListingErrors.NotOwner, () => decision.Respond(lost.AuthorId, _now, true));
+        Fails(ListingErrors.InvalidState, () => Recovery.Confirm(decision, lost.AuthorId, _now));
+        decision.Respond(found.AuthorId, _now, false);
         Assert.Equal(MatchDecisionState.Rejected, decision.State);
-        Assert.Equal(4, lost.ChangeSequence);
-        Assert.Equal(4, found.ChangeSequence);
-        decision.Invalidate();
-        Assert.Equal(MatchDecisionState.Invalidated, decision.State);
-        Assert.Equal(5, lost.ChangeSequence);
+        Assert.Equal(found.AuthorId, decision.DecidedBy);
+        Assert.Equal(MatchingAvailability.Available, lost.MatchingAvailability);
+        Fails(ListingErrors.InvalidState, () => decision.Respond(found.AuthorId, _now, true));
+
+        var approved = MatchDecision.CreateSuggested(lost, found);
+        approved.Request(lost.AuthorId, _now);
+        approved.Respond(found.AuthorId, _now, true);
+        Assert.Equal(MatchDecisionState.Accepted, approved.State);
+        Assert.Equal(MatchingAvailability.Reserved, found.MatchingAvailability);
+        approved.CancelAcceptance(lost.AuthorId);
+        Assert.Equal(MatchDecisionState.Invalidated, approved.State);
+        Assert.Equal(MatchingAvailability.Available, found.MatchingAvailability);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void LegacyReservationsStillRequireTheFinderToRespond(bool approve)
+    {
+        Listing lost = Open();
+        Listing found = Open(ListingType.Found);
+        var decision = MatchDecision.CreateSuggested(lost, found);
+        decision.Request(lost.AuthorId, _now);
+        Set(decision, "State", MatchDecisionState.Accepted);
+        Set(lost, "MatchingAvailability", MatchingAvailability.Reserved);
+        Set(found, "MatchingAvailability", MatchingAvailability.Reserved);
+        Assert.Equal(MatchDecisionState.Requested, decision.ReviewState);
+        Fails(ListingErrors.InvalidState, () => Recovery.Confirm(decision, lost.AuthorId, _now));
+        decision.Respond(found.AuthorId, _now, approve);
+        Assert.Equal(approve ? MatchDecisionState.Accepted : MatchDecisionState.Rejected, decision.ReviewState);
+        Assert.Equal(approve ? MatchingAvailability.Reserved : MatchingAvailability.Available, found.MatchingAvailability);
     }
 
     [Fact]
@@ -82,18 +101,18 @@ public sealed partial class ListingsBehaviorTests
         Listing lost = Open();
         Listing found = Open(ListingType.Found);
         var decision = MatchDecision.CreateSuggested(lost, found);
-        Fails(ListingErrors.NotOwner, () => decision.Accept(found.AuthorId, _now));
-        Fails(ListingErrors.InvalidTimestamp, () => decision.Accept(lost.AuthorId, default));
+        Fails(ListingErrors.NotOwner, () => decision.Request(found.AuthorId, _now));
+        Fails(ListingErrors.InvalidTimestamp, () => decision.Request(lost.AuthorId, default));
         Fails(ListingErrors.InvalidState, () => decision.CancelAcceptance(lost.AuthorId));
         Set(found, nameof(Listing.Revision), found.Revision + 1);
-        Fails(ListingErrors.StaleDecision, () => decision.Accept(lost.AuthorId, _now));
+        Fails(ListingErrors.StaleDecision, () => decision.Request(lost.AuthorId, _now));
         Assert.Equal(MatchDecisionState.Suggested, decision.State);
         decision.Invalidate();
         Assert.Equal(MatchDecisionState.Invalidated, decision.State);
         Fails(ListingErrors.InvalidState, decision.Invalidate);
         var accepted = MatchDecision.CreateSuggested(lost, found);
-        accepted.Accept(lost.AuthorId, _now);
-        Fails(ListingErrors.InvalidState, () => accepted.Accept(lost.AuthorId, _now));
+        accepted.Request(lost.AuthorId, _now);
+        Fails(ListingErrors.InvalidState, () => accepted.Request(lost.AuthorId, _now));
         Fails(ListingErrors.InvalidState, () => accepted.Reject(lost.AuthorId, _now));
         Fails(ListingErrors.NotOwner, () => accepted.CancelAcceptance(found.AuthorId));
     }
@@ -105,12 +124,12 @@ public sealed partial class ListingsBehaviorTests
         Listing found = Open(ListingType.Found);
         var decision = MatchDecision.CreateSuggested(lost, found);
         Set(found, "ChangeSequence", long.MaxValue);
-        Fails(ListingErrors.CounterExhausted, () => decision.Accept(lost.AuthorId, _now));
+        Fails(ListingErrors.CounterExhausted, () => decision.Request(lost.AuthorId, _now));
         Assert.Equal(1, lost.ChangeSequence);
         Assert.Equal(MatchDecisionState.Suggested, decision.State);
         Assert.Null(decision.DecidedAt);
         Set(decision, "LostListing", null!);
-        Fails(ListingErrors.InvalidPair, () => decision.Accept(lost.AuthorId, _now));
+        Fails(ListingErrors.InvalidPair, () => decision.Request(lost.AuthorId, _now));
         Fails(ListingErrors.InvalidPair, decision.Invalidate);
     }
 
@@ -121,7 +140,8 @@ public sealed partial class ListingsBehaviorTests
         Listing found = Open(ListingType.Found);
         var decision = MatchDecision.CreateSuggested(lost, found);
         int lostRevision = lost.Revision;
-        decision.Accept(lost.AuthorId, _now);
+        decision.Request(lost.AuthorId, _now);
+        decision.Respond(found.AuthorId, _now, true);
         var recovery = Recovery.Confirm(decision, lost.AuthorId, _now.AddMinutes(1));
         Assert.NotEqual(Guid.Empty, recovery.Id);
         Assert.Same(decision, recovery.MatchDecision);
@@ -134,8 +154,8 @@ public sealed partial class ListingsBehaviorTests
         Assert.Equal(ListingState.Open, found.State);
         Assert.Null(found.ClosureReason);
         Assert.Equal(lostRevision, lost.Revision);
-        Assert.Equal(3, lost.ChangeSequence);
-        Assert.Equal(3, found.ChangeSequence);
+        Assert.Equal(4, lost.ChangeSequence);
+        Assert.Equal(4, found.ChangeSequence);
         CredibilityEntry award = recovery.CredibilityEntry;
         Assert.NotEqual(Guid.Empty, award.Id);
         Assert.Same(recovery, award.Recovery);
@@ -148,7 +168,7 @@ public sealed partial class ListingsBehaviorTests
         // Repeat confirmation preserves the existing recovery and award.
         Fails(ListingErrors.RecoveryExists, () => Recovery.Confirm(decision, lost.AuthorId, _now.AddMinutes(2)));
         Assert.Same(award, recovery.CredibilityEntry);
-        Assert.Equal(3, found.ChangeSequence);
+        Assert.Equal(4, found.ChangeSequence);
     }
 
     [Fact]
@@ -160,15 +180,16 @@ public sealed partial class ListingsBehaviorTests
         Fails(ListingErrors.InvalidPair, () => Recovery.Confirm(null!, lost.AuthorId, _now));
         Fails(ListingErrors.InvalidTimestamp, () => Recovery.Confirm(decision, lost.AuthorId, default));
         Fails(ListingErrors.InvalidState, () => Recovery.Confirm(decision, lost.AuthorId, _now));
-        decision.Accept(lost.AuthorId, _now);
+        decision.Request(lost.AuthorId, _now);
+        decision.Respond(found.AuthorId, _now, true);
         Fails(ListingErrors.NotOwner, () => Recovery.Confirm(decision, found.AuthorId, _now));
         Fails(ListingErrors.InvalidState, () => Recovery.Confirm(decision, lost.AuthorId, _now.AddSeconds(-1)));
         Set(found, "ChangeSequence", long.MaxValue);
         Fails(ListingErrors.CounterExhausted, () => Recovery.Confirm(decision, lost.AuthorId, _now));
         Assert.Null(decision.Recovery);
         Assert.Equal(ListingState.Open, lost.State);
-        Assert.Equal(2, lost.ChangeSequence);
-        Set(found, "ChangeSequence", 2);
+        Assert.Equal(3, lost.ChangeSequence);
+        Set(found, "ChangeSequence", 3);
         Set(found, nameof(Listing.Revision), found.Revision + 1);
         Fails(ListingErrors.StaleDecision, () => Recovery.Confirm(decision, lost.AuthorId, _now));
         Set(found, nameof(Listing.Revision), found.Revision - 1);
@@ -185,7 +206,9 @@ public sealed partial class ListingsBehaviorTests
         lost.ClearDomainEvents();
         found.ClearDomainEvents();
         var decision = MatchDecision.CreateSuggested(lost, found);
-        decision.Accept(lost.AuthorId, _now);
+        decision.Request(lost.AuthorId, _now);
+        decision.ClearDomainEvents();
+        decision.Respond(found.AuthorId, _now, true);
         MatchDecisionChanged accepted = Assert.IsType<Domain.Events.MatchDecisionChanged>(Assert.Single(decision.DomainEvents));
         Assert.Equal(decision.Id, accepted.DecisionId);
         Assert.Equal(MatchDecisionState.Accepted, accepted.State);

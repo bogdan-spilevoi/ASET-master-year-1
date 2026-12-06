@@ -53,9 +53,13 @@ flowchart LR
     Web -->|"4.5 Read status and Qwen suggestions from Listings"| Listings
     Browser -->|"4.6 Save partial edits anytime; publish reviewed values after both results or an analysis error or timeout"| Web
     Listings -->|"4.7 After successful Lost publication, Angular opens the report and loads suggestions via 3.3.4"| Web
+    Browser -->|"5.1 Lost owner requests a suggested match. Found owner reviews the request on their report"| Web
+    Web -->|"5.2 Route owner-only match reads and writes with the access cookie, browser marker and account ID"| Listings
+    Browser -->|"5.3 Lost owner confirms recovery after approval and physical handover"| Web
+    Web -->|"5.4 Route confirmation and return the recovery status"| Listings
 ```
 
-Nginx also routes the public Listings decision API. Matching and private photo routes remain internal. Each backend owns persistence and validation. Upstream HTTP errors reach Angular with their status, and the UI shows failures to the user. An unrecognized API route returns 404. Client-side page links resolve to the Angular entry point.
+The owner-only Match requests panel uses the Listings decision API through Nginx. Matching and private photo routes remain internal. Each backend owns persistence and validation. Upstream HTTP errors reach Angular with their status, and the UI shows failures to the user. An unrecognized API route returns 404. Client-side page links resolve to the Angular entry point.
 
 Public profile layout review: the badge and card layout use the existing public author, listing and thumbnail requests.
 

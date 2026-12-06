@@ -19,6 +19,9 @@
               @if (item.matchScore != null) { <small>Match score {{ item.matchScore | number:'1.2-2' }}</small> }
             </div>
           </a>
+          @if (!unavailableMatches().has(item.listingId) && result.sourceRevision !== undefined && item.listingRevision !== undefined) {
+            <button type="button" [disabled]="matchActionsDisabled()" (click)="requestMatch(item)">Request match</button>
+          }
         </li>
       }
     </ul>

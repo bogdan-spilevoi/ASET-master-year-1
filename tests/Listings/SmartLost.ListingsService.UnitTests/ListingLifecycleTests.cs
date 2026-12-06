@@ -218,7 +218,7 @@ public sealed class ListingLifecycleTests
     }
 
     [Fact]
-    public async Task ManualDecisionsReserveReleaseAndConfirmExactlyOneAward()
+    public async Task FinderResponseIsRequiredBeforeRecoveryAndCreditsExactlyOneAward()
     {
         using ListingsApiFactory factory = new(seed: false);
         using HttpClient client = factory.CreateClient();
@@ -228,7 +228,8 @@ public sealed class ListingLifecycleTests
         Listing other = Open(ListingType.Lost, category);
         Listing found = Open(ListingType.Found, category);
         Listing rejected = Open(ListingType.Found, category);
-        db.AddRange(lost, other, found, rejected);
+        Listing backup = Open(ListingType.Found, category);
+        db.AddRange(lost, other, found, rejected, backup);
         await db.SaveChangesAsync();
         Task<HttpResponseMessage> Decide(Listing source, Listing candidate, string choice, int? revision = null) =>
             client.PostAsJsonAsync($"/api/listings/{source.Id}/match-decisions", new
@@ -248,26 +249,62 @@ public sealed class ListingLifecycleTests
         using HttpResponseMessage rejection = await Decide(lost, rejected, "Reject");
         Assert.Equal("Rejected", (await rejection.Content.ReadFromJsonAsync<DecisionDto>())!.State);
         Assert.Equal(HttpStatusCode.Conflict, (await Decide(lost, rejected, "Accept")).StatusCode);
-        using HttpResponseMessage accepted = await Decide(lost, found, "Accept");
-        accepted.EnsureSuccessStatusCode();
-        DecisionDto reservation = (await accepted.Content.ReadFromJsonAsync<DecisionDto>())!;
+        using HttpResponseMessage requested = await Decide(lost, found, "Request");
+        requested.EnsureSuccessStatusCode();
+        DecisionDto reservation = (await requested.Content.ReadFromJsonAsync<DecisionDto>())!;
+        Assert.Equal("Requested", reservation.State);
         string decision = $"/api/match-decisions/{reservation.DecisionId}";
-        using HttpResponseMessage replay = await Decide(lost, found, "Accept");
+        using HttpResponseMessage replay = await Decide(lost, found, "Request");
         Assert.Equal(reservation, await replay.Content.ReadFromJsonAsync<DecisionDto>());
+        Assert.Equal(HttpStatusCode.Conflict, (await client.PostAsync(decision + "/confirm-recovery", null)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await client.PostAsync(decision + "/approve", null)).StatusCode);
+        Assert.Equal(MatchingAvailability.Available, (await db.Listings.AsNoTracking().SingleAsync(l => l.Id == found.Id)).MatchingAvailability);
+
         SignIn(client, factory, other.AuthorId);
-        Assert.Equal(HttpStatusCode.Conflict, (await Decide(other, found, "Accept")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync($"/api/listings/{found.Id}/match-decisions")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await client.PostAsync(decision + "/reject", null)).StatusCode);
+        using HttpResponseMessage otherRequest = await Decide(other, found, "Request");
+        DecisionDto competing = (await otherRequest.Content.ReadFromJsonAsync<DecisionDto>())!;
+
+        SignIn(client, factory, found.AuthorId);
+        ListingMatchDecisionDto[] incoming = (await client.GetFromJsonAsync<ListingMatchDecisionDto[]>($"/api/listings/{found.Id}/match-decisions"))!;
+        Assert.Equal(2, incoming.Length);
+        Assert.Contains(incoming, item => item.DecisionId == reservation.DecisionId && item.OtherListingId == lost.Id && item.State == "Requested");
         Assert.Equal(HttpStatusCode.NotFound, (await client.PostAsync(decision + "/confirm-recovery", null)).StatusCode);
+        using HttpResponseMessage approved = await client.PostAsync(decision + "/approve", null);
+        Assert.Equal("Accepted", (await approved.Content.ReadFromJsonAsync<DecisionDto>())!.State);
+        Assert.Equal(HttpStatusCode.OK, (await client.PostAsync(decision + "/approve", null)).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await client.PostAsync($"/api/match-decisions/{competing.DecisionId}/approve", null)).StatusCode);
+
         SignIn(client, factory, lost.AuthorId);
+        using HttpResponseMessage requestAfterApproval = await Decide(lost, found, "Request");
+        Assert.Equal("Accepted", (await requestAfterApproval.Content.ReadFromJsonAsync<DecisionDto>())!.State);
         Assert.Equal(HttpStatusCode.NoContent, (await client.PostAsync(decision + "/cancel-acceptance", null)).StatusCode);
         Assert.Equal(HttpStatusCode.Conflict, (await client.PostAsync(decision + "/confirm-recovery", null)).StatusCode);
-        Assert.Equal(HttpStatusCode.OK, (await Decide(lost, found, "Accept")).StatusCode);
+        using HttpResponseMessage fresh = await Decide(lost, found, "Request");
+        DecisionDto newRequest = (await fresh.Content.ReadFromJsonAsync<DecisionDto>())!;
+        Assert.NotEqual(reservation.DecisionId, newRequest.DecisionId);
+        decision = $"/api/match-decisions/{newRequest.DecisionId}";
+
+        using HttpResponseMessage backupRequest = await Decide(lost, backup, "Request");
+        DecisionDto pendingBackup = (await backupRequest.Content.ReadFromJsonAsync<DecisionDto>())!;
+        SignIn(client, factory, found.AuthorId);
+        using HttpResponseMessage declined = await client.PostAsync($"/api/match-decisions/{competing.DecisionId}/reject", null);
+        Assert.Equal("Rejected", (await declined.Content.ReadFromJsonAsync<DecisionDto>())!.State);
+        Assert.Equal(HttpStatusCode.OK, (await client.PostAsync(decision + "/approve", null)).StatusCode);
+        SignIn(client, factory, lost.AuthorId);
+
         using HttpResponseMessage confirm = await client.PostAsync(decision + "/confirm-recovery", null);
         confirm.EnsureSuccessStatusCode();
         RecoveryDto? recovery = await confirm.Content.ReadFromJsonAsync<RecoveryDto>();
         using HttpResponseMessage repeated = await client.PostAsync(decision + "/confirm-recovery", null);
         Assert.Equal(recovery, await repeated.Content.ReadFromJsonAsync<RecoveryDto>());
         SignIn(client, factory, other.AuthorId);
-        Assert.Equal(HttpStatusCode.Conflict, (await Decide(other, found, "Accept")).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await Decide(other, found, "Request")).StatusCode);
+        SignIn(client, factory, backup.AuthorId);
+        ListingMatchDecisionDto[] closed = (await client.GetFromJsonAsync<ListingMatchDecisionDto[]>($"/api/listings/{backup.Id}/match-decisions"))!;
+        Assert.Equal("Invalidated", Assert.Single(closed).State);
+        Assert.Equal(HttpStatusCode.Conflict, (await client.PostAsync($"/api/match-decisions/{pendingBackup.DecisionId}/approve", null)).StatusCode);
         CredibilityEntry award = Assert.Single(await db.CredibilityEntries.AsNoTracking().ToListAsync());
         Assert.Equal(found.AuthorId, award.BeneficiaryId);
         Assert.Equal(recovery!.RecoveryId, award.RecoveryId);
@@ -286,7 +323,8 @@ public sealed class ListingLifecycleTests
         Listing lost = Open(ListingType.Lost, category);
         Listing found = Open(ListingType.Found, category);
         var decision = MatchDecision.CreateSuggested(lost, found);
-        decision.Accept(lost.AuthorId, DateTime.UtcNow);
+        decision.Request(lost.AuthorId, DateTime.UtcNow);
+        decision.Respond(decision.FoundListing.AuthorId, DateTime.UtcNow, true);
         db.AddRange(decision, replacement);
         await db.SaveChangesAsync();
         string route = $"/api/listings/{found.Id}";
@@ -338,7 +376,8 @@ public sealed class ListingLifecycleTests
         Listing lost = Open(ListingType.Lost, category);
         Listing found = Open(ListingType.Found, category);
         var decision = MatchDecision.CreateSuggested(lost, found);
-        decision.Accept(lost.AuthorId, DateTime.UtcNow);
+        decision.Request(lost.AuthorId, DateTime.UtcNow);
+        decision.Respond(decision.FoundListing.AuthorId, DateTime.UtcNow, true);
         db.Add(decision);
         await db.SaveChangesAsync();
         SignIn(client, factory, found.AuthorId);
@@ -369,7 +408,8 @@ public sealed class ListingLifecycleTests
         Listing recovered = Open(ListingType.Lost, category, owner);
         Listing other = Open(ListingType.Found, category);
         var decision = MatchDecision.CreateSuggested(recovered, other);
-        decision.Accept(owner, DateTime.UtcNow);
+        decision.Request(owner, DateTime.UtcNow);
+        decision.Respond(decision.FoundListing.AuthorId, DateTime.UtcNow, true);
         db.AddRange(draft, found, withdrawn, Recovery.Confirm(decision, owner, DateTime.UtcNow));
         await db.SaveChangesAsync();
         SignIn(client, factory, owner);

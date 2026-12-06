@@ -41,7 +41,7 @@ public partial class Recovery : Entity<Guid>
         Guard.Against(decision.Recovery is not null, ListingErrors.RecoveryExists);
         (Listing lost, Listing found) = ListingRules.CurrentPair(decision);
         ListingRules.Owner(lost.AuthorId, confirmedBy);
-        Guard.Against(decision.State != MatchDecisionState.Accepted || decision.DecidedBy != confirmedBy ||
+        Guard.Against(decision.State != MatchDecisionState.Accepted || decision.DecidedBy != found.AuthorId ||
             !decision.DecidedAt.HasValue || decision.DecidedAt.Value.Kind != DateTimeKind.Utc ||
             confirmedAtUtc < decision.DecidedAt.Value, ListingErrors.InvalidState);
         DecisionOperations.EnsureSequencesAvailable(lost, found);

@@ -194,7 +194,7 @@ connection or Matching consumer. Inspect mode retains its independent no-write r
 
 DraftAnalysisStore queues one Outbox message per operation and revision using a deterministic key and INSERT ON CONFLICT. MatchingAnalysisReader reads the authenticated Matching status endpoint using the shared service credential.
 
-ListingLifecycleStore loads owned drafts, tracks both roots of a manual match, and checks accepted or confirmed decisions before reserving a pair. ListingsUnitOfWork maps conflicting saves to HTTP-facing conflict results. The existing schema stores these changes, recoveries, awards and Outbox rows.
+ListingLifecycleStore loads owned drafts, tracks both roots of a match, and applies owner-scoped reads for outgoing and incoming decisions. Listing sequence concurrency prevents competing approvals from reserving the same report. ListingsUnitOfWork maps conflicting saves to HTTP-facing conflict results. The existing schema stores these changes, recoveries, awards and Outbox rows.
 
 ## Category review
 

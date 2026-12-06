@@ -85,7 +85,8 @@ sequenceDiagram
 
 ```mermaid
 sequenceDiagram
-    actor Owner
+    actor Owner as Lost owner
+    actor Finder as Found owner
     participant Web as smartlost-web Nginx
     participant API as Listings API and MediatR
     participant DB as Listings PostgreSQL
@@ -99,10 +100,13 @@ sequenceDiagram
     API->>DB: 2.4 Commit deletion of owned draft with cascading photo and category assignments
     Owner->>API: 3. Publish latest revision
     API->>DB: 4. Validate required fields and commit Open state with Outbox
-    Owner->>API: 5. Submit Lost and Found IDs, revisions and Accept or Reject
-    API->>DB: 6. Check ownership and eligibility, then persist decision and Outbox
-    Owner->>API: 7. Cancel acceptance or confirm physical recovery
-    API->>DB: 8. Release pair or commit recovery, Lost closure, finder award and Outbox
+    Owner->>API: 5. Request a match for the reviewed Lost and Found revisions
+    API->>DB: 6. Verify Lost ownership and persist the pending request and Outbox
+    Finder->>API: 6.1 Open owned Found report and load incoming requests
+    Finder->>API: 6.2 Approve or reject a request
+    API->>DB: 6.3 Verify Found ownership and current revisions. Reserve both only on approval
+    Owner->>API: 7. Cancel request or confirm recovery after approval and handover
+    API->>DB: 8. Release any reservation or commit recovery, Lost closure, finder award and Outbox
     Owner->>API: 9. Alternatively withdraw an owned Open listing
     API->>DB: 10. Close listing and invalidate its outstanding decisions atomically
 ```

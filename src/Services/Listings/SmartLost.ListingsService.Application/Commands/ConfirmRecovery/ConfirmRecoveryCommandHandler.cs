@@ -14,7 +14,16 @@ public sealed class ConfirmRecoveryCommandHandler(IListingLifecycleStore store, 
     {
         Guid authorId = user.GetRequiredUserId();
         MatchDecision decision = await store.GetOwnedDecisionAsync(request.DecisionId, authorId, cancellationToken);
-        Recovery recovery = decision.Recovery ?? Recovery.Confirm(decision, authorId, clock.GetUtcNow().UtcDateTime);
+        Recovery? recovery = decision.Recovery;
+        if (recovery is null)
+        {
+            recovery = Recovery.Confirm(decision, authorId, clock.GetUtcNow().UtcDateTime);
+            foreach (MatchDecision pending in await store.GetPendingCompetitorsAsync(decision.LostListingId, decision.FoundListingId, cancellationToken))
+            {
+                pending.Invalidate();
+            }
+        }
+
         return Result<RecoveryDto>.Success(new(recovery.Id, decision.Id, decision.LostListingId, decision.FoundListingId));
     }
 }

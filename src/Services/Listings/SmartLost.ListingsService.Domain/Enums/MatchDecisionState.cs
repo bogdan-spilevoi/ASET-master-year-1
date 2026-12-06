@@ -7,4 +7,5 @@ public enum MatchDecisionState
     Rejected = 2,
     Confirmed = 3,
     Invalidated = 4,
+    Requested = 5,
 }

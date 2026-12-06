@@ -59,7 +59,8 @@ public sealed class ListingSearchSnapshotTests
         Listing lost = Open(ListingType.Lost);
         Listing found = Open(ListingType.Found);
         var decision = MatchDecision.CreateSuggested(lost, found);
-        decision.Accept(lost.AuthorId, _now);
+        decision.Request(lost.AuthorId, _now);
+        decision.Respond(found.AuthorId, _now, true);
         Assert.Equal((MatchingAvailability.Reserved, MatchingAvailability.Reserved), (lost.MatchingAvailability, found.MatchingAvailability));
         Assert.False(Last(lost).Eligible);
         Assert.False(Last(found).Eligible);
@@ -69,7 +70,9 @@ public sealed class ListingSearchSnapshotTests
         Assert.True(Last(lost).Eligible);
         Assert.True(Last(found).Eligible);
 
-        decision.Accept(lost.AuthorId, _now);
+        decision = MatchDecision.CreateSuggested(lost, found);
+        decision.Request(lost.AuthorId, _now);
+        decision.Respond(found.AuthorId, _now, true);
         Recovery.Confirm(decision, lost.AuthorId, _now);
         Assert.Equal((ListingState.Closed, false), (Last(lost).State, Last(lost).Eligible));
         Assert.Equal((ListingState.Open, false), (Last(found).State, Last(found).Eligible));
@@ -77,7 +80,7 @@ public sealed class ListingSearchSnapshotTests
         Assert.Equal(MatchingAvailability.Consumed, lost.MatchingAvailability);
 
         Listing otherLost = Open(ListingType.Lost);
-        DomainException taken = Assert.Throws<DomainException>(() => MatchDecision.CreateSuggested(otherLost, found).Accept(otherLost.AuthorId, _now));
+        DomainException taken = Assert.Throws<DomainException>(() => MatchDecision.CreateSuggested(otherLost, found).Request(otherLost.AuthorId, _now));
         Assert.Equal(ListingErrors.PairUnavailable, taken.Error);
         Assert.Equal(MatchingAvailability.Available, otherLost.MatchingAvailability);
     }
@@ -89,13 +92,15 @@ public sealed class ListingSearchSnapshotTests
         Listing found = Open(ListingType.Found);
         Listing secondFound = Open(ListingType.Found);
         var accepted = MatchDecision.CreateSuggested(lost, found);
-        accepted.Accept(lost.AuthorId, _now);
+        accepted.Request(lost.AuthorId, _now);
+        accepted.Respond(found.AuthorId, _now, true);
         // A rejected pair with a listing that is reserved elsewhere.
         Listing rejectingLost = Open(ListingType.Lost);
         var rejected = MatchDecision.CreateSuggested(rejectingLost, secondFound);
         rejected.Reject(rejectingLost.AuthorId, _now);
         var reservedElsewhere = MatchDecision.CreateSuggested(Open(ListingType.Lost), secondFound);
-        reservedElsewhere.Accept(reservedElsewhere.LostListing.AuthorId, _now);
+        reservedElsewhere.Request(reservedElsewhere.LostListing.AuthorId, _now);
+        reservedElsewhere.Respond(secondFound.AuthorId, _now, true);
 
         found.Withdraw(found.AuthorId, found.Revision);
         accepted.Invalidate();

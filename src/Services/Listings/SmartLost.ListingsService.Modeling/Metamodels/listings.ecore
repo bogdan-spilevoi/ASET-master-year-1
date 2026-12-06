@@ -27,6 +27,7 @@
     <eLiterals name="Rejected" value="2" />
     <eLiterals name="Confirmed" value="3" />
     <eLiterals name="Invalidated" value="4" />
+    <eLiterals name="Requested" value="5" />
   </eClassifiers>
   <eClassifiers xsi:type="ecore:EClass" name="Listing">
     <eStructuralFeatures xsi:type="ecore:EAttribute" name="id" lowerBound="1" eType="#//Guid" iD="true" />

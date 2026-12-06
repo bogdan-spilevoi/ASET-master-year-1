@@ -51,6 +51,7 @@ it('opens suggestions for the Lost owner and appends successive pages before off
     http.expectOne('/api/listings/' + id).flush({ id, authorId, type, title: 'Report', categories: [], traits: [] });
     fixture.detectChanges();
     http.expectOne('/api/auth/authors/' + authorId).flush({ userName: authorId, emailConfirmed: false });
+    if (session.user()?.userId === authorId) http.expectOne('/api/listings/' + id + '/match-decisions').flush([]);
     fixture.detectChanges();
   }
   loadReport('lost', 'alice');
@@ -60,6 +61,7 @@ it('opens suggestions for the Lost owner and appends successive pages before off
   expect(element.querySelector('sl-listing-suggestions')).toBeNull();
   http.expectNone(req => req.url.startsWith(endpoint));
   signIn('alice');
+  http.expectOne('/api/listings/lost/match-decisions').flush([]);
   expect(element.querySelector('sl-listing-suggestions')).toBeTruthy();
   expect(button('Look for suggestions')).toBeUndefined();
   expect(button('Load more')).toBeUndefined();
@@ -72,8 +74,8 @@ it('opens suggestions for the Lost owner and appends successive pages before off
   expect(first.request.headers.get('X-SmartLost-User')).toBe('alice');
   expect(first.request.headers.get('Authorization')).toBeNull();
   expect(first.request.params.has('cursor')).toBe(false);
-  first.flush({ status: 'Ready', items: [
-    { listingId: 'found', title: 'Found headphones', matchScore: 0.87, thumbnailUrl: thumbnail }
+  first.flush({ status: 'Ready', sourceRevision: 7, items: [
+    { listingId: 'found', listingRevision: 9, title: 'Found headphones', matchScore: 0.87, thumbnailUrl: thumbnail }
   ], nextCursor: 'opaque+a:b' });
   fixture.detectChanges();
   const imageRequest = http.expectOne(thumbnail);
@@ -86,6 +88,18 @@ it('opens suggestions for the Lost owner and appends successive pages before off
   expect(titles()).toEqual(['Found headphones']);
   expect(element.querySelector('ul[aria-label="Suggested reports"]')!.compareDocumentPosition(button('Load more')!) &
     Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+  button('Request match')!.click();
+  const matchRequest = http.expectOne('/api/listings/lost/match-decisions');
+  expect(matchRequest.request.method).toBe('POST');
+  expect(matchRequest.request.body).toEqual({ foundListingId: 'found', lostRevision: 7, foundRevision: 9, choice: 'Request' });
+  matchRequest.flush({ decisionId: 'decision', state: 'Requested' });
+  http.expectOne('/api/listings/lost/match-decisions').flush([
+    { decisionId: 'decision', otherListingId: 'found', otherTitle: 'Found headphones', state: 'Requested' }
+  ]);
+  fixture.detectChanges();
+  expect(button('Request match')).toBeUndefined();
+  expect(button('Confirm recovery')).toBeUndefined();
 
   button('Load more')!.click();
   fixture.detectChanges();
@@ -183,6 +197,7 @@ it('retries the initial search on an owned Lost report only while it is visible 
     http.expectOne('/api/listings/' + id).flush({ id, authorId: 'publisher', type, title: 'Report', categories: [], traits: [] });
     harness.detectChanges();
     http.expectOne('/api/auth/authors/publisher').flush({ userName: 'publisher', emailConfirmed: false });
+    http.expectOne('/api/listings/' + id + '/match-decisions').flush([]);
   }
 
   await harness.navigateByUrl('/listings/existing-lost');
