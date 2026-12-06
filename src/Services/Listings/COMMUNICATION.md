@@ -30,7 +30,7 @@ sequenceDiagram
         API->>Monitor: 5. Verify that the stale attempt was rejected
         API-->>Owner: 6. Return 409
     end
-    Monitor->>Monitor: 7. Count a validation or log a violation if a stale commit is observed
+    Monitor->>Monitor: 7. Count a validation or emit error event 2230 for a stale commit
     API->>Prom: 8. Export HTTP, database and monitor metrics when enabled
 ```
 
