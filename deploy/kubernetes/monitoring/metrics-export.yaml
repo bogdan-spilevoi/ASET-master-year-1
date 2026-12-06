@@ -1,0 +1,7 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: smartlost-metrics-export
+  namespace: smartlost
+data:
+  endpoint: http://prometheus.monitoring.svc:9090/api/v1/otlp/v1/metrics

@@ -12,7 +12,29 @@ Browser cookie transport review for the shared ASP.NET Core library. Auth and Li
 opt into the cookie adapter. Matching's private HTTP routes use the service key, and its
 event consumers use RabbitMQ credentials.
 
+## Local performance metrics
 
+```mermaid
+sequenceDiagram
+    participant B as RabbitMQ
+    participant M as Matching API and hosted workers
+    participant DB as Matching PostgreSQL
+    participant AI as Remote Qwen and DINO API
+    participant P as Local Prometheus
+    B->>M: 1. Deliver the initial live publication snapshot
+    M->>DB: 2. Commit projection and check for the current compatible vector
+    alt Compatible vector is already cached
+        M->>M: 3. Record time to searchable photo after projection commit
+    else Original vector is pending
+        M->>DB: 3. Retain the publication timestamp on the preparation task
+        M->>AI: 4. Request the DINO vector
+        AI-->>M: 5. Return vector or failure, including 429
+        M->>M: 6. Measure inference round-trip and outcome
+        M->>DB: 7. Commit the vector or save the task for retry
+        M->>M: 8. Record time to searchable photo after a successful vector commit
+    end
+    M->>P: 9. Periodically export HTTP, database, AI and publication timing metrics when enabled
+```
 
 ## Published lexical preparation
 

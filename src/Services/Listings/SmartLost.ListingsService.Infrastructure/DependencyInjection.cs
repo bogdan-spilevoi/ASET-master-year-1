@@ -70,7 +70,8 @@ public static class DependencyInjection
             throw new InvalidOperationException("Configure ConnectionStrings:ListingsDatabase.");
         }
 
-        services.AddDbContext<ListingsDbContext>(options => options.UseNpgsql(connectionString));
+        services.AddDbContext<ListingsDbContext>(options => options.UseNpgsql(connectionString)
+            .AddInterceptors(SmartLost.BuildingBlocks.Infrastructure.Diagnostics.DatabaseCommandMetrics.Instance));
         services.AddSingleton<IOutboxEventMapper, ListingsOutboxEventMapper>();
         services.AddBuildingBlocksOutbox<ListingsDbContext>();
         services.AddScoped<IUnitOfWork, ListingsUnitOfWork>();

@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Data.Common;
+using System.Diagnostics.Metrics;
 using System.Net;
 using System.Text.Json;
 using Microsoft.AspNetCore.Hosting;
@@ -65,6 +66,17 @@ public sealed class ListingSnapshotConsumerTests(ListingSnapshotBroker broker) :
         await unitOfWork.SaveChangesAsync(CancellationToken.None);
 
         var inference = new EmbeddingDouble(listing.Id, block: !precomputeDraft);
+        var searchable = new TaskCompletionSource<double>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var listener = new MeterListener();
+        listener.InstrumentPublished = (instrument, meterListener) =>
+        {
+            if (instrument.Name == "smartlost.publication.searchable.duration")
+            {
+                meterListener.EnableMeasurementEvents(instrument);
+            }
+        };
+        listener.SetMeasurementEventCallback<double>((_, seconds, _, _) => searchable.TrySetResult(seconds));
+        listener.Start();
         await using MatchingHost host = new(broker, inference: inference);
         host.Start();
         if (precomputeDraft)
@@ -98,6 +110,7 @@ public sealed class ListingSnapshotConsumerTests(ListingSnapshotBroker broker) :
                 await inference.Started.Task.WaitAsync(_wait);
                 Assert.False(inference.Release.Task.IsCompleted);
                 Assert.True((await ReadAsync(listing.Id)).Eligible);
+                Assert.False(searchable.Task.IsCompleted);
             }
         }
         finally
@@ -108,6 +121,7 @@ public sealed class ListingSnapshotConsumerTests(ListingSnapshotBroker broker) :
         SearchListing projected = await ReadAsync(listing.Id);
         Assert.Equal((46.77, 23.59), (projected.Latitude, projected.Longitude));
         await WaitForEmbeddingAsync(listing.Id, photo.Id);
+        Assert.InRange(await searchable.Task.WaitAsync(_wait), 0, _wait.TotalSeconds);
         listing.UpdateDetails(owner, listing.Revision, "Blue bag", "Blue bag", "Library", occurredOn, DateTime.UtcNow);
         await unitOfWork.SaveChangesAsync(CancellationToken.None);
         Assert.Equal(1, await outbox.ProcessBatchAsync(CancellationToken.None));

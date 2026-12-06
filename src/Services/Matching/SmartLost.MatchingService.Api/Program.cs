@@ -1,6 +1,7 @@
 using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 using SmartLost.BuildingBlocks.AspNetCore;
+using SmartLost.BuildingBlocks.AspNetCore.Diagnostics;
 using SmartLost.MatchingService.Api.Diagnostics;
 using SmartLost.MatchingService.Application;
 using SmartLost.MatchingService.Application.Interfaces;
@@ -16,6 +17,7 @@ builder.Services.AddControllers()
     .AddJsonOptions(options => options.JsonSerializerOptions.Converters.Add(new JsonStringEnumConverter()));
 builder.Services.AddOpenApi();
 builder.Services.AddBuildingBlocksApi();
+builder.Services.AddSmartLostMetrics(builder.Configuration, "matching");
 
 MatchingProfilingOptions profiling = builder.Configuration.GetSection("Matching:Profiling").Get<MatchingProfilingOptions>()
     ?? new MatchingProfilingOptions();

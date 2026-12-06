@@ -25,6 +25,7 @@ public sealed class ListingSnapshotInbox(ISender sender, ILogger<ListingSnapshot
     public async Task<bool> HandleAsync(ReadOnlyMemory<byte> body, CancellationToken cancellationToken)
     {
         ListingSearchSnapshot? snapshot;
+        DateTime? publicationStartedAtUtc = null;
         try
         {
             OutboxEnvelope? envelope = JsonSerializer.Deserialize<OutboxEnvelope>(body.Span, JsonSerializerOptions.Web);
@@ -35,6 +36,11 @@ public sealed class ListingSnapshotInbox(ISender sender, ILogger<ListingSnapshot
             }
 
             snapshot = JsonSerializer.Deserialize<ListingSearchSnapshot>(envelope.Payload, JsonSerializerOptions.Web);
+            if (snapshot is { ChangeSequence: 1, Eligible: true } &&
+                envelope.Id != ListingSearchSnapshot.BackfillMessageId(snapshot.ListingId, snapshot.ChangeSequence))
+            {
+                publicationStartedAtUtc = envelope.OccurredOn.UtcDateTime;
+            }
         }
         catch (Exception error) when (error is JsonException or ArgumentException or NotSupportedException)
         {
@@ -48,7 +54,7 @@ public sealed class ListingSnapshotInbox(ISender sender, ILogger<ListingSnapshot
             return false;
         }
 
-        Result<ListingSnapshotOutcome> result = await sender.Send(new ApplyListingSnapshotCommand(snapshot), cancellationToken);
+        Result<ListingSnapshotOutcome> result = await sender.Send(new ApplyListingSnapshotCommand(snapshot, publicationStartedAtUtc), cancellationToken);
         if (result.IsFailure)
         {
             _invalid(logger, string.Join(", ", result.Errors.Select(error => error.Code)), null);

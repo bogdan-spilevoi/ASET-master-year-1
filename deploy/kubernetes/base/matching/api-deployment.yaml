@@ -37,6 +37,12 @@ spec:
             - configMapRef:
                 name: matching-environment
           env:
+            - name: Monitoring__MetricsEndpoint
+              valueFrom:
+                configMapKeyRef:
+                  name: smartlost-metrics-export
+                  key: endpoint
+                  optional: true
             - name: RabbitMq__UserName
               valueFrom:
                 secretKeyRef:

@@ -1,0 +1,34 @@
+global:
+  scrape_interval: 10s
+  evaluation_interval: 10s
+
+rule_files:
+  - publication-rules.yml
+
+scrape_configs:
+  - job_name: kube-state-metrics
+    static_configs:
+      - targets: [kube-state-metrics.monitoring.svc:8080]
+
+  - job_name: kubelet-containers
+    scheme: https
+    metrics_path: /metrics/cadvisor
+    authorization:
+      credentials_file: /var/run/secrets/kubernetes.io/serviceaccount/token
+    # Kind uses a self-signed kubelet serving certificate.
+    tls_config:
+      insecure_skip_verify: true
+    kubernetes_sd_configs:
+      - role: node
+    metric_relabel_configs:
+      - source_labels: [__name__, namespace]
+        regex: '(container_cpu_usage_seconds_total|container_memory_working_set_bytes);smartlost'
+        action: keep
+
+  - job_name: rabbitmq
+    metrics_path: /metrics/detailed
+    params:
+      family: [queue_coarse_metrics]
+      vhost: [smartlost]
+    static_configs:
+      - targets: [rabbitmq.smartlost.svc:15692]

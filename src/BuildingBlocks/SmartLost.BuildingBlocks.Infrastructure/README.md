@@ -106,3 +106,8 @@ synchronized in-process bucket. Configured Redis failures report `Unavailable` s
 can defer work without granting a second local budget. ASP.NET Core can opt in per
 action with `[RateLimitPolicy("name")]`. Its resource filter runs after authorization
 and maps `Limited` to 429 and `Unavailable` to 503, both with `Retry-After`.
+
+## Database command metrics
+
+Database command timings are recorded through the opt-in EF interceptor. See the
+[monitoring runbook](../../../deploy/kubernetes/monitoring/README.md) for collection scope.

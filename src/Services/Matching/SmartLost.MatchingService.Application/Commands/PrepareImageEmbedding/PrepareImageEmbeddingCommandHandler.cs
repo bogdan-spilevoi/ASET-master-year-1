@@ -6,6 +6,7 @@ using SmartLost.BuildingBlocks.Core.Results;
 using SmartLost.MatchingService.Application.Contracts;
 using SmartLost.MatchingService.Application.Exceptions;
 using SmartLost.MatchingService.Application.Interfaces;
+using SmartLost.MatchingService.Application.Profiling;
 using SmartLost.MatchingService.Application.Services;
 using SmartLost.MatchingService.Domain.Entities;
 using SmartLost.MatchingService.Domain.Enums;
@@ -151,6 +152,10 @@ public sealed class PrepareImageEmbeddingCommandHandler(
         if (transaction is not null)
         {
             await transaction.CommitAsync(cancellationToken);
+            if (task.State == EmbeddingPreparationState.Ready && task.PublicationStartedAtUtc is DateTime publishedAtUtc)
+            {
+                MatchingMetrics.RecordPublicationSearchable(publishedAtUtc, UtcNow());
+            }
         }
 
         return Result<EmbeddingPreparationState>.Success(task.State);

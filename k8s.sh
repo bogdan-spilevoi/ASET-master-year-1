@@ -22,6 +22,7 @@ AUTH_INFRA_PROJECT=src/Services/Auth/SmartLost.AuthService.Infrastructure
 fail() { printf 'Error: %s\n' "$*" >&2; exit 1; }
 need() { command -v "$1" >/dev/null 2>&1 || fail "Required command not found: $1"; }
 kube() { kubectl --context "$CONTEXT" --namespace "$NAMESPACE" "$@"; }
+monitoring_kube() { kubectl --context "$CONTEXT" --namespace monitoring "$@"; }
 kind_local() {
     if [[ -x "$ROOT/.tools/kind" ]]; then "$ROOT/.tools/kind" "$@";
     else need kind; kind "$@"; fi
@@ -32,7 +33,7 @@ help_text() {
 Usage: ./k8s.sh COMMAND [TARGET]
 
   up                        Validate AI settings, create/reuse Kind, build, migrate and roll out
-  deploy [web|listings|auth|matching|rabbitmq|mailpit|all]
+  deploy [web|listings|auth|matching|rabbitmq|mailpit|monitoring|all]
                             Rebuild/load and update an existing local cluster (default: all)
   build [TARGET]            Build images only (default: all)
   load [TARGET]             Load existing Docker images into Kind (default: all)
@@ -44,14 +45,15 @@ Usage: ./k8s.sh COMMAND [TARGET]
   stop                      Stop workloads, Mailpit, Redis, RabbitMQ and PostgreSQL; retain PVCs
   status                    Show local workloads, Services, Jobs and PVCs
   logs [TARGET] [--follow]  Show web/api/worker/db/rabbitmq/mailpit/auth-api/auth-worker/auth-identity/auth-db/matching-api/matching-db/matching-migrations/redis/migrations logs
-  ui [web|rabbitmq|mailpit|matching] Forward SmartLost (4200), RabbitMQ (15672), Mailpit (8025) or Matching (5083) UI; Ctrl+C stops (default: rabbitmq)
+  ui [web|rabbitmq|mailpit|matching|grafana|prometheus]
+                            Forward a local UI; Ctrl+C stops (default: rabbitmq)
   config                    Create missing ignored .env files from examples; edit placeholders
   validate                  Render/check the local Kustomize overlay without applying it
   help                      Show this help
 
 Build/load targets: listings-api (api), listings-worker (worker), listings-migrations (migrations),
 auth-api, auth-worker, auth-migrations, matching-api, matching-migrations, rabbitmq, listings, matching, auth, web, all.
-All cluster commands explicitly use kind-smartlost-local / namespace smartlost.
+All cluster commands explicitly use kind-smartlost-local, with namespaces smartlost and monitoring.
 Successful up and deploy runs clean unused older Kind imports when Python 3 is available.
 No command deletes database volumes, the namespace, or the cluster. No seed runs automatically.
 HELP
@@ -478,9 +480,18 @@ restart_target() {
 
 deploy_target() {
     local target=$1 create=${2:-no} ai_settings
-    case "$target" in web|listings|auth|matching|rabbitmq|mailpit|all) ;; *) fail "Deploy target must be web, listings, auth, matching, rabbitmq, mailpit or all." ;; esac
+    case "$target" in web|listings|auth|matching|rabbitmq|mailpit|monitoring|all) ;; *) fail "Unknown deploy target '$target'. Run ./k8s.sh help." ;; esac
     case "$target" in matching|all) ai_settings=$(matching_ai_settings) ;; esac
     if [[ "$create" == yes ]]; then create_cluster; else check_cluster; fi
+    if [[ "$target" == monitoring ]]; then
+        kube apply -f "$KUBE_DIR/base/namespace.yaml"
+        kubectl --context "$CONTEXT" apply -k "$KUBE_DIR/monitoring"
+        for component in prometheus kube-state-metrics grafana; do
+            monitoring_kube rollout status "deployment/$component" --timeout=180s
+        done
+        printf 'Grafana: ./k8s.sh ui grafana, then http://localhost:3000/d/smartlost-monitoring/smartlost-monitoring\n'
+        return
+    fi
     if [[ "$target" == mailpit ]]; then
         kube apply -f "$KUBE_DIR/base/namespace.yaml"
         start_mailpit yes
@@ -597,7 +608,9 @@ case "$command_name" in
     help|-h|--help) help_text ;;
     config) [[ $# -eq 0 ]] || fail 'config takes no arguments.'; config_files ;;
     up) [[ $# -eq 0 ]] || fail 'up takes no arguments.'; deploy_target all yes; cleanup_kind_images ;;
-    deploy) deploy_target "${1:-all}"; cleanup_kind_images ;;
+    deploy)
+        deploy_target "${1:-all}"
+        if [[ "${1:-all}" != monitoring ]]; then cleanup_kind_images; fi ;;
     build) build_images "${1:-all}" ;;
     load) check_cluster; load_images "${1:-all}" ;;
     migrate) check_cluster; migrate_target "${1:-all}" ;;
@@ -663,11 +676,18 @@ case "$command_name" in
             matching)
                 printf 'Matching Swagger: http://localhost:%s/swagger (Ctrl+C stops forwarding).\n' "$MATCHING_LOCAL_PORT"
                 kube port-forward service/matching-service "$MATCHING_LOCAL_PORT:80" ;;
-            *) fail "Unknown UI target '$1'. Use web, rabbitmq, mailpit or matching." ;;
+            grafana)
+                printf 'Grafana: http://localhost:3000 (Ctrl+C stops forwarding).\n'
+                monitoring_kube port-forward service/grafana 3000:3000 ;;
+            prometheus)
+                printf 'Prometheus: http://localhost:9090 (Ctrl+C stops forwarding).\n'
+                monitoring_kube port-forward service/prometheus 9090:9090 ;;
+            *) fail "Unknown UI target '$1'. Run ./k8s.sh help." ;;
         esac ;;
     validate)
         [[ $# -eq 0 ]] || fail 'validate takes no arguments.'
         need kubectl; kubectl kustomize "$KUBE_DIR/overlays/local" >/dev/null
-        printf 'Local Kustomize overlay rendered successfully; no cluster changes applied.\n' ;;
+        kubectl kustomize "$KUBE_DIR/monitoring" >/dev/null
+        printf 'Local and monitoring Kustomize manifests rendered successfully.\n' ;;
     *) fail "Unknown command '$command_name'. Run ./k8s.sh help." ;;
 esac

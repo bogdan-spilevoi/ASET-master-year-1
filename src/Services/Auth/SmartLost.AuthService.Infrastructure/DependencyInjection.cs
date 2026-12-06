@@ -101,7 +101,8 @@ public static class DependencyInjection
     {
         string connectionString = configuration.GetConnectionString("AuthDatabase")
             ?? throw new InvalidOperationException("Configure ConnectionStrings:AuthDatabase.");
-        services.AddDbContext<AuthDbContext>(options => options.UseNpgsql(connectionString));
+        services.AddDbContext<AuthDbContext>(options => options.UseNpgsql(connectionString)
+            .AddInterceptors(SmartLost.BuildingBlocks.Infrastructure.Diagnostics.DatabaseCommandMetrics.Instance));
         services.AddScoped<IOutboxEventMapper, AuthOutboxEventMapper>();
         services.AddBuildingBlocksOutbox<AuthDbContext>();
     }

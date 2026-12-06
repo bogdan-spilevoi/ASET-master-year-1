@@ -4,6 +4,10 @@ Listings owns the lost/found domain model, confirmed categories, photo metadata,
 match decisions, recoveries and the credibility ledger. Credibility is a module within
 Listings for the semester MVP.
 
+The publication monitor checks revision use after the transaction completes and
+exports verdicts to the opt-in [local monitoring stack](../../../deploy/kubernetes/monitoring/README.md).
+A stale commit records error event 2230 with the listing ID and both revisions.
+
 Public report details include the stored author ID. The web client resolves the current username and email confirmation status through Auth. The public profile reads `GET /api/listings?authorId={id}` for that author’s Open reports. The filter applies before counting and pagination.
 
 ## Report locations

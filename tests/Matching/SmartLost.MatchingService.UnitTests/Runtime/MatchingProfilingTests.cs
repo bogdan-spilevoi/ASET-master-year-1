@@ -1,4 +1,6 @@
 using System.Diagnostics;
+using System.Diagnostics.Metrics;
+using System.Net;
 using MediatR;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -91,6 +93,35 @@ public sealed class MatchingProfilingTests
         Assert.Equal(ProfilingStages.PhotoAnalysis, profile.Stages[2].Name);
         Assert.Equal(4, logger.Entries.Count(entry => entry.EventId.Id == 1303 && entry.Level == LogLevel.Warning));
         Assert.DoesNotContain(logger.Entries, entry => entry.Message.Contains("runtime offline", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task AiCapacityResponseHasItsOwnMetricOutcome()
+    {
+        string? status = null;
+        using var listener = new MeterListener();
+        listener.InstrumentPublished = (instrument, meterListener) =>
+        {
+            if (instrument.Name == "smartlost.ai.call.duration")
+            {
+                meterListener.EnableMeasurementEvents(instrument);
+            }
+        };
+        listener.SetMeasurementEventCallback<double>((_, _, tags, _) =>
+        {
+            if (Equals(tags[0].Value, "CapacityTest"))
+            {
+                status = (string)tags[1].Value!;
+            }
+        });
+        listener.Start();
+
+        (MatchingProfiler profiler, _) = CreateProfiler(new MatchingProfilingOptions());
+        var busy = new AiInferenceException("busy", new HttpRequestException("busy", null, HttpStatusCode.TooManyRequests));
+        await Assert.ThrowsAsync<AiInferenceException>(() =>
+            profiler.MeasureAiCallAsync<object>("CapacityTest", _ => throw busy, CancellationToken.None));
+
+        Assert.Equal("busy", status);
     }
 
     [Fact]

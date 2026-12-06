@@ -30,6 +30,12 @@ spec:
             - name: http
               containerPort: 8080
           env:
+            - name: Monitoring__MetricsEndpoint
+              valueFrom:
+                configMapKeyRef:
+                  name: smartlost-metrics-export
+                  key: endpoint
+                  optional: true
             - name: ASPNETCORE_ENVIRONMENT
               value: Development
             - name: ASPNETCORE_URLS

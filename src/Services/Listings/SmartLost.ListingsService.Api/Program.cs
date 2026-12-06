@@ -6,6 +6,7 @@ using Microsoft.IdentityModel.Tokens;
 using Microsoft.OpenApi;
 using SmartLost.BuildingBlocks.AspNetCore;
 using SmartLost.BuildingBlocks.AspNetCore.Authentication;
+using SmartLost.BuildingBlocks.AspNetCore.Diagnostics;
 using SmartLost.BuildingBlocks.Infrastructure.RateLimiting;
 using SmartLost.Contracts.Listings;
 using SmartLost.ListingsService.Api.Photos;
@@ -85,6 +86,7 @@ public partial class Program
         });
         builder.Services.AddAuthorization();
         builder.Services.AddBuildingBlocksApi();
+        builder.Services.AddSmartLostMetrics(builder.Configuration, "listings");
         builder.Services.AddListingsApplication();
         builder.Services.AddOptions<ListingSuggestionOptions>().BindConfiguration("ListingSuggestions")
             .Validate(options => options.MaxBatchesPerRequest is >= 1 and <= 100, "ListingSuggestions:MaxBatchesPerRequest must be between 1 and 100.")
