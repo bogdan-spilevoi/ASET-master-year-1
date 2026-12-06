@@ -26,7 +26,7 @@ public sealed partial class ListingsModelTests
         Assert.Null(decision.DecidedAt);
         Assert.Null(decision.Recovery);
         Assert.Equal(1, entry.Points);
-        Assert.Equal(5, Enum.GetValues<MatchDecisionState>().Length);
+        Assert.Equal(6, Enum.GetValues<MatchDecisionState>().Length);
 
         AssertIndependentReference(decision, "lostListing", "Listing", 1);
         AssertIndependentReference(decision, "foundListing", "Listing", 1);

@@ -6,5 +6,6 @@ namespace SmartLost.ListingsService.Application.Dtos;
 public enum MatchChoice
 {
     Accept = 1,
-    Reject = 2
+    Reject = 2,
+    Request = 3
 }

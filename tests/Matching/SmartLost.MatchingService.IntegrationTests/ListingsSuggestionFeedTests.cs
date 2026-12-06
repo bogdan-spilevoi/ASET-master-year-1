@@ -180,9 +180,11 @@ public sealed partial class ListingsSuggestionFeedTests
         var rejection = MatchDecision.CreateSuggested(source, rejected);
         rejection.Reject(source.AuthorId, _now);
         var reservation = MatchDecision.CreateSuggested(reservingLost, reserved);
-        reservation.Accept(reservingLost.AuthorId, _now);
+        reservation.Request(reservingLost.AuthorId, _now);
+        reservation.Respond(reservation.FoundListing.AuthorId, _now, true);
         var confirmation = MatchDecision.CreateSuggested(recoveredLost, recovered);
-        confirmation.Accept(recoveredLost.AuthorId, _now);
+        confirmation.Request(recoveredLost.AuthorId, _now);
+        confirmation.Respond(confirmation.FoundListing.AuthorId, _now, true);
         db.AddRange(rejection, reservation, confirmation, Recovery.Confirm(confirmation, recoveredLost.AuthorId, _now));
         edited.UpdateDetails(edited.AuthorId, edited.Revision, "New title", edited.Description, edited.Location, edited.OccurredOn, _now);
         await db.SaveChangesAsync();

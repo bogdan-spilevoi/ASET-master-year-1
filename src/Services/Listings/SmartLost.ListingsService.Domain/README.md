@@ -41,7 +41,7 @@ identity until persistence deletes them. Collections expose live read-only wrapp
   lifecycle, required values, occurrence date, unique category IDs and photo metadata.
 - `Category.Create`/`Rename` normalize case and whitespace. `Photo.Create` accepts
   JPEG/PNG metadata, from 1 byte through 10 MiB. Actual decoding/upload belongs outside Domain.
-- `MatchDecision.CreateSuggested`, `Accept`, `Reject`, `CancelAcceptance` and `Invalidate`
+- `MatchDecision.CreateSuggested`, `Request`, `Respond`, `Reject`, `CancelAcceptance` and `Invalidate`
   enforce current Lost/Found roles and reviewed revisions where applicable. Acceptance
   does not close either listing or award points. Invalidation also permits stale revisions.
 - `Recovery.Confirm` validates an accepted current pair and the Lost owner, creates one
@@ -61,10 +61,9 @@ none. [MatchDecisionChanged](Events/MatchDecisionChanged.cs) records decision tr
 local in-memory domain events; Infrastructure maps them to integration contracts. The
 application must clear them only after successful handling/persistence.
 
-`Listing.MatchingAvailability` is `Available`, `Reserved` or `Consumed`. Acceptance reserves both
+`Listing.MatchingAvailability` is `Available`, `Reserved` or `Consumed`. A new request leaves both reports available. Finder approval reserves both
 listings and fails with `listings.pair_unavailable` unless both are Available. Cancelling an
-acceptance, or invalidating an accepted decision, releases both. Recovery consumes both; Lost is
-also Closed. `Eligible` is true only for an Open, Available listing, so a reserved or consumed
+acceptance, or invalidating an accepted decision, releases both. After finder approval, the Lost owner can confirm recovery. Recovery consumes both and closes Lost. `Eligible` is true only for an Open, Available listing, so a reserved or consumed
 Found listing stays Open but unsearchable. `CaptureSearchState` throws if a category assignment
 was loaded without its category, instead of emitting incomplete keys.
 

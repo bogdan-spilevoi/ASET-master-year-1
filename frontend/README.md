@@ -8,6 +8,12 @@ Report cards load small photo previews as they approach the viewport. Opening a 
 
 Opening an owned Open Lost report automatically loads the first group of suggestions. If the photo is still processing, the visible page retries the initial search for a short time. Each result links to a Found report and includes a photo preview, title and available match score. If a preview is unavailable, the report link remains usable. **Load more** appears below the results when the API returns a continuation and appends the next group in rank order. If the cursor expires, **Reload suggestions** starts a fresh ranking. The panel checks the suggestion version on opening, every 15 seconds while the tab is visible and when you return to the tab. A new match shows **Sugestii noi disponibile** and keeps the displayed cards in order until the owner selects **Show new suggestions**. The browser remembers the acknowledged version for the signed-in owner and report. If browser storage is disabled, the panel remembers it while open.
 
+To request a match, open your Lost report and choose **Request match** on a suggestion.
+The finder opens their own Found report and uses **Approve match** or **Reject match** in
+**Match requests**. Reopen that panel or use **Refresh match requests** to check the status.
+After approval and a physical handover, the Lost owner selects **Confirm recovery**.
+Match request reads and actions use the signed-in browser session and its normal refresh flow.
+
 ## Session refresh and frontend checks
 
 Auth sets the access and refresh tokens in `HttpOnly` cookies. Angular keeps only the account and expiration metadata in memory and restores it with `POST /api/auth/refresh` at startup, including after F5. Protected requests include the browser session marker and the expected account ID. The API verifies that ID against the signed access token. When access expires, waiting requests share one refresh and can retry a protected request once. Auth rejection clears the session. A temporary outage leaves it available for retry. Browser tabs use an origin-wide Web Lock for login, registration, refresh and logout when supported. [Browser auth contract](../docs/AUTHSERVICE.md#browser-sessions)

@@ -428,6 +428,10 @@ pair rejections to each ranked batch.
 
 ## Review notes
 
+- The Listings approval flow stages both reports as reserved after finder approval.
+  The Matching feed integration fixture now creates approvals through a request and
+  finder response. Snapshot contracts, consumer routing and ranking are unchanged.
+
 - 2026-12-05: The pgvector integration test compares the upgraded volume's migration
   history with the migrations registered by EF. This changes a test assertion only.
   The database schema diagram still describes the migration call and index rebuild.

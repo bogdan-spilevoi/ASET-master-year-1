@@ -14,7 +14,7 @@ namespace SmartLost.ListingsService.IntegrationTests;
 public sealed class ReservationConcurrencyTests
 {
     [Fact]
-    public async Task ConcurrentLostOwnersCannotReserveTheSameFoundListing()
+    public async Task ConcurrentApprovalsCannotReserveTheSameFoundListing()
     {
         await using PostgreSqlContainer database = new PostgreSqlBuilder("postgres:16-alpine").Build();
         using CancellationTokenSource timeout = new(TimeSpan.FromMinutes(2));
@@ -28,7 +28,11 @@ public sealed class ReservationConcurrencyTests
         Listing firstLost = Open(ListingType.Lost, category);
         Listing secondLost = Open(ListingType.Lost, category);
         Listing found = Open(ListingType.Found, category);
-        seed.AddRange(firstLost, secondLost, found);
+        var firstRequest = MatchDecision.CreateSuggested(firstLost, found);
+        firstRequest.Request(firstLost.AuthorId, DateTime.UtcNow);
+        var secondRequest = MatchDecision.CreateSuggested(secondLost, found);
+        secondRequest.Request(secondLost.AuthorId, DateTime.UtcNow);
+        seed.AddRange(firstRequest, secondRequest);
         await seed.SaveChangesAsync(token);
 
         await using ListingsDbContext firstContext = new(options);
@@ -37,8 +41,8 @@ public sealed class ReservationConcurrencyTests
         ListingsUnitOfWork second = new(secondContext);
         await using ITransaction firstTransaction = await first.BeginTransactionAsync(token);
         await using ITransaction secondTransaction = await second.BeginTransactionAsync(token);
-        await StageAcceptance(firstContext, firstLost.Id, found.Id, token);
-        await StageAcceptance(secondContext, secondLost.Id, found.Id, token);
+        await StageAcceptance(firstContext, firstRequest.Id, found.AuthorId, token);
+        await StageAcceptance(secondContext, secondRequest.Id, found.AuthorId, token);
         await first.SaveChangesAsync(token);
         await firstTransaction.CommitAsync(token);
         int committedMessages = await seed.OutboxMessages.CountAsync(token);
@@ -46,21 +50,17 @@ public sealed class ReservationConcurrencyTests
         DomainException conflict = await Assert.ThrowsAsync<DomainException>(() => second.SaveChangesAsync(token));
         Assert.Equal(ListingErrors.RevisionConflict, conflict.Error);
         await secondTransaction.RollbackAsync(token);
-        MatchDecision decision = await seed.MatchDecisions.SingleAsync(token);
+        MatchDecision decision = await seed.MatchDecisions.AsNoTracking().SingleAsync(row => row.State == MatchDecisionState.Accepted, token);
         Assert.Equal(firstLost.Id, decision.LostListingId);
         Assert.Equal(MatchDecisionState.Accepted, decision.State);
         Assert.Equal(committedMessages, await seed.OutboxMessages.CountAsync(token));
     }
 
-    private static async Task StageAcceptance(ListingsDbContext db, Guid lostId, Guid foundId, CancellationToken token)
+    private static async Task StageAcceptance(ListingsDbContext db, Guid decisionId, Guid finderId, CancellationToken token)
     {
         ListingLifecycleStore store = new(db);
-        Listing lost = await store.GetOpenAsync(lostId, token);
-        Listing found = await store.GetOpenAsync(foundId, token);
-        Assert.False(await store.IsReservedOrRecoveredAsync(lostId, foundId, token));
-        var decision = MatchDecision.CreateSuggested(lost, found);
-        decision.Accept(lost.AuthorId, DateTime.UtcNow);
-        store.Add(decision);
+        MatchDecision decision = await store.GetFinderDecisionAsync(decisionId, finderId, token);
+        decision.Respond(finderId, DateTime.UtcNow, true);
     }
 
     private static Listing Open(ListingType type, Category category)

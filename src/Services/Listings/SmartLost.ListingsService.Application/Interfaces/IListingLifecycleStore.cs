@@ -15,6 +15,9 @@ public interface IListingLifecycleStore
     Task<MatchDecision?> FindReviewedPairAsync(Listing lost, Listing found, CancellationToken token);
     Task<bool> IsReservedOrRecoveredAsync(Guid lostId, Guid foundId, CancellationToken token);
     Task<MatchDecision> GetOwnedDecisionAsync(Guid id, Guid authorId, CancellationToken token);
+    Task<MatchDecision> GetFinderDecisionAsync(Guid id, Guid finderId, CancellationToken token);
+    Task<List<MatchDecision>> GetPendingCompetitorsAsync(Guid lostId, Guid foundId, CancellationToken token);
+    Task<List<MatchDecision>> GetDecisionsForListingAsync(Guid listingId, Guid authorId, CancellationToken token);
     void Remove(Listing draft);
     void Add(MatchDecision decision);
 }

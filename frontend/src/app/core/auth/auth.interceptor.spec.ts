@@ -8,6 +8,7 @@ import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
 import { appConfig } from '../../app.config';
 import { AuthApi } from '../../features/auth/data-access/auth-api';
 import { Profile } from '../../features/auth/profile/profile';
+import { ListingsApi } from '../../features/listings/data-access/listings-api';
 import { authGuard, signedInDestination } from './auth.guard';
 import { authInterceptor } from './auth.interceptor';
 import { Session, SessionService } from './session.service';
@@ -192,6 +193,23 @@ describe('browser cookie session', () => {
     request.flush(null);
     expect(profile.verificationHint()).toContain('Check your inbox');
     expect(profile.requestingEmail()).toBe(false);
+  });
+
+  it('authenticates match request reads and retries after refreshing the browser session', () => {
+    session.signIn(metadata(1));
+    const decisions = vi.fn();
+    TestBed.inject(ListingsApi).matchDecisions('owned-report').subscribe(decisions);
+
+    const url = '/api/listings/owned-report/match-decisions';
+    const first = http.expectOne({ method: 'GET', url });
+    expectBrowserMode(first.request, 'owner-id');
+    first.flush(null, denied);
+
+    refresh().flush(metadata(2));
+    const retry = http.expectOne({ method: 'GET', url });
+    expectBrowserMode(retry.request, 'owner-id');
+    retry.flush([]);
+    expect(decisions).toHaveBeenCalledExactlyOnceWith([]);
   });
 
   it('lets a guard and simultaneous requests share one rotation, then uses the new credentials', async () => {

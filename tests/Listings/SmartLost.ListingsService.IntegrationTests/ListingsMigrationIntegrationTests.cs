@@ -67,7 +67,8 @@ public sealed class ListingsMigrationIntegrationTests
         var decision = MatchDecision.CreateSuggested(lost, found);
         context.MatchDecisions.Add(decision);
         await context.SaveChangesAsync(timeout.Token);
-        decision.Accept(lost.AuthorId, now);
+        decision.Request(lost.AuthorId, now);
+        decision.Respond(decision.FoundListing.AuthorId, now, true);
         var recovery = Recovery.Confirm(decision, lost.AuthorId, now.AddMinutes(1));
         await context.SaveChangesAsync(timeout.Token);
         context.ChangeTracker.Clear();

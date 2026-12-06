@@ -124,7 +124,7 @@ a recovery does not delete the paired listings. Use the explicit `LostListing` a
 distinguish two references with the same target type.
 
 `MatchDecision` records both reviewed revisions and defaults to Suggested, with revision
-defaults of 1. `MatchDecisionState` contains Suggested, Accepted, Rejected, Confirmed
+defaults of 1. `MatchDecisionState` contains Suggested, Requested, Accepted, Rejected, Confirmed
 and Invalidated. `DecidedBy` and `DecidedAt` are nullable until a human decision exists;
 the runtime must require the Lost owner's ID and a UTC timestamp for acceptance or
 rejection. Automatic invalidation need not invent a human actor. Cancellation returns

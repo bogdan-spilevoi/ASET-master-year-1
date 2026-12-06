@@ -31,10 +31,11 @@ public sealed class RecordMatchDecisionCommandHandler(IListingLifecycleStore sto
         }
 
         MatchDecision? decision = await store.FindReviewedPairAsync(lost, found, cancellationToken);
-        MatchDecisionState target = request.Choice == MatchChoice.Accept ? MatchDecisionState.Accepted : MatchDecisionState.Rejected;
-        if (decision?.State == target)
+        MatchDecisionState target = request.Choice == MatchChoice.Reject ? MatchDecisionState.Rejected : MatchDecisionState.Requested;
+        if (decision is not null && (decision.ReviewState == target ||
+            (target == MatchDecisionState.Requested && decision.ReviewState == MatchDecisionState.Accepted)))
         {
-            return Result<DecisionDto>.Success(new(decision.Id, target.ToString()));
+            return Result<DecisionDto>.Success(new(decision.Id, decision.ReviewState.ToString()));
         }
         if (await store.IsReservedOrRecoveredAsync(lost.Id, found.Id, cancellationToken))
         {
@@ -45,9 +46,9 @@ public sealed class RecordMatchDecisionCommandHandler(IListingLifecycleStore sto
             decision = MatchDecision.CreateSuggested(lost, found);
             store.Add(decision);
         }
-        if (target == MatchDecisionState.Accepted)
+        if (target == MatchDecisionState.Requested)
         {
-            decision.Accept(authorId, clock.GetUtcNow().UtcDateTime);
+            decision.Request(authorId, clock.GetUtcNow().UtcDateTime);
         }
         else
         {

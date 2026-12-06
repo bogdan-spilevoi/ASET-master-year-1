@@ -1,6 +1,7 @@
 import { HttpClient } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import { AnalysisKind, DraftAnalysis } from './draft-analysis.models';
+import { ListingMatchDecision, MatchRequest } from './match-decision.models';
 import { SuggestionPage } from './suggestion.models';
 import { Category, DraftDetails, ListingDetails, ListingPage, ListingType, OwnedListing } from './listing.models';
 
@@ -36,6 +37,19 @@ export class ListingsApi {
     return this.http.get<SuggestionPage>('/api/listings/' + encodeURIComponent(id) + '/suggestions', {
       params: cursor === null ? {} : { cursor }
     });
+  }
+
+  matchDecisions(listingId: string) {
+    return this.http.get<ListingMatchDecision[]>('/api/listings/' + encodeURIComponent(listingId) + '/match-decisions');
+  }
+
+  requestMatch(listingId: string, match: MatchRequest) {
+    return this.http.post<{ decisionId: string }>('/api/listings/' + encodeURIComponent(listingId) + '/match-decisions',
+      { ...match, choice: 'Request' });
+  }
+
+  actOnMatch(decisionId: string, action: 'approve' | 'reject' | 'cancel-acceptance' | 'confirm-recovery') {
+    return this.http.post<unknown>('/api/match-decisions/' + encodeURIComponent(decisionId) + '/' + action, null);
   }
 
   suggestionUpdates(id: string) {

@@ -75,7 +75,7 @@ public sealed class ListingSnapshotIntegrationTests
                 OutboxProcessor<ListingsDbContext> processor = new(context, provider.GetRequiredService<IOutboxMessagePublisher>(),
                     Microsoft.Extensions.Options.Options.Create(new OutboxOptions()), TimeProvider.System,
                     NullLogger<OutboxProcessor<ListingsDbContext>>.Instance);
-                Assert.Equal(4, await processor.ProcessBatchAsync(token));
+                Assert.Equal(6, await processor.ProcessBatchAsync(token));
             }
 
             var factory = (ConnectionFactory)provider.GetRequiredService<IConnectionFactory>();
@@ -90,13 +90,14 @@ public sealed class ListingSnapshotIntegrationTests
                 delivered.Add(JsonSerializer.Deserialize<ListingSearchSnapshot>(envelope.Payload, JsonSerializerOptions.Web)!);
             }
 
-            Assert.Equal(4, delivered.Count);
-            ListingSearchSnapshot reservedLost = Assert.Single(delivered, item => item.ListingId == lost.Id && item.ChangeSequence == 2);
+            Assert.Equal(6, delivered.Count);
+            ListingSearchSnapshot reservedLost = Assert.Single(delivered, item => item.ListingId == lost.Id && item.ChangeSequence == 3);
             Assert.False(reservedLost.Eligible);
             Assert.Equal((lost.Photo!.Id, lost.AuthorId, ListingType.Lost), (reservedLost.CurrentPhotoId!.Value, reservedLost.OwnerId, reservedLost.Type));
             Assert.Equal(["bag"], reservedLost.CategoryKeys);
             Assert.True(Assert.Single(delivered, item => item.ListingId == found.Id && item.ChangeSequence == 1).Eligible);
-            Assert.False(Assert.Single(delivered, item => item.ListingId == found.Id && item.ChangeSequence == 2).Eligible);
+            Assert.True(Assert.Single(delivered, item => item.ListingId == found.Id && item.ChangeSequence == 2).Eligible);
+            Assert.False(Assert.Single(delivered, item => item.ListingId == found.Id && item.ChangeSequence == 3).Eligible);
         }
     }
 
@@ -206,7 +207,8 @@ public sealed class ListingSnapshotIntegrationTests
         Listing lost = await store.GetOpenAsync(lostId, token);
         Listing found = await store.GetOpenAsync(foundId, token);
         var decision = MatchDecision.CreateSuggested(lost, found);
-        decision.Accept(lost.AuthorId, DateTime.UtcNow);
+        decision.Request(lost.AuthorId, DateTime.UtcNow);
+        decision.Respond(decision.FoundListing.AuthorId, DateTime.UtcNow, true);
         store.Add(decision);
     }
 

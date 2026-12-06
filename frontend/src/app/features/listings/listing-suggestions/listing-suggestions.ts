@@ -1,13 +1,14 @@
 import { DecimalPipe } from '@angular/common';
 import { HttpErrorResponse } from '@angular/common/http';
-import { Component, computed, DOCUMENT, inject, input, OnChanges, OnDestroy, signal } from '@angular/core';
+import { Component, computed, DOCUMENT, inject, input, OnChanges, OnDestroy, output, signal, SimpleChanges } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { catchError, EMPTY, exhaustMap, filter, finalize, fromEvent, interval, map, merge, Observable, of, startWith, Subscription, switchMap, tap } from 'rxjs';
 import { SuggestionThumbnail } from './suggestion-thumbnail';
 import { SessionService } from '../../../core/auth/session.service';
 import { apiError } from '../../../shared/api-error';
 import { ListingsApi } from '../data-access/listings-api';
-import { SuggestionPage } from '../data-access/suggestion.models';
+import { MatchRequest } from '../data-access/match-decision.models';
+import { SuggestedListing, SuggestionPage } from '../data-access/suggestion.models';
 
 const updateIntervalMs = 15_000;
 const automaticSearchAttempts = 9;
@@ -20,6 +21,9 @@ const automaticSearchAttempts = 9;
 })
 export class ListingSuggestions implements OnChanges, OnDestroy {
   readonly listingId = input.required<string>();
+  readonly matchActionsDisabled = input(true);
+  readonly unavailableMatches = input<ReadonlySet<string>>(new Set());
+  readonly matchRequested = output<MatchRequest>();
   readonly page = signal<SuggestionPage | null>(null);
   readonly busy = signal(false);
   readonly error = signal('');
@@ -76,7 +80,14 @@ export class ListingSuggestions implements OnChanges, OnDestroy {
     });
   }
 
-  ngOnChanges() {
+  requestMatch(item: SuggestedListing) {
+    const lostRevision = this.page()?.sourceRevision;
+    if (lostRevision === undefined || item.listingRevision === undefined) return;
+    this.matchRequested.emit({ foundListingId: item.listingId, lostRevision, foundRevision: item.listingRevision });
+  }
+
+  ngOnChanges(changes: SimpleChanges) {
+    if (!('listingId' in changes)) return;
     this.request?.unsubscribe();
     this.updates?.unsubscribe();
     this.page.set(null);
