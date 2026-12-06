@@ -1,0 +1,28 @@
+rule_files:
+  - publication-rules.yml
+
+evaluation_interval: 10s
+
+tests:
+  - interval: 10s
+    input_series:
+      - series: 'smartlost_publication_checks_total{job="listings",instance="first",verdict="validated"}'
+        values: '0 1 2'
+      - series: 'smartlost_publication_violation_last_seen_seconds{job="listings",instance="second"}'
+        values: '_ _ 20+0x40'
+    alert_rule_test:
+      - eval_time: 10s
+        alertname: SmartLostPublicationRuleViolated
+        exp_alerts: []
+      - eval_time: 20s
+        alertname: SmartLostPublicationRuleViolated
+        exp_alerts:
+          - exp_labels:
+              job: listings
+              instance: second
+              severity: error
+            exp_annotations:
+              summary: Listings committed a publication using a stale draft revision.
+      - eval_time: 5m20s
+        alertname: SmartLostPublicationRuleViolated
+        exp_alerts: []
