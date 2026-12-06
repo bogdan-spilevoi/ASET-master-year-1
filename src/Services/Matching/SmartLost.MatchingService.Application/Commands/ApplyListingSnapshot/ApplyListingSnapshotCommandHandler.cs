@@ -5,6 +5,7 @@ using SmartLost.BuildingBlocks.Core.Results;
 using SmartLost.Contracts.Listings;
 using SmartLost.MatchingService.Application.Contracts;
 using SmartLost.MatchingService.Application.Interfaces;
+using SmartLost.MatchingService.Application.Profiling;
 using SmartLost.MatchingService.Application.Services;
 using SmartLost.MatchingService.Domain.Entities;
 using SmartLost.MatchingService.Domain.ValueObjects;
@@ -42,12 +43,19 @@ public sealed class ApplyListingSnapshotCommandHandler(ISearchListingRepository 
 
         bool applied = await listings.UpsertIfNewerAsync(projection, cancellationToken);
         DateTime now = clock.GetUtcNow().UtcDateTime;
-        await work.ScheduleAsync(snapshot.ListingId, options.EmbeddingVersion, now, cancellationToken);
+        DateTime? publicationStartedAtUtc = applied ? request.PublicationStartedAtUtc : null;
+        bool alreadyEmbedded = await work.ScheduleAsync(snapshot.ListingId, options.EmbeddingVersion, now,
+            publicationStartedAtUtc, cancellationToken);
         if (!options.UseTextFirstSuggestions)
         {
             await traits.StageCurrentAsync(snapshot.ListingId, now, cancellationToken);
         }
         await transaction.CommitAsync(cancellationToken);
+        if (alreadyEmbedded && publicationStartedAtUtc is DateTime publishedAtUtc)
+        {
+            MatchingMetrics.RecordPublicationSearchable(publishedAtUtc, clock.GetUtcNow().UtcDateTime);
+        }
+
         return Result<ListingSnapshotOutcome>.Success(applied ? ListingSnapshotOutcome.Applied : ListingSnapshotOutcome.Stale);
     }
 }

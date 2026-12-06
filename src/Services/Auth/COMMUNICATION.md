@@ -5,6 +5,15 @@ interactions, not compile-time project dependencies. Each numbered flow is indep
 Solid arrows are implemented; dashed arrows describe the required receiver contract,
 whose implementation is absent. Auth owns every database table shown here.
 
+## Local API telemetry
+
+```mermaid
+flowchart LR
+    A["Auth API"] -->|"1. Execute EF Core commands and record their durations"| DB[("Auth PostgreSQL")]
+    A -->|"2. Periodically export HTTP and database metrics when enabled"| P["Local Prometheus"]
+    G["Grafana"] -->|"3. Query Auth time series"| P
+```
+
 ## Registration and login
 
 ```mermaid

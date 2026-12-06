@@ -1,5 +1,8 @@
 # Auth service
 
+The Auth API exports HTTP and database metrics when [local monitoring](../../../deploy/kubernetes/monitoring/README.md)
+is enabled.
+
 The implemented .NET 10 authentication service provides register, login, refresh,
 logout, current-user and email confirmation endpoints, JWT issuance, persistent refresh sessions,
 hashed single-use email confirmation tokens queued atomically into the PostgreSQL outbox

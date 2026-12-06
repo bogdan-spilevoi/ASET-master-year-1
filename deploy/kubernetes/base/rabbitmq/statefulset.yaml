@@ -36,6 +36,8 @@ spec:
               containerPort: 5672
             - name: management
               containerPort: 15672
+            - name: metrics
+              containerPort: 15692
           env:
             - name: POD_NAME
               valueFrom:
@@ -92,6 +94,10 @@ spec:
             periodSeconds: 20
             timeoutSeconds: 10
           volumeMounts:
+            - name: plugins
+              mountPath: /etc/rabbitmq/enabled_plugins
+              subPath: enabled_plugins
+              readOnly: true
             - name: rabbitmq-data
               mountPath: /var/lib/rabbitmq
             - name: temporary
@@ -99,6 +105,9 @@ spec:
             - name: logs
               mountPath: /var/log/rabbitmq
       volumes:
+        - name: plugins
+          configMap:
+            name: rabbitmq-plugins
         - name: temporary
           emptyDir:
             sizeLimit: 128Mi

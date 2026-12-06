@@ -574,6 +574,8 @@ deployments validate both before starting cluster work. [Matching AI setup](depl
 ./k8s.sh ui mailpit       # Port-forward Mailpit UI to http://localhost:8025
 ./k8s.sh deploy matching  # Update Matching database schema and API
 ./k8s.sh ui matching      # Matching Swagger on localhost:5083
+./k8s.sh deploy monitoring # Provision opt-in Prometheus, Grafana, and kube-state-metrics
+./k8s.sh ui grafana       # SmartLost Monitoring at localhost:3000
 ./k8s.sh status
 ./k8s.sh stop             # Retain all database/broker PVCs; no volume deletion
 ```
@@ -582,7 +584,12 @@ Build, migration, log and UI commands are documented in the
 [runbook](deploy/kubernetes/README.md#short-local-commands). The helper uses only
 the explicit local Kind context; it is not invoked by CI or a deployment workflow.
 
-A successful `up` or `deploy` ends with a local Kind image cleanup. It removes older unused
+The [monitoring runbook](deploy/kubernetes/monitoring/README.md) covers API, database,
+Kubernetes, RabbitMQ and AI metrics, the Listings publication monitor, and the Bombardier demo.
+Run `./deploy/kubernetes/monitoring/stress-test.sh all` for the local demo or pass
+`reads`, `publication`, `violation`, or `ai` to show one test.
+
+A successful `up` or application deployment ends with a local Kind image cleanup. It removes older unused
 imports and preserves tagged images, images referenced by workloads or containers, and persistent
 volumes. [Cleanup policy and requirements](deploy/kubernetes/README.md#automatic-kind-image-cleanup)
 

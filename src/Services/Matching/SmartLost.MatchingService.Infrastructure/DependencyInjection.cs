@@ -26,7 +26,8 @@ public static class DependencyInjection
             throw new InvalidOperationException($"Configure ConnectionStrings:{MatchingDbContextFactory.ConnectionStringName}.");
         }
 
-        services.AddDbContext<MatchingDbContext>(options => options.UseNpgsql(connectionString));
+        services.AddDbContext<MatchingDbContext>(options => options.UseNpgsql(connectionString)
+            .AddInterceptors(SmartLost.BuildingBlocks.Infrastructure.Diagnostics.DatabaseCommandMetrics.Instance));
         services.AddScoped<ISearchListingRepository, SearchListingRepository>();
         services.AddScoped<IVisualSuggestionSearch, VisualSuggestionSearch>();
         services.AddScoped<ITextSuggestionSearch, TextSuggestionSearch>();

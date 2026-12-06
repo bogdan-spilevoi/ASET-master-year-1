@@ -1,3 +1,5 @@
+using System.Collections.Concurrent;
+using System.Diagnostics.Metrics;
 using System.IdentityModel.Tokens.Jwt;
 using System.Net;
 using System.Net.Http.Headers;
@@ -6,10 +8,12 @@ using System.Security.Claims;
 using System.Text;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.IdentityModel.Tokens;
 using SmartLost.Contracts.Listings;
 using SmartLost.ListingsService.Api.Contracts;
 using SmartLost.ListingsService.Application.Dtos;
+using SmartLost.ListingsService.Application.Monitoring;
 using SmartLost.ListingsService.Domain.Entities;
 using SmartLost.ListingsService.Domain.Enums;
 using SmartLost.ListingsService.Infrastructure.Persistence;
@@ -208,6 +212,23 @@ public sealed class ListingLifecycleTests
         });
         final.EnsureSuccessStatusCode();
         next = (await final.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("revision").GetInt32();
+        var verdicts = new ConcurrentQueue<string>();
+        using var listener = new MeterListener();
+        listener.InstrumentPublished = (instrument, meterListener) =>
+        {
+            if (instrument.Name == "smartlost.publication.checks")
+            {
+                meterListener.EnableMeasurementEvents(instrument);
+            }
+        };
+        listener.SetMeasurementEventCallback<long>((_, _, tags, _) => verdicts.Enqueue((string)tags[0].Value!));
+        listener.Start();
+        Assert.Equal(HttpStatusCode.Conflict, (await client.PostAsJsonAsync(path + "/publish", new
+        {
+            expectedRevision = next - 1
+        })).StatusCode);
+        Assert.Empty(await db.OutboxMessages.ToListAsync());
+        Assert.Equal("validated", Assert.Single(verdicts));
         Assert.Equal(HttpStatusCode.NoContent, (await client.PostAsJsonAsync(path + "/publish", new
         {
             expectedRevision = next
@@ -215,6 +236,46 @@ public sealed class ListingLifecycleTests
         Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync(path)).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await client.GetAsync($"/api/listings/{draft.Id}")).StatusCode);
         Assert.Single(await db.OutboxMessages.ToListAsync());
+        Assert.Equal(["validated", "validated"], verdicts);
+    }
+
+    [Fact]
+    public void StaleCommitTriggersAViolationAndRecordsTheTimestampForTheAlert()
+    {
+        var verdicts = new List<string>();
+        var violations = new List<long>();
+        using var listener = new MeterListener();
+        listener.InstrumentPublished = (instrument, meterListener) =>
+        {
+            if (instrument.Meter.Name == "SmartLost.Listings.Publication")
+            {
+                meterListener.EnableMeasurementEvents(instrument);
+            }
+        };
+        listener.SetMeasurementEventCallback<long>((instrument, value, tags, _) =>
+        {
+            if (instrument.Name == "smartlost.publication.checks")
+            {
+                verdicts.Add((string)tags[0].Value!);
+            }
+            else
+            {
+                violations.Add(value);
+            }
+        });
+        listener.Start();
+
+        TimeProvider clock = TimeProvider.System;
+        var monitor = new PublicationMonitor(NullLogger<PublicationMonitor>.Instance, clock);
+        var listingId = Guid.NewGuid();
+        monitor.Observe(listingId, 1, 2, committed: false, rejectedForRevision: false);
+        monitor.Observe(listingId, 2, 2, committed: false, rejectedForRevision: true);
+        Assert.Empty(verdicts);
+
+        long start = clock.GetUtcNow().ToUnixTimeSeconds();
+        monitor.Observe(listingId, 1, 2, committed: true, rejectedForRevision: false);
+        Assert.Equal("violation", Assert.Single(verdicts));
+        Assert.InRange(Assert.Single(violations), start, clock.GetUtcNow().ToUnixTimeSeconds());
     }
 
     [Fact]

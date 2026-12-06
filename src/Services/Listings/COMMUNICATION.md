@@ -9,7 +9,32 @@ Owner requests from Angular use the Auth access cookie and browser headers. List
 same-origin metadata and matches the expected account to the signed JWT subject before any owner
 operation runs. API clients present a bearer JWT. Private Matching photo reads use the service key.
 
+## Publication verification and metrics
 
+```mermaid
+sequenceDiagram
+    actor Owner
+    participant API as Listings API
+    participant Monitor as Publication monitor
+    participant DB as Listings PostgreSQL
+    participant Prom as Local Prometheus
+    Owner->>API: 1. Submit draft publication with expected revision
+    API->>DB: 2. Load owned draft inside publication transaction
+    DB-->>API: 3. Return current draft revision
+    alt Current revision and successful commit
+        API->>DB: 4. Commit publication and outbox snapshot atomically
+        API->>Monitor: 5. Verify submitted revision against the committed attempt
+        API-->>Owner: 6. Return 204
+    else Stale revision
+        API->>DB: 4. Roll back the attempt
+        API->>Monitor: 5. Verify that the stale attempt was rejected
+        API-->>Owner: 6. Return 409
+    end
+    Monitor->>Monitor: 7. Count a validation or log a violation if a stale commit is observed
+    API->>Prom: 8. Export HTTP, database and monitor metrics when enabled
+```
+
+Metrics export runs periodically and is outside the publication transaction.
 
 ## Public location search
 

@@ -19,14 +19,17 @@ root solution to validate consumers together with the shared libraries.
 | --- | --- | --- |
 | [Core](../src/BuildingBlocks/SmartLost.BuildingBlocks.Core/) | `Entity<TId>`, `AggregateRoot<TId>`, `IDomainEvent`, `IHasDomainEvents`, `Guard`, `Result`, `Result<T>`, `IResult`, `Error`, `ErrorKind`, `DomainException`, `PageSlice<T>`, `PagedResult<T>`, `PagedDataGuard` | .NET only |
 | [Application](../src/BuildingBlocks/SmartLost.BuildingBlocks.Application/README.md) | Validation/exception/optional transaction, authorization and profiling behaviors, isolated profiling contexts and measurements, transaction, Outbox and email (`IEmailSender`) contracts, `ICurrentUser`, `IPaginatedRequest`, `BasePaginatedValidator<T>`, registration | Core, MediatR 14.2.0, FluentValidation 12.2.0, DI/logging abstractions |
-| [AspNetCore](../src/BuildingBlocks/SmartLost.BuildingBlocks.AspNetCore/) | `ToActionResult`, `ProblemDetails`, unexpected-exception handler, `HttpCurrentUser`, API registration | Application/Core, ASP.NET Core framework |
-| [Infrastructure](../src/BuildingBlocks/SmartLost.BuildingBlocks.Infrastructure/) | EF Outbox model/configuration, writer, leased processor, optional inspection/delivery hosts, query cache and opt-in `SmtpEmailSender` | Application, EF Core Relational 10.0.12 |
+| [AspNetCore](../src/BuildingBlocks/SmartLost.BuildingBlocks.AspNetCore/) | `ToActionResult`, `ProblemDetails`, unexpected-exception handler, `HttpCurrentUser`, API registration and opt-in OTLP metrics | Application/Core, ASP.NET Core framework, OpenTelemetry |
+| [Infrastructure](../src/BuildingBlocks/SmartLost.BuildingBlocks.Infrastructure/) | EF Outbox model/configuration, writer, leased processor, optional inspection/delivery hosts, database command timings, query cache and opt-in `SmtpEmailSender` | Application, EF Core Relational 10.0.12 |
 | [Messaging.RabbitMq](../src/BuildingBlocks/SmartLost.BuildingBlocks.Messaging.RabbitMq/README.md) | Opt-in persistent mandatory publishing, confirms, durable topic topology and a manual-ack polling queue consumer | Application, RabbitMQ.Client 7.2.2, Hosting abstractions |
 
 Service Domain projects reference Core; service Application projects reference Application;
 service API projects reference AspNetCore. Service Infrastructure implements persistence contracts and may opt into shared
 Infrastructure for Outbox support. No shared library references a service, and Core/Application do not reference
 EF Core or ASP.NET Core.
+
+The [local monitoring runbook](../deploy/kubernetes/monitoring/README.md) describes the
+metrics endpoint configuration and dashboard. Each service defines its own business signals.
 
 ## Results and entity identity
 

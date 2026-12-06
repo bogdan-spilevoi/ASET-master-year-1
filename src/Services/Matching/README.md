@@ -1,5 +1,9 @@
 # Matching service
 
+Matching exports AI call duration and outcome, database command timings, and the
+time from live publication to a searchable photo when [local monitoring](../../../deploy/kubernetes/monitoring/README.md)
+is enabled. The publication timestamp survives embedding retries and worker restarts.
+
 The Matching service owns the derived search projection, cached image embeddings,
 model versions, suggestion ranking and automatic Lost–Found pairing. It can send photo bytes to the [AI inference API](../../../AIModels/SmartLost.Ai.Api/README.md) over an authenticated HTTPS tunnel.
 

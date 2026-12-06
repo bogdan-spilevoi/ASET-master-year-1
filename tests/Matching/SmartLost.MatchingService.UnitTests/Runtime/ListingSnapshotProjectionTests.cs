@@ -1,3 +1,4 @@
+using System.Diagnostics.Metrics;
 using System.Text;
 using System.Text.Json;
 using FluentValidation.Results;
@@ -18,6 +19,7 @@ using SmartLost.MatchingService.Application.Contracts;
 using SmartLost.MatchingService.Application.Interfaces;
 using SmartLost.MatchingService.Application.Services;
 using SmartLost.MatchingService.Domain.Entities;
+using SmartLost.MatchingService.Domain.ValueObjects;
 using SmartLost.MatchingService.Infrastructure;
 using SmartLost.MatchingService.Infrastructure.Projection;
 using Xunit;
@@ -110,6 +112,67 @@ public sealed class ListingSnapshotProjectionTests
     }
 
     [Fact]
+    public async Task CachedVectorRecordsPublicationTimingOnceAfterTheNewerSnapshotCommits()
+    {
+        var readings = new List<double>();
+        using var listener = new MeterListener();
+        listener.InstrumentPublished = (instrument, meterListener) =>
+        {
+            if (instrument.Name == "smartlost.publication.searchable.duration")
+            {
+                meterListener.EnableMeasurementEvents(instrument);
+            }
+        };
+        listener.SetMeasurementEventCallback<double>((_, seconds, _, _) => readings.Add(seconds));
+        listener.Start();
+
+        var listings = new FakeListings();
+        IUnitOfWork unitOfWork = Substitute.For<IUnitOfWork>();
+        ITransaction transaction = Substitute.For<ITransaction>();
+        unitOfWork.BeginTransactionAsync(Arg.Any<CancellationToken>()).Returns(transaction);
+        transaction.CommitAsync(Arg.Any<CancellationToken>()).Returns(_ =>
+        {
+            Assert.Empty(readings);
+            return Task.CompletedTask;
+        });
+        IPublishedEmbeddingWork work = Substitute.For<IPublishedEmbeddingWork>();
+        work.ScheduleAsync(Arg.Any<Guid>(), Arg.Any<EmbeddingVersion>(), Arg.Any<DateTime>(), Arg.Any<DateTime?>(),
+            Arg.Any<CancellationToken>()).Returns(true);
+        var handler = new ApplyListingSnapshotCommandHandler(listings, unitOfWork, work, Substitute.For<IPublishedTraitsWork>(),
+            new MatchingOptions(), TimeProvider.System);
+        ListingSearchSnapshot snapshot = Snapshot(sequence: 1);
+        DateTime publishedAt = DateTime.UtcNow.AddSeconds(-1);
+        var firstDelivery = new ApplyListingSnapshotCommand(snapshot, publishedAt);
+        Assert.Equal(ListingSnapshotOutcome.Applied, (await handler.Handle(firstDelivery, CancellationToken.None)).Value);
+        Assert.InRange(Assert.Single(readings), 1, 10);
+        readings.Clear();
+
+        Assert.Equal(ListingSnapshotOutcome.Stale, (await handler.Handle(firstDelivery, CancellationToken.None)).Value);
+        Assert.Empty(readings);
+        await work.Received(1).ScheduleAsync(snapshot.ListingId, Arg.Any<EmbeddingVersion>(), Arg.Any<DateTime>(),
+            publishedAt, Arg.Any<CancellationToken>());
+        await work.Received(1).ScheduleAsync(snapshot.ListingId, Arg.Any<EmbeddingVersion>(), Arg.Any<DateTime>(),
+            null, Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task OnlyLiveFirstPublicationCarriesTimingIntoMatching()
+    {
+        ISender sender = Substitute.For<ISender>();
+        var inbox = new ListingSnapshotInbox(sender, NullLogger<ListingSnapshotInbox>.Instance);
+        sender.Send(Arg.Any<ApplyListingSnapshotCommand>(), Arg.Any<CancellationToken>())
+            .Returns(Result<ListingSnapshotOutcome>.Success(ListingSnapshotOutcome.Applied));
+        ListingSearchSnapshot first = Snapshot(sequence: 1);
+        Assert.True(await inbox.HandleAsync(Envelope(first), CancellationToken.None));
+        Assert.True(await inbox.HandleAsync(Envelope(first, id: ListingSearchSnapshot.BackfillMessageId(first.ListingId, 1)),
+            CancellationToken.None));
+        await sender.Received(1).Send(Arg.Is<ApplyListingSnapshotCommand>(command => command.PublicationStartedAtUtc != null),
+            Arg.Any<CancellationToken>());
+        await sender.Received(1).Send(Arg.Is<ApplyListingSnapshotCommand>(command => command.PublicationStartedAtUtc == null),
+            Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
     public async Task InboxAcceptsOnlyVersionOneSnapshotEnvelopesAndRejectsFailedCommands()
     {
         ISender sender = Substitute.For<ISender>();
@@ -185,9 +248,9 @@ public sealed class ListingSnapshotProjectionTests
         return [.. result.Errors.Select(error => error.ErrorCode)];
     }
 
-    private static byte[] Envelope(ListingSearchSnapshot snapshot, string type = ListingSearchSnapshot.RoutingKey, int version = 1)
+    private static byte[] Envelope(ListingSearchSnapshot snapshot, string type = ListingSearchSnapshot.RoutingKey, int version = 1, Guid? id = null)
     {
-        OutboxEnvelope envelope = new(Guid.NewGuid(), type, version, JsonSerializer.Serialize(snapshot, JsonSerializerOptions.Web), DateTimeOffset.UtcNow);
+        OutboxEnvelope envelope = new(id ?? Guid.NewGuid(), type, version, JsonSerializer.Serialize(snapshot, JsonSerializerOptions.Web), DateTimeOffset.UtcNow);
         return Encoding.UTF8.GetBytes(JsonSerializer.Serialize(envelope, JsonSerializerOptions.Web));
     }
 

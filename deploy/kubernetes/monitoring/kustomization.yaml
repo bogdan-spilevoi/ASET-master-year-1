@@ -1,0 +1,23 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - namespace.yaml
+  - metrics-export.yaml
+  - prometheus.yaml
+  - kube-state-metrics.yaml
+  - grafana.yaml
+configMapGenerator:
+  - name: prometheus-config
+    namespace: monitoring
+    files:
+      - prometheus.yml
+      - publication-rules.yml
+  - name: grafana-provisioning
+    namespace: monitoring
+    files:
+      - datasource.yml
+      - dashboard-provider.yml
+  - name: smartlost-dashboard
+    namespace: monitoring
+    files:
+      - smartlost.json

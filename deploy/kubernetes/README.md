@@ -9,6 +9,9 @@ Explicit migration Jobs prepare the databases before API rollout.
 
 The [Angular web client](../../frontend/) runs in a separate Deployment behind the `smartlost-web` ClusterIP Service. Its Nginx serves the SPA and proxies browser API traffic to the Auth and Listings services on port 80.
 
+[Local monitoring](monitoring/README.md) adds a separate `monitoring` namespace with
+Prometheus, Grafana and kube-state-metrics. It includes a dashboard and publication-rule demo.
+
 ## Short local commands
 
 Use the executable [root helper](../../k8s.sh) from the repository root (Bash on macOS/Linux):
@@ -22,6 +25,9 @@ Use the executable [root helper](../../k8s.sh) from the repository root (Bash on
 ./k8s.sh deploy auth             # Rebuild/load Auth API/worker/bundle, migrate auth-db, start Mailpit and ensure the shared broker is running
 ./k8s.sh deploy listings         # Rebuild/load Listings API/worker/bundle, load, migrate, rollout
 ./k8s.sh deploy matching         # Validate AI settings and update Matching, its database schema and Redis
+./k8s.sh deploy monitoring       # Provision the optional local monitoring stack
+./k8s.sh ui grafana               # Forward Grafana to localhost:3000
+./k8s.sh ui prometheus            # Forward Prometheus to localhost:9090
 ./k8s.sh deploy mailpit          # Apply/restart Mailpit Deployment in smartlost
 ./k8s.sh deploy rabbitmq         # Rebuild/load broker image and restart its StatefulSet
 ./k8s.sh migrate auth            # Rebuild/load Auth bundle and execute auth-migrate Job (or: listings / all)
@@ -67,7 +73,7 @@ bundle before applying, refuses to replace an unfinished Job, waits for completi
 stops before application rollout on failure. Finished Jobs are replaced; their deletion
 does not remove database data.
 
-Cluster commands explicitly target `kind-smartlost-local` and namespace `smartlost`;
+Cluster commands explicitly target `kind-smartlost-local` and the `smartlost` or `monitoring` namespace;
 they never use the currently selected context implicitly. Existing Kubernetes Secrets
 are reused without overwriting them. Missing Secrets are created from the ignored local
 files; placeholders are rejected and files are never sourced as shell code. Credential
@@ -118,6 +124,7 @@ prints a warning and reports the rollout as successful.
 | [base/listings/](base/listings/) | Listings API Deployment/Service, configuration and PostgreSQL StatefulSet/headless Service. |
 | [base/listings/worker-deployment.yaml](base/listings/worker-deployment.yaml) | One Publish worker, no Service or published port; JSON/Secret shared with Listings. |
 | [base/rabbitmq/](base/rabbitmq/) | Internal headless Service and broker StatefulSet/PVC; AMQP 5672, management 15672. |
+| [monitoring/](monitoring/) | Optional local Grafana dashboard and Prometheus collection and alerts. RabbitMQ exposes its metrics on internal port 15692. |
 | [images/rabbitmq/Dockerfile](images/rabbitmq/Dockerfile) | Digest-pinned broker with patched Ubuntu apt libraries. The upstream entrypoint starts RabbitMQ directly as the `rabbitmq` user. The image omits the unused Pebble supervisor. |
 | [local/auth/.env.example](local/auth/.env.example) | Placeholder Auth DB password, connection string and 32+ char `jwt-signing-key`; never a checked-in Secret. |
 | [local/rabbitmq/.env.example](local/rabbitmq/.env.example) | Separate ignored broker credentials/cookie file. |

@@ -1,3 +1,4 @@
+using System.Net;
 using Microsoft.Extensions.Logging;
 using SmartLost.BuildingBlocks.Application.Profiling;
 
@@ -101,6 +102,12 @@ public sealed class MatchingProfiler(
         {
             return;
         }
+
+        string metricOutcome = exception is HttpRequestException { StatusCode: HttpStatusCode.TooManyRequests } ||
+            exception?.InnerException is HttpRequestException { StatusCode: HttpStatusCode.TooManyRequests }
+            ? "busy" : outcome.ToString();
+        MatchingMetrics.AiDuration.Record(elapsed.TotalSeconds,
+            new KeyValuePair<string, object?>("operation", name), new KeyValuePair<string, object?>("outcome", metricOutcome));
 
         string operation = profile?.OperationName ?? NoOperation;
         string correlationId = profile?.CorrelationId ?? NoCorrelation;

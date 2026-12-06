@@ -1,0 +1,9 @@
+groups:
+  - name: smartlost-publication
+    rules:
+      - alert: SmartLostPublicationRuleViolated
+        expr: smartlost_publication_violation_last_seen_seconds{job="listings"} > time() - 300
+        labels:
+          severity: error
+        annotations:
+          summary: Listings committed a publication using a stale draft revision.

@@ -58,6 +58,11 @@ public sealed class EmbeddingPreparationTask : AggregateRoot<Guid>
         get; private set;
     }
 
+    public DateTime? PublicationStartedAtUtc
+    {
+        get; private set;
+    }
+
     public DateTime? NextAttemptAtUtc
     {
         get; private set;

@@ -8,6 +8,7 @@ using SmartLost.AuthService.Infrastructure;
 using SmartLost.AuthService.Infrastructure.Authentication;
 using SmartLost.BuildingBlocks.AspNetCore;
 using SmartLost.BuildingBlocks.AspNetCore.Authentication;
+using SmartLost.BuildingBlocks.AspNetCore.Diagnostics;
 
 WebApplicationBuilder builder = WebApplication.CreateBuilder(args);
 
@@ -15,6 +16,7 @@ builder.Services.AddControllers();
 builder.Services.AddApiMapping();
 builder.Services.AddOpenApi();
 builder.Services.AddBuildingBlocksApi();
+builder.Services.AddSmartLostMetrics(builder.Configuration, "auth");
 
 builder.Services.AddApplication();
 builder.Services.AddInfrastructure(builder.Configuration);
