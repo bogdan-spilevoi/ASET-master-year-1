@@ -27,6 +27,7 @@ public static class DependencyInjection
             .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
         services.AddScoped<ICategoryCatalog, CategoryCatalog>();
         services.AddScoped<IListingLifecycleStore, ListingLifecycleStore>();
+        services.AddScoped<IMatchChatStore, MatchChatStore>();
         services.AddScoped<ISuggestionStore, SuggestionStore>();
         services.AddScoped<IDraftPhotoStore, DraftPhotoStore>();
         services.AddScoped<IListingsReadStore, ListingsReadStore>();

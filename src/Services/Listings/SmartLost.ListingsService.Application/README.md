@@ -46,3 +46,7 @@ backend registration, cancellation, miss coordination and the laboratory AOP exp
 RequestDraftAnalysisCommand and GetDraftAnalysisQuery require an authenticated owner and resolve the current uploaded photo revision. The command enqueues a versioned request. The query combines Matching results with local delivery status. Neither operation changes confirmed traits.
 
 Lifecycle commands use the transaction behavior and IListingLifecycleStore. GetDraftQuery returns the owner’s private fields and revision. PatchDraftCommand saves partial input, and PublishDraftCommand checks completeness. RecordMatchDecisionCommand checks both reviewed revisions before creating a request. RespondToMatchCommand lets the Finder approve or reject it. CancelAcceptanceCommand releases any reservation. ConfirmRecoveryCommand requires approval, closes competing pending requests and returns the existing recovery on replay. WithdrawListingCommand invalidates outstanding decisions.
+
+GetMatchChatQuery returns a bounded page in message ID order. SendMatchChatMessageCommand validates
+plain-text messages, uses the authenticated owner as sender and deduplicates retries using the supplied
+client message ID. Both commands and queries use the current finder-approved decision to authorize access.

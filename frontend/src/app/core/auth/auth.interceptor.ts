@@ -9,6 +9,7 @@ export const authInterceptor: HttpInterceptorFn = (request, next) => {
   const protectedRead = path === '/api/auth/me' || path === '/api/listings/mine' ||
     /^\/api\/listings\/drafts(?:\/|$)/.test(path) ||
     /^\/api\/listings\/[^/]+\/match-decisions$/.test(path) ||
+    /^\/api\/match-decisions\/[^/]+\/messages$/.test(path) ||
     /^\/api\/listings\/[^/]+\/suggestions(?:\/updates|\/[^/]+\/thumbnail)?$/.test(path);
   const protectedWrite = (request.method === 'POST' && path === '/api/auth/me/verification-email') ||
     request.method !== 'GET' && /^\/api\/(?:listings|match-decisions)(?:\/|$)/.test(path);

@@ -45,7 +45,7 @@ flowchart LR
     Browser -->|"3.4 Open draft card and GET owned draft, photo and analysis"| Web
     Browser -->|"3.5 Save partial fields with PATCH or confirm DELETE on profile"| Web
     Web -->|"3.6 Forward owner access cookie and browser headers to draft routes"| Listings
-    Browser -->|"4. Create draft with photo, edit and publish as the owner"| Web
+    Browser -->|"4. Select Lost or Found, create draft with a photo, then edit and publish as the owner"| Web
     Web -->|"4.1 Forward body, access cookie and browser headers"| Listings
     Browser -->|"4.2 After draft creation, POST traits and embedding"| Web
     Web -->|"4.3 Forward both owner requests for outbox delivery"| Listings
@@ -57,6 +57,10 @@ flowchart LR
     Web -->|"5.2 Route owner-only match reads and writes with the access cookie, browser marker and account ID"| Listings
     Browser -->|"5.3 Lost owner confirms recovery after approval and physical handover"| Web
     Web -->|"5.4 Route confirmation and return the recovery status"| Listings
+    Web -->|"5.5 While a pending or approved request is visible, check its decision status every five seconds when chat is closed"| Listings
+    Browser -->|"5.6 Finder approval opens the app-wide Handover chat. Either owner can reopen it from the approved match"| Web
+    Web -->|"5.7 While its tab is visible, the chat polls with an after ID even when minimized. Send text with a client message ID"| Listings
+    Listings -->|"5.8 Return the message page, acknowledge the send, or return 409 so the panel closes"| Web
 ```
 
 The owner-only Match requests panel uses the Listings decision API through Nginx. Matching and private photo routes remain internal. Each backend owns persistence and validation. Upstream HTTP errors reach Angular with their status, and the UI shows failures to the user. An unrecognized API route returns 404. Client-side page links resolve to the Angular entry point.
@@ -67,8 +71,12 @@ Runtime image review (2026-12-05). The Docker build updates the installed Alpine
 
 The board and report detail layout groups the existing category, location, photo and match actions. The responsive layout uses the same API routes, authentication and payloads shown above.
 
-The active filter controls send the same board query parameters as the existing filters. Loading placeholders, result motion and match status badges render from client state and make no extra requests.
+The active filter controls send the same board query parameters as the existing filters. Loading placeholders, result motion, match status badges and the report type toggle animation render from client state and make no extra requests.
 
 The match preview reuses the already authorized thumbnail and calls the existing match-request endpoint only after the owner chooses **Request match**.
 
 Opening an existing match request previews the other report through the public photo route. The modal uses the same owner-authorized decision actions.
+
+The app renders the chat outside routed pages so navigation and minimizing preserve the draft and scroll position. The minimized button shows new replies. Signing out removes the panel, and recovery or invalidation closes it from any page.
+
+On desktop and mobile, each chat bubble sizes to its message text independently of the sender and timestamp. Long text wraps and retains paragraph breaks. This layout uses the existing message payload.

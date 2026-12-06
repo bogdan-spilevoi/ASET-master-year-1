@@ -7,6 +7,9 @@ public static class ListingErrors
 {
     public static readonly Error NotFound = new("listings.not_found", "The listing was not found.", ErrorKind.NotFound);
     public static readonly Error DecisionNotFound = new("listings.decision_not_found", "The decision was not found.", ErrorKind.NotFound);
+    public static readonly Error MatchChatClosed = new("listings.match_chat_closed", "This handover chat is closed.", ErrorKind.Conflict);
+    public static readonly Error InvalidChatCursor = new("listings.invalid_chat_cursor", "Supply either a positive before or after message ID.", ErrorKind.Validation);
+    public static readonly Error InvalidChatMessage = new("listings.invalid_chat_message", "A message ID and 1 to 1000 characters are required.", ErrorKind.Validation);
     public static readonly Error PairUnavailable = new("listings.pair_unavailable", "A listing is reserved or already recovered.", ErrorKind.Conflict);
     public static readonly Error InvalidPatch = new("listings.empty_patch", "Supply at least one draft field.", ErrorKind.Validation);
     public static readonly Error InvalidChoice = new("listings.invalid_choice", "Choose Accept or Reject.", ErrorKind.Validation);

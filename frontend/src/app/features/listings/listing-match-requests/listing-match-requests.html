@@ -15,6 +15,9 @@
             <span class="request-badge" role="status" [attr.data-state]="decision.state">{{ statusLabels[decision.state] }}</span>
             <span class="request-options">View options</span>
           </button>
+          @if (decision.state === 'Accepted') {
+            <button type="button" class="open-chat" (click)="openChat(decision)">Open chat</button>
+          }
         </li>
       }
     </ul>
@@ -60,6 +63,9 @@
       } @else if (decision.state === 'Accepted' && type() === 'Lost') {
         <button class="primary" type="button" [disabled]="busy()" (click)="act(decision.decisionId, 'confirm-recovery')">Confirm recovery</button>
         <button type="button" [disabled]="busy()" (click)="act(decision.decisionId, 'cancel-acceptance')">Cancel match</button>
+      }
+      @if (decision.state === 'Accepted') {
+        <button type="button" (click)="openChat(decision)">Open chat</button>
       }
       <a class="button" [routerLink]="['/listings', decision.otherListingId]">View full report</a>
     }

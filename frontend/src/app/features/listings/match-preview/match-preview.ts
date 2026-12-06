@@ -23,6 +23,11 @@ export class MatchPreview {
   readonly dismissed = output();
   private readonly dialog = viewChild.required<ElementRef<HTMLDialogElement>>('dialog');
 
+  close() {
+    const dialog = this.dialog().nativeElement;
+    if (dialog.open) dialog.close();
+  }
+
   open() {
     const dialog = this.dialog().nativeElement;
     if (!dialog.open) dialog.showModal();

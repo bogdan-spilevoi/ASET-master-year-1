@@ -167,7 +167,7 @@ keep their original-photo scope. [Focus API and Swagger steps](SmartLost.Listing
 My listings reads the authenticated owner’s listings at `GET /api/listings/mine`.
 From their own Lost report, an owner requests a match with a suggested Found report.
 The finder approves or rejects on their Found report. Approval reserves both reports,
-and the Lost owner confirms recovery after handover. [Match approval API](SmartLost.ListingsService.Api/README.md#publish-and-recover-from-swagger)
+and the Lost owner confirms recovery after handover. An approved match opens a private handover chat for both owners. Recovery, cancellation and invalidation close the chat. [Match approval API](SmartLost.ListingsService.Api/README.md#publish-and-recover-from-swagger) · [Handover chat API](SmartLost.ListingsService.Api/README.md#handover-chat)
 
 The Lost owner suggestions feed defaults to three internal ten-candidate batches per request and returns up to
 three results. Listings accepts Found incident dates up to 30 days before the Lost incident date, inclusive, for the feed, thumbnails and dismissals. An empty page can carry a continuation. The feed GET uses a named per-owner Redis-backed policy when Redis is configured. Matching shortlists across categories using TF-IDF over saved catalog categories and traits, then reranks each batch visually. Overfetched results remain reachable through the public cursor. The API

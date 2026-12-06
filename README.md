@@ -804,6 +804,7 @@ Listings exposes public report reads, private draft management and suggestions f
 | POST | `/api/listings/{lostId}/match-decisions` | Lost owner requests a match with a Found report at the reviewed revisions. |
 | POST | `/api/match-decisions/{id}/approve` or `/reject` | Found owner responds to the request. Approval reserves both reports. |
 | POST | `/api/match-decisions/{id}/cancel-acceptance` or `/confirm-recovery` | Lost owner cancels the request or confirms recovery after approval and handover. [Swagger walkthrough](src/Services/Listings/SmartLost.ListingsService.Api/README.md#publish-and-recover-from-swagger) |
+| GET, POST | `/api/match-decisions/{id}/messages` | Read or send private handover messages while the finder-approved match is active. Only the two owners have access. |
 | GET | `/api/listings/{id}/suggestions` | Loads up to 3 ranked Found results and a resumable cursor for an owned Open Lost report. Angular loads the first results on opening the report and appends subsequent results with **Load more**. Uses the shared per-owner `listing-suggestions` policy. |
 | GET | `/api/listings/{id}/suggestions/updates` | Lost owner's version check for automatic suggestions. Returns `{ "version": "0" }` before the current projection has a stored update. Uses a separate `listing-suggestion-updates` policy. |
 | PUT | `/api/listings/{id}/suggestions/{candidateId}/dismissal` | Lost owner's idempotent “Not my item” action for the displayed photo pair |

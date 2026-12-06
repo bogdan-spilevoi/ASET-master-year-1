@@ -33,6 +33,11 @@ unit suites retain Linux/Windows/macOS and the existing Coverlet gates.
 See [Infrastructure setup](../../../src/Services/Listings/SmartLost.ListingsService.Infrastructure/README.md)
 and the [communication diagrams](../../../src/Services/Listings/COMMUNICATION.md).
 
+## Handover chat
+
+The PostgreSQL reservation suite verifies that a message waiting on the decision row fails
+when the concurrent recovery commits. It also checks an active chat can store and read a message.
+
 ## RabbitMQ delivery
 
 RabbitMqOutboxIntegrationTests adds three isolated real-broker/PostgreSQL cases: confirmed

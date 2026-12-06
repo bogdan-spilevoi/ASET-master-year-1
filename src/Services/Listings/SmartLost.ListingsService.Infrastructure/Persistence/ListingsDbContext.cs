@@ -21,6 +21,8 @@ public sealed class ListingsDbContext(DbContextOptions<ListingsDbContext> option
 
     public DbSet<MatchDecision> MatchDecisions => Set<MatchDecision>();
 
+    public DbSet<MatchChatMessage> MatchChatMessages => Set<MatchChatMessage>();
+
     public DbSet<Recovery> Recoveries => Set<Recovery>();
 
     public DbSet<CredibilityEntry> CredibilityEntries => Set<CredibilityEntry>();

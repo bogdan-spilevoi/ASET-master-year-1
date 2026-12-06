@@ -81,6 +81,30 @@ sequenceDiagram
     M->>M: 5. Update lexical postings and reuse compatible photo vectors
 ```
 
+## Handover chat
+
+```mermaid
+sequenceDiagram
+    participant Lost as Lost owner
+    participant Found as Found owner
+    participant API as Listings API
+    participant DB as Listings PostgreSQL
+    Found->>API: 1. Approve match
+    API->>DB: 2. Commit approval and pair reservation
+    Lost->>API: 3. Read updated decision while the report is visible
+    Found->>API: 4. Send message with a client ID
+    API->>DB: 5. Lock decision, verify both membership and approval, and insert once
+    Lost->>API: 6. Read authorized messages with an optional before or after ID
+    API->>DB: 7. Check decision and read bounded history
+    Lost->>API: 8. Confirm recovery after handover
+    API->>DB: 9. Commit recovery and close the decision
+    Found->>API: 10. Poll for new messages
+    API-->>Found: 11. Return 409 and close the popup
+```
+
+Either owner can send or read during the approved handover. Cancellation or invalidation also
+ends access. Only the two owners can discover the chat by decision ID.
+
 ## Draft publication and manual recovery
 
 ```mermaid

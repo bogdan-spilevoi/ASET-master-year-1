@@ -21,6 +21,9 @@ This suite has three independent responsibilities:
   `ListingsPersistenceTests` additionally checks migration/snapshot drift, unique/composite
   keys, SQL/rollback generation, design-time settings and scoped DI without connecting.
 
+The handover chat HTTP tests cover both owners, guest and stranger restrictions, pagination,
+idempotent sends and closure on recovery or cancellation.
+
 The suite requires no Docker or external database. ListingsQueryFlowTests runs the real
 API in TestServer against isolated SQLite: filters/paging, DTOs, Open-only visibility,
 400/404, development seed idempotency, Development-only Swagger and production seed suppression.

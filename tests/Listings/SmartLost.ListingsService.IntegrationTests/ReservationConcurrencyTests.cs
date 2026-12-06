@@ -56,6 +56,58 @@ public sealed class ReservationConcurrencyTests
         Assert.Equal(committedMessages, await seed.OutboxMessages.CountAsync(token));
     }
 
+    [Fact]
+    public async Task ChatSendWaitingOnARecoveryCannotWriteAfterItCommits()
+    {
+        await using PostgreSqlContainer database = new PostgreSqlBuilder("postgres:16-alpine").Build();
+        using CancellationTokenSource timeout = new(TimeSpan.FromMinutes(2));
+        CancellationToken token = timeout.Token;
+        await database.StartAsync(token);
+        DbContextOptions<ListingsDbContext> options = new DbContextOptionsBuilder<ListingsDbContext>()
+            .UseNpgsql(database.GetConnectionString()).Options;
+        await using ListingsDbContext seed = new(options);
+        await seed.Database.MigrateAsync(token);
+
+        var category = Category.Create("Wallet");
+        Listing lost = Open(ListingType.Lost, category);
+        Listing found = Open(ListingType.Found, category);
+        var decision = MatchDecision.CreateSuggested(lost, found);
+        DateTime now = DateTime.UtcNow;
+        decision.Request(lost.AuthorId, now);
+        decision.Respond(found.AuthorId, now, true);
+        seed.Add(decision);
+        await seed.SaveChangesAsync(token);
+
+        await using ListingsDbContext sendContext = new(options);
+        ListingsUnitOfWork sendWork = new(sendContext);
+        MatchChatStore chat = new(sendContext);
+        await using (ITransaction sendFirst = await sendWork.BeginTransactionAsync(token))
+        {
+            await chat.RequireOpenAsync(decision.Id, found.AuthorId, forWrite: true, token);
+            chat.Add(new MatchChatMessage(decision.Id, found.AuthorId, Guid.NewGuid(), "Meet at the library?", now));
+            await sendWork.SaveChangesAsync(token);
+            await sendFirst.CommitAsync(token);
+        }
+        Assert.Single(await chat.ReadAsync(decision.Id, lost.AuthorId, null, null, 30, token));
+
+        await using ListingsDbContext recoveryContext = new(options);
+        ListingsUnitOfWork recoveryWork = new(recoveryContext);
+        await using ITransaction recovering = await recoveryWork.BeginTransactionAsync(token);
+        MatchDecision tracked = await new ListingLifecycleStore(recoveryContext).GetOwnedDecisionAsync(decision.Id, lost.AuthorId, token);
+        Recovery.Confirm(tracked, lost.AuthorId, DateTime.UtcNow);
+        await recoveryWork.SaveChangesAsync(token);
+
+        await using ITransaction sending = await sendWork.BeginTransactionAsync(token);
+        Task check = chat.RequireOpenAsync(decision.Id, found.AuthorId, forWrite: true, token);
+        await Assert.ThrowsAsync<TimeoutException>(() => check.WaitAsync(TimeSpan.FromMilliseconds(250), token));
+        await recovering.CommitAsync(token);
+        DomainException closed = await Assert.ThrowsAsync<DomainException>(() => check);
+        Assert.Equal(ListingErrors.MatchChatClosed, closed.Error);
+        await sending.RollbackAsync(token);
+        Assert.Empty(await chat.ReadAsync(decision.Id, lost.AuthorId, null, null, 30, token));
+        Assert.Equal(1, await seed.MatchChatMessages.CountAsync(token));
+    }
+
     private static async Task StageAcceptance(ListingsDbContext db, Guid decisionId, Guid finderId, CancellationToken token)
     {
         ListingLifecycleStore store = new(db);

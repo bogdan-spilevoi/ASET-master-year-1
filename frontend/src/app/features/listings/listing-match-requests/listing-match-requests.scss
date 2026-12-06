@@ -24,6 +24,7 @@
   border-color: var(--line);
   text-align: start;
 }
+.open-chat { margin-top: 6px; min-height: 36px; }
 .request-row strong { margin-inline-end: auto; overflow-wrap: anywhere; }
 .request-options { color: var(--brand-dark); font-size: .75rem; text-decoration: underline; text-underline-offset: .2em; }
 sl-match-preview .request-status { margin: 0; overflow-wrap: anywhere; }

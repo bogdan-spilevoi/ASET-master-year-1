@@ -1,0 +1,58 @@
+<section id="handover-chat" class="chat" [hidden]="minimized()" aria-labelledby="match-chat-title"
+  tabindex="-1" (keydown.escape)="minimize()">
+  <header class="chat-header">
+    <div>
+      <h3 id="match-chat-title">Handover chat</h3>
+      <p>{{ itemTitle() }}</p>
+    </div>
+    <div class="chat-actions">
+      <button type="button" aria-label="Minimize handover chat" (click)="minimize()">−</button>
+      <button type="button" aria-label="Close handover chat" (click)="close()">×</button>
+    </div>
+  </header>
+
+  <div #thread class="chat-thread">
+    @if (hasEarlier()) {
+      <button class="earlier" type="button" (click)="loadEarlier()" [disabled]="loadingEarlier()">Load earlier messages</button>
+    }
+    @if (!loaded() && !readError()) { <p class="chat-empty" role="status">Loading messages…</p> }
+    @if (loaded() && !messages().length) {
+      <p class="chat-empty">Send a message to arrange the handover.</p>
+    }
+    <div class="chat-log" role="log" aria-label="Messages">
+      @for (message of messages(); track message.id) {
+        <div class="chat-message" [class.mine]="message.sentByMe">
+          <p>{{ message.text }}</p>
+          <div class="message-meta">
+            <span>{{ message.sentByMe ? 'You' : 'Other owner' }}</span>
+            <time [attr.datetime]="message.sentAtUtc">{{ message.sentAtUtc | date:'MMM d, h:mm a' }}</time>
+          </div>
+        </div>
+      }
+    </div>
+  </div>
+
+  <form class="chat-composer" (submit)="send($event)">
+    @if (readError()) { <p role="status">{{ readError() }}</p> }
+    @if (sendError()) { <p role="alert">{{ sendError() }}</p> }
+    <label for="handover-message">Message</label>
+    <div class="compose-controls">
+      <textarea #message id="handover-message" rows="2" [maxLength]="maxLength" placeholder="Write a message…"
+        [value]="draft()" (input)="draft.set(message.value)" (keydown)="sendFromKeyboard($event)"></textarea>
+      <button type="submit" class="primary" [disabled]="sending() || !draft().trim()">{{ sending() ? 'Sending…' : 'Send' }}</button>
+    </div>
+  </form>
+</section>
+
+@if (minimized()) {
+  <div class="chat-chip">
+    <button #restoreButton class="chat-restore" type="button" aria-controls="handover-chat" aria-expanded="false"
+      (click)="restore()">
+      <span>Handover chat</span>
+      <span class="chat-chip-title">{{ itemTitle() }}</span>
+      @if (unread() > 0) { <span class="chat-unread" role="status">{{ unread() }} new</span> }
+    </button>
+    <button class="chat-chip-close" type="button" aria-label="Close handover chat" (click)="close()">×</button>
+  </div>
+}
+

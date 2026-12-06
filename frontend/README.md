@@ -4,6 +4,8 @@ The Angular application provides the campus report board, type/category filters,
 
 The item board groups its filters above the photo cards. Report details place the photo and map beside the item information and owner actions on wider screens. The layout stacks on smaller screens. Applied filters can be removed from the board, and match cards show a badge as their status changes. Browsers with reduced motion enabled skip the decorative animations.
 
+On **Report an item**, choose **Lost** or **Found** with the **Report type** toggle before creating a draft. New reports start on **Lost**. The selected highlight slides between the options and switches instantly when reduced motion is enabled.
+
 Signed-in users open **Profile** at `/profile` to see their username and email from Auth and their paginated reports from Listings. The dropdown selects All, Draft, Open, Found, Closed or Recovered and resets pagination. Selecting a draft card opens its saved fields, traits and uploaded photo. The editor reads the existing analysis status and requests only missing operations. Open reports have an **Edit report** link. The editor loads the published details and saves them at their current revision. The trash button opens a confirmation dialog. Confirming deletes a draft and its photo permanently, or withdraws an open report from public view and keeps it in Profile under Closed. The previous `/listings/mine` page redirects here. **Sign out** revokes the browser session in Auth, expires its cookies and returns to the public board. Found filters by report type across states. Recovered selects closed reports with a confirmed recovery.
 
 Report cards load small photo previews as they approach the viewport. Opening a card displays the entire uploaded photo on the report page. Reports without an image remain readable. The byline links to `/profile/:id`, which shows the public username and paginated open reports. Profile cards show the entire thumbnail and retain a compact width on desktop. A green check badge appears beside verified authors and on their profiles. On the private profile, **Verify email** requests a confirmation link for the signed-in account. Returning to the profile tab refreshes its status. A failed author lookup leaves the report readable.
@@ -12,9 +14,10 @@ Opening an owned Open Lost report automatically loads the first group of suggest
 
 To request a match, open a suggestion from your Lost report and choose **Request match** in its preview.
 The finder opens their own Found report and selects **View options** in **Match requests**.
-The preview shows the other report’s photo and the **Approve match** and **Reject match** actions. Reopen that panel or use **Refresh match requests** to check the status.
-After approval and a physical handover, the Lost owner selects **Confirm recovery**.
-Match request reads and actions use the signed-in browser session and its normal refresh flow.
+The preview shows the other report’s photo and the **Approve match** and **Reject match** actions. Approving opens the finder’s **Handover chat**. The Lost owner’s visible report checks pending requests every five seconds and shows **Open chat** when the finder approves. Both owners can reopen the popup from **Match requests**.
+The chat stays in the bottom-right corner as you use the rest of the app. Minimize it to keep your draft and see a count of new replies, or select the minimized chat to restore it. Short messages use compact bubbles. Longer messages wrap and preserve paragraph breaks. **Enter** sends a message and **Shift+Enter** adds a line. **Load earlier messages** reveals older messages.
+
+The chat checks for new messages every three seconds while its browser tab is visible, including when minimized. After the handover, the Lost owner selects **Confirm recovery** in the approved match preview. Recovery, cancellation and another invalidation close the chat. Signing out clears the panel. Match requests and chat use the signed-in browser session and its normal refresh flow.
 
 ## Session refresh and frontend checks
 
