@@ -246,6 +246,41 @@ namespace SmartLost.ListingsService.Infrastructure.Persistence.Migrations
                     b.ToTable("ListingCategories", (string)null);
                 });
 
+            modelBuilder.Entity("SmartLost.ListingsService.Domain.Entities.MatchChatMessage", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
+
+                    b.Property<Guid>("ClientMessageId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("DecisionId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("SenderId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime>("SentAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Text")
+                        .IsRequired()
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("DecisionId", "Id");
+
+                    b.HasIndex("DecisionId", "SenderId", "ClientMessageId")
+                        .IsUnique();
+
+                    b.ToTable("MatchChatMessages", (string)null);
+                });
+
             modelBuilder.Entity("SmartLost.ListingsService.Domain.Entities.MatchDecision", b =>
                 {
                     b.Property<Guid>("Id")
@@ -407,6 +442,15 @@ namespace SmartLost.ListingsService.Infrastructure.Persistence.Migrations
                     b.Navigation("Category");
 
                     b.Navigation("Listing");
+                });
+
+            modelBuilder.Entity("SmartLost.ListingsService.Domain.Entities.MatchChatMessage", b =>
+                {
+                    b.HasOne("SmartLost.ListingsService.Domain.Entities.MatchDecision", null)
+                        .WithMany()
+                        .HasForeignKey("DecisionId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("SmartLost.ListingsService.Domain.Entities.MatchDecision", b =>

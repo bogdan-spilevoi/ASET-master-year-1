@@ -7,3 +7,53 @@
   border-radius: 8px;
 }
 .fields { display: grid; gap: 1rem; min-width: 0; margin: 0; padding: 0; border: 0; }
+.report-type { min-width: 0; margin: 0; padding: 0; border: 0; }
+.report-type legend { padding: 0; margin-bottom: 6px; }
+.report-type-options {
+  --segment-gap: 4px;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--segment-gap);
+  padding: 3px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: var(--surface-muted);
+}
+.report-type-options::before {
+  content: '';
+  grid-area: 1 / 1;
+  background: var(--brand);
+  border-radius: 6px;
+  pointer-events: none;
+}
+.report-type-options:has(input[value='Found']:checked)::before { translate: calc(100% + var(--segment-gap)); }
+.report-type-options label { position: relative; grid-row: 1; }
+.report-type-options label:first-of-type { grid-column: 1; }
+.report-type-options label:last-of-type { grid-column: 2; }
+.report-type-options input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  border: 0;
+  clip-path: inset(50%);
+}
+.report-type-options span {
+  display: grid;
+  place-items: center;
+  min-height: 36px;
+  border-radius: 6px;
+  color: var(--brand-dark);
+  cursor: pointer;
+  font-weight: 650;
+}
+.report-type-options label:hover input:not(:checked, :disabled) + span { background: var(--surface); }
+.report-type-options input:checked + span { color: #fff; }
+.report-type-options input:focus-visible + span { outline: 2px solid var(--brand-dark); outline-offset: 1px; }
+.report-type:disabled .report-type-options { opacity: .58; }
+.report-type:disabled .report-type-options span { cursor: default; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .report-type-options::before { transition: translate var(--motion-time) var(--ease-out); }
+  .report-type-options span { transition: color var(--motion-time) var(--ease-out); }
+}

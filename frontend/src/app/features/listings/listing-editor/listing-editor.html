@@ -6,9 +6,19 @@
     @else { <button type="button" (click)="loadDraft(existingId)">Retry loading draft</button> }
   } @else if (!draft()) {
     <form (ngSubmit)="create()">
-      <label>Report type
-        <select name="type" [(ngModel)]="type" [disabled]="busy()"><option>Lost</option><option>Found</option></select>
-      </label>
+      <fieldset class="report-type" [disabled]="busy()">
+        <legend>Report type</legend>
+        <div class="report-type-options">
+          <label>
+            <input type="radio" name="type" value="Lost" [(ngModel)]="type">
+            <span>Lost</span>
+          </label>
+          <label>
+            <input type="radio" name="type" value="Found" [(ngModel)]="type">
+            <span>Found</span>
+          </label>
+        </div>
+      </fieldset>
       <label>Item photo<input type="file" accept="image/png,image/jpeg" [disabled]="busy()" (change)="pickPhoto($event)"></label>
       <small>JPEG or PNG, up to 10 MiB and 16 megapixels.</small>
       <button class="primary" [disabled]="busy() || !photo">Create draft</button>

@@ -67,6 +67,9 @@ acceptance, or invalidating an accepted decision, releases both. After finder ap
 Found listing stays Open but unsearchable. `CaptureSearchState` throws if a category assignment
 was loaded without its category, instead of emitting incomplete keys.
 
+`MatchChatMessage` stores a sender’s plain-text message against a decision. A chat’s availability follows
+the match decision state and finder approval. It has no separate lifecycle aggregate.
+
 ## Persistence and remaining application work
 
 The [EF compatibility tests](../../../../tests/Listings/SmartLost.ListingsService.UnitTests/EfCompatibility/)

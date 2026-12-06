@@ -48,6 +48,20 @@ Each POST returns 202 with a Location pointing to the GET. Poll GET until the re
 
 Kind enables the pipeline and sets broker credentials, routing and internal service URLs. Start the AI laptop and HTTPS tunnel, then deploy Matching and Listings. Default standalone and Compose settings disable the enqueue endpoints (503). Enabling them requires a running Listings Outbox publisher bound to `smartlost.matching.draft-analysis`, Matching with `DraftAnalysis:WorkerEnabled=true` and the private photo service credential.
 
+## Handover chat
+
+After the Found owner approves a match, either participant can use
+`GET /api/match-decisions/{decisionId}/messages` for the latest 30 messages in chronological order.
+Use `before` with the first message ID for older pages or `after` with the last ID for newer messages.
+Keep the string IDs intact. The response includes `items` and `hasEarlier`.
+
+Send a plain-text message with `POST /api/match-decisions/{decisionId}/messages` and a JSON body containing
+`clientMessageId` (a client-generated UUID) and `text` (1–1,000 characters). A successful send returns 204.
+Use the same client message ID to retry an uncertain send. Both endpoints accept the owner’s JWT or
+authenticated browser session. They return 404 for nonparticipants and 409 while approval is pending
+or after recovery, cancellation or invalidation. Closed chat messages remain stored in Listings and are
+inaccessible through these endpoints.
+
 ## Publish and recover from Swagger
 
 1. Use the owner's bearer token. Read `GET /api/listings/drafts/{id}` for private content, photo metadata and the current revision.

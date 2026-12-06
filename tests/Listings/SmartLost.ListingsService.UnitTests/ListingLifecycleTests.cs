@@ -441,6 +441,115 @@ public sealed class ListingLifecycleTests
         Assert.Equal(other.Id, Assert.Single(await Items("", 1)).GetProperty("id").GetGuid());
     }
 
+    [Theory]
+    [InlineData("confirm-recovery", HttpStatusCode.OK)]
+    [InlineData("cancel-acceptance", HttpStatusCode.NoContent)]
+    public async Task HandoverChatIsPrivateAndClosesWithTheDecision(string closeAction, HttpStatusCode closeStatus)
+    {
+        using ListingsApiFactory factory = new(seed: false);
+        using HttpClient client = factory.CreateClient();
+        using ListingsDbContext db = factory.CreateDbContext();
+        var category = Category.Create("Backpack");
+        Listing lost = Open(ListingType.Lost, category);
+        Listing found = Open(ListingType.Found, category);
+        var decision = MatchDecision.CreateSuggested(lost, found);
+        decision.Request(lost.AuthorId, DateTime.UtcNow);
+        db.Add(decision);
+        await db.SaveChangesAsync();
+
+        string matchUrl = $"/api/match-decisions/{decision.Id}";
+        string messages = matchUrl + "/messages";
+        var messageId = Guid.NewGuid();
+        Task<HttpResponseMessage> Send(Guid id, string text) => client.PostAsJsonAsync(messages, new
+        {
+            clientMessageId = id,
+            text
+        });
+
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync(messages)).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await Send(messageId, "Hello")).StatusCode);
+        SignIn(client, factory, lost.AuthorId);
+        Assert.Equal(HttpStatusCode.Conflict, (await client.GetAsync(messages)).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await Send(messageId, "Hello")).StatusCode);
+        SignIn(client, factory, found.AuthorId);
+        Assert.Equal(HttpStatusCode.OK, (await client.PostAsync(matchUrl + "/approve", null)).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await Send(messageId, " ")).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await Send(messageId, new string('a', 1001))).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await Send(Guid.Empty, "Hello")).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.GetAsync(messages + "?before=1&after=1")).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.GetAsync(messages + "?after=0")).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await Send(messageId, " Meet at the library? ")).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await Send(messageId, " Meet at the library? ")).StatusCode);
+
+        using HttpResponseMessage response = await client.GetAsync(messages);
+        Assert.True(response.Headers.CacheControl?.NoStore);
+        MatchChatMessageDto sent = Assert.Single((await response.Content.ReadFromJsonAsync<MatchChatPageDto>())!.Items);
+        Assert.True(sent.SentByMe);
+        Assert.Equal("Meet at the library?", sent.Text);
+        Assert.Equal(DateTimeKind.Utc, sent.SentAtUtc.Kind);
+
+        SignIn(client, factory, Guid.NewGuid());
+        Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync(messages)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await Send(Guid.NewGuid(), "Can anyone read this?")).StatusCode);
+
+        SignIn(client, factory, lost.AuthorId);
+        MatchChatMessageDto received = Assert.Single((await client.GetFromJsonAsync<MatchChatPageDto>(messages))!.Items);
+        Assert.Equal(sent.Id, received.Id);
+        Assert.False(received.SentByMe);
+        Assert.Equal(HttpStatusCode.NoContent, (await Send(messageId, "Yes, at 2 pm.")).StatusCode);
+        MatchChatMessageDto reply = Assert.Single((await client.GetFromJsonAsync<MatchChatPageDto>(messages + "?after=" + sent.Id))!.Items);
+        Assert.True(reply.SentByMe);
+        Assert.Equal("Yes, at 2 pm.", reply.Text);
+
+        Assert.Equal(closeStatus, (await client.PostAsync(matchUrl + "/" + closeAction, null)).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await client.GetAsync(messages)).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await Send(Guid.NewGuid(), "Goodbye")).StatusCode);
+        SignIn(client, factory, found.AuthorId);
+        Assert.Equal(HttpStatusCode.Conflict, (await client.GetAsync(messages + "?after=" + reply.Id)).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await Send(Guid.NewGuid(), "Goodbye")).StatusCode);
+        Assert.Equal(2, await db.MatchChatMessages.CountAsync());
+    }
+
+    [Fact]
+    public async Task HandoverChatPaginatesInChronologicalOrder()
+    {
+        using ListingsApiFactory factory = new(seed: false);
+        using HttpClient client = factory.CreateClient();
+        using ListingsDbContext db = factory.CreateDbContext();
+        var category = Category.Create("Bag");
+        Listing lost = Open(ListingType.Lost, category);
+        Listing found = Open(ListingType.Found, category);
+        var decision = MatchDecision.CreateSuggested(lost, found);
+        DateTime now = DateTime.UtcNow;
+        decision.Request(lost.AuthorId, now);
+        decision.Respond(found.AuthorId, now, true);
+        db.Add(decision);
+        await db.SaveChangesAsync();
+        for (int i = 1; i <= 32; i++)
+        {
+            db.MatchChatMessages.Add(new MatchChatMessage(decision.Id, lost.AuthorId, Guid.NewGuid(), $"Message {i}", now));
+            await db.SaveChangesAsync();
+        }
+
+        SignIn(client, factory, found.AuthorId);
+        string url = $"/api/match-decisions/{decision.Id}/messages";
+        MatchChatPageDto latest = (await client.GetFromJsonAsync<MatchChatPageDto>(url))!;
+        Assert.True(latest.HasEarlier);
+        Assert.Equal(30, latest.Items.Count);
+        Assert.Equal("Message 3", latest.Items[0].Text);
+        Assert.Equal("Message 32", latest.Items[^1].Text);
+
+        MatchChatPageDto earlier = (await client.GetFromJsonAsync<MatchChatPageDto>(url + "?before=" + latest.Items[0].Id))!;
+        Assert.False(earlier.HasEarlier);
+        Assert.Equal(["Message 1", "Message 2"], earlier.Items.Select(message => message.Text));
+
+        MatchChatPageDto forward = (await client.GetFromJsonAsync<MatchChatPageDto>(url + "?after=" + earlier.Items[0].Id))!;
+        Assert.Equal(30, forward.Items.Count);
+        Assert.Equal(earlier.Items[1], forward.Items[0]);
+        Assert.Equal(latest.Items[^2], forward.Items[^1]);
+        Assert.Equal(latest.Items[^1], Assert.Single((await client.GetFromJsonAsync<MatchChatPageDto>(url + "?after=" + forward.Items[^1].Id))!.Items));
+    }
+
     private static Listing Open(ListingType type, Category category, Guid? authorId = null)
     {
         Guid owner = authorId ?? Guid.NewGuid();

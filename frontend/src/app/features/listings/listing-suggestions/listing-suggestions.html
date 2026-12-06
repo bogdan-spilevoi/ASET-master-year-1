@@ -1,6 +1,6 @@
 <h2>Suggestions</h2>
 @if (hasNewSuggestions()) {
-  <p role="status" lang="ro">Sugestii noi disponibile</p>
+  <p class="motion-in" role="status" lang="ro">Sugestii noi disponibile</p>
   @if (!staleCursor()) {
     <button type="button" [disabled]="busy()" (click)="search()">Show new suggestions</button>
   }
@@ -11,17 +11,15 @@
   @if (result.items.length) {
     <ul aria-label="Suggested reports">
       @for (item of result.items; track item.listingId) {
-        <li>
-          <a class="suggestion-card" [routerLink]="['/listings', item.listingId]">
-            <sl-suggestion-thumbnail [url]="item.thumbnailUrl" />
-            <div class="summary">
+        <li class="motion-in">
+          <button type="button" class="suggestion-card" aria-haspopup="dialog" (click)="openPreview(item, thumbnail)">
+            <sl-suggestion-thumbnail #thumbnail [url]="item.thumbnailUrl" />
+            <span class="summary">
               <strong>{{ item.title }}</strong>
               @if (item.matchScore != null) { <small>Match score {{ item.matchScore | number:'1.2-2' }}</small> }
-            </div>
-          </a>
-          @if (!unavailableMatches().has(item.listingId) && result.sourceRevision !== undefined && item.listingRevision !== undefined) {
-            <button type="button" [disabled]="matchActionsDisabled()" (click)="requestMatch(item)">Request match</button>
-          }
+            </span>
+            <span class="preview-label">View options</span>
+          </button>
         </li>
       }
     </ul>
@@ -44,3 +42,38 @@
 } @else if (canRetry() && !hasNewSuggestions()) {
   <button type="button" [disabled]="busy()" (click)="search()">Try again</button>
 }
+
+
+<sl-match-preview titleId="match-preview-title" [title]="preview()?.item?.title ?? ''" (dismissed)="preview.set(null)">
+  <ng-container ngProjectAs="[preview-photo]">
+    @if (preview(); as selected) {
+      @if (selected.thumbnail.failed()) {
+        <p>Photo unavailable</p>
+      } @else if (selected.thumbnail.src(); as photoUrl) {
+        <img class="preview-photo" [src]="photoUrl" [alt]="selected.item.title">
+      } @else {
+        <p role="status">Loading photo…</p>
+      }
+    }
+  </ng-container>
+  @if (preview(); as selected) {
+    @if (selected.item.matchScore != null) {
+      <p class="preview-score">Match score <strong>{{ selected.item.matchScore | number:'1.2-2' }}</strong></p>
+    }
+    @if (requestAttempted() && matchActionError(); as failure) {
+      <p role="alert">{{ failure }}</p>
+    } @else if (requestAttempted() && unavailableMatches().has(selected.item.listingId)) {
+      <p class="preview-feedback" role="status">Match requested. Waiting for the finder to respond.</p>
+    }
+  }
+  <ng-container ngProjectAs="[preview-actions]">
+    @if (preview(); as selected) {
+      @if (canRequestPreview()) {
+        <button type="button" class="primary" [disabled]="matchActionsDisabled()" (click)="requestMatch()">
+          {{ requestAttempted() && matchActionsDisabled() ? 'Sending request…' : 'Request match' }}
+        </button>
+      }
+      <a class="button" [routerLink]="['/listings', selected.item.listingId]">View full report</a>
+    }
+  </ng-container>
+</sl-match-preview>

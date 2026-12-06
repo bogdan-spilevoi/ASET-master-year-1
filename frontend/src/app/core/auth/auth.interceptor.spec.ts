@@ -212,6 +212,22 @@ describe('browser cookie session', () => {
     expect(decisions).toHaveBeenCalledExactlyOnceWith([]);
   });
 
+  it('authenticates chat polling and sending as the current browser owner', () => {
+    session.signIn(metadata(1));
+    const api = TestBed.inject(ListingsApi);
+    const url = '/api/match-decisions/approved/messages';
+    api.matchMessages('approved', { after: '15' }).subscribe();
+    const read = http.expectOne({ method: 'GET', url: url + '?after=15' });
+    expectBrowserMode(read.request, 'owner-id');
+    read.flush({ items: [], hasEarlier: false });
+
+    api.sendMatchMessage('approved', 'client-id', 'Hello').subscribe();
+    const send = http.expectOne({ method: 'POST', url });
+    expectBrowserMode(send.request, 'owner-id');
+    expect(send.request.body).toEqual({ clientMessageId: 'client-id', text: 'Hello' });
+    send.flush(null, { status: 204, statusText: 'No Content' });
+  });
+
   it('lets a guard and simultaneous requests share one rotation, then uses the new credentials', async () => {
     session.signIn(metadata(1, true));
     const navigation = guard(router);

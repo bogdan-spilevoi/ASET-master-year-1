@@ -1,6 +1,7 @@
 import { HttpClient } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import { AnalysisKind, DraftAnalysis } from './draft-analysis.models';
+import { MatchChatPage } from './match-chat.models';
 import { ListingMatchDecision, MatchRequest } from './match-decision.models';
 import { SuggestionPage } from './suggestion.models';
 import { Category, DraftDetails, ListingDetails, ListingPage, ListingType, OwnedListing } from './listing.models';
@@ -40,7 +41,7 @@ export class ListingsApi {
   }
 
   matchDecisions(listingId: string) {
-    return this.http.get<ListingMatchDecision[]>('/api/listings/' + encodeURIComponent(listingId) + '/match-decisions');
+    return this.http.get<ListingMatchDecision[]>('/api/listings/' + encodeURIComponent(listingId) + '/match-decisions', { timeout: 8000 });
   }
 
   requestMatch(listingId: string, match: MatchRequest) {
@@ -50,6 +51,18 @@ export class ListingsApi {
 
   actOnMatch(decisionId: string, action: 'approve' | 'reject' | 'cancel-acceptance' | 'confirm-recovery') {
     return this.http.post<unknown>('/api/match-decisions/' + encodeURIComponent(decisionId) + '/' + action, null);
+  }
+
+  matchMessages(decisionId: string, params: { before?: string; after?: string } = {}) {
+    return this.http.get<MatchChatPage>(this.matchMessagesUrl(decisionId), { params, timeout: 8000 });
+  }
+
+  sendMatchMessage(decisionId: string, clientMessageId: string, text: string) {
+    return this.http.post<void>(this.matchMessagesUrl(decisionId), { clientMessageId, text }, { timeout: 8000 });
+  }
+
+  private matchMessagesUrl(decisionId: string) {
+    return '/api/match-decisions/' + encodeURIComponent(decisionId) + '/messages';
   }
 
   suggestionUpdates(id: string) {

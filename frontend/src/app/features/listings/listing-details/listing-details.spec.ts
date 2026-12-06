@@ -84,10 +84,23 @@ it('opens suggestions for the Lost owner and appends successive pages before off
   expect(imageRequest.request.responseType).toBe('blob');
   imageRequest.flush(new Blob(['preview'], { type: 'image/png' }));
   fixture.detectChanges();
-  expect(element.querySelector('a[href="/listings/found"] img')?.getAttribute('src')).toBe('blob:test-preview');
+  expect(element.querySelector('.suggestion-card img')?.getAttribute('src')).toBe('blob:test-preview');
   expect(titles()).toEqual(['Found headphones']);
   expect(element.querySelector('ul[aria-label="Suggested reports"]')!.compareDocumentPosition(button('Load more')!) &
     Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+  expect(button('Request match')).toBeUndefined();
+  const preview = element.querySelector<HTMLDialogElement>('sl-listing-suggestions .match-preview')!;
+  // jsdom does not implement native modal methods. Browser checks cover focus and dismissal.
+  preview.showModal = () => { preview.open = true; };
+  preview.close = () => { preview.open = false; preview.dispatchEvent(new Event('close')); };
+  element.querySelector<HTMLButtonElement>('.suggestion-card')!.click();
+  fixture.detectChanges();
+  expect(preview.open).toBe(true);
+  expect(preview.getAttribute('aria-labelledby')).toBe('match-preview-title');
+  expect(preview.querySelector('img')?.getAttribute('src')).toBe('blob:test-preview');
+  expect(preview.querySelector('a[href="/listings/found"]')?.textContent).toContain('View full report');
+  http.expectNone(thumbnail);
 
   button('Request match')!.click();
   const matchRequest = http.expectOne('/api/listings/lost/match-decisions');
@@ -100,6 +113,10 @@ it('opens suggestions for the Lost owner and appends successive pages before off
   fixture.detectChanges();
   expect(button('Request match')).toBeUndefined();
   expect(button('Confirm recovery')).toBeUndefined();
+  expect(preview.textContent).toContain('Match requested.');
+  preview.querySelector<HTMLButtonElement>('[aria-label="Close match preview"]')!.click();
+  fixture.detectChanges();
+  expect(preview.open).toBe(false);
 
   button('Load more')!.click();
   fixture.detectChanges();
@@ -114,7 +131,7 @@ it('opens suggestions for the Lost owner and appends successive pages before off
   http.expectOne(unavailable).flush(null, { status: 404, statusText: 'Not Found' });
   fixture.detectChanges();
   http.expectNone(thumbnail);
-  expect(element.querySelector('a[href="/listings/other-found"]')?.textContent).toContain('Preview unavailable');
+  expect(element.querySelectorAll('.suggestion-card')[1]?.textContent).toContain('Preview unavailable');
   expect(titles()).toEqual(['Found headphones', 'Headset']);
 
   button('Load more')!.click();
