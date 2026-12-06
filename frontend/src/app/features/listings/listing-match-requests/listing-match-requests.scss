@@ -1,0 +1,48 @@
+:host {
+  display: block;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
+  box-shadow: var(--shadow-card);
+  padding: clamp(18px, 2.5vw, 28px);
+}
+
+.requests-heading { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.requests-heading { justify-content: space-between; gap: 8px 14px; }
+.requests-heading h2 { margin: 0; font-size: 1.35rem; }
+.refresh { min-height: 36px; padding: 5px 9px; font-size: .79rem; }
+.request-status { color: var(--muted); margin: 12px 0 0; }
+.requests-list { display: grid; gap: 10px; list-style: none; margin: 16px 0 0; padding: 0; }
+.request-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 5px 12px;
+  width: 100%;
+  padding: 12px;
+  border-color: var(--line);
+  text-align: start;
+}
+.request-row strong { margin-inline-end: auto; overflow-wrap: anywhere; }
+.request-options { color: var(--brand-dark); font-size: .75rem; text-decoration: underline; text-underline-offset: .2em; }
+sl-match-preview .request-status { margin: 0; overflow-wrap: anywhere; }
+sl-match-preview sl-listing-photo { width: 100%; min-width: 0; --listing-photo-margin: 0; --listing-photo-height: var(--match-photo-height); }
+
+.request-badge {
+  display: inline-block;
+  align-self: flex-start;
+  border-radius: 999px;
+  padding: 3px 8px;
+  background: var(--surface-muted);
+  color: var(--muted);
+  font-size: .73rem;
+  font-weight: 720;
+}
+.request-badge[data-state='Requested'] { background: #faecd8; color: #70491e; }
+.request-badge[data-state='Accepted'], .request-badge[data-state='Confirmed'] { background: #dcebd6; color: #20543c; }
+.request-badge[data-state='Rejected'] { background: #f7e5df; color: #802f28; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .request-badge { transition: background-color var(--motion-time), color var(--motion-time); }
+}
