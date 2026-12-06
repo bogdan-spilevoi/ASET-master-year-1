@@ -1,38 +1,67 @@
-<section aria-label="Match requests">
-  <h2>Match requests</h2>
-  @if (error()) { <p role="alert">{{ error() }}</p> }
+<section aria-label="Match requests" [attr.aria-busy]="busy()">
+  <div class="requests-heading">
+    <h2>Match requests</h2>
+    <button class="refresh" type="button" [disabled]="busy()" (click)="refresh()">Refresh match requests</button>
+  </div>
+  @if (error() && !selectedDecisionId()) { <p role="alert">{{ error() }}</p> }
   @if (!loaded() && busy()) { <p role="status">Loading match requests…</p> }
-  @if (loaded() && !decisions().length) { <p>No match requests yet.</p> }
+  @if (loaded() && !decisions().length) { <p class="request-status">No match requests yet.</p> }
   @if (decisions().length) {
-    <ul>
+    <ul class="requests-list">
       @for (decision of decisions(); track decision.decisionId) {
-        <li>
-          <a [routerLink]="['/listings', decision.otherListingId]">{{ decision.otherTitle }}</a>
-          @switch (decision.state) {
-            @case ('Requested') {
-              @if (type() === 'Found') {
-                <p>Someone requested a match for this item.</p>
-                <button type="button" [disabled]="busy()" (click)="act(decision.decisionId, 'approve')">Approve match</button>
-                <button type="button" [disabled]="busy()" (click)="act(decision.decisionId, 'reject')">Reject match</button>
-              } @else {
-                <p>Waiting for the finder to respond.</p>
-                <button type="button" [disabled]="busy()" (click)="act(decision.decisionId, 'cancel-acceptance')">Cancel request</button>
-              }
-            }
-            @case ('Accepted') {
-              <p>Match approved. Confirm recovery after the item has been handed over.</p>
-              @if (type() === 'Lost') {
-                <button type="button" [disabled]="busy()" (click)="act(decision.decisionId, 'confirm-recovery')">Confirm recovery</button>
-                <button type="button" [disabled]="busy()" (click)="act(decision.decisionId, 'cancel-acceptance')">Cancel match</button>
-              }
-            }
-            @case ('Rejected') { <p>Match rejected.</p> }
-            @case ('Confirmed') { <p>Recovery confirmed.</p> }
-            @case ('Invalidated') { <p>Request closed.</p> }
-          }
+        <li class="motion-in">
+          <button type="button" class="request-row" aria-haspopup="dialog" (click)="openPreview(decision.decisionId)">
+            <strong>{{ decision.otherTitle }}</strong>
+            <span class="request-badge" role="status" [attr.data-state]="decision.state">{{ statusLabels[decision.state] }}</span>
+            <span class="request-options">View options</span>
+          </button>
         </li>
       }
     </ul>
   }
-  <button type="button" [disabled]="busy()" (click)="refresh()">Refresh match requests</button>
 </section>
+
+
+<sl-match-preview titleId="request-preview-title" [title]="selectedDecision()?.otherTitle ?? 'Match request'"
+  (dismissed)="selectedDecisionId.set(null)">
+  <ng-container ngProjectAs="[preview-photo]">
+    @if (selectedDecision(); as decision) {
+      <sl-listing-photo [listingId]="decision.otherListingId" [title]="decision.otherTitle" />
+    }
+  </ng-container>
+  @if (selectedDecision(); as decision) {
+    <p class="request-status">
+      <span class="request-badge" role="status" [attr.data-state]="decision.state">{{ statusLabels[decision.state] }}</span>
+    </p>
+    @switch (decision.state) {
+      @case ('Requested') {
+        <p class="request-status">{{ type() === 'Found' ? 'Someone requested a match for this item.' : 'Waiting for the finder to respond.' }}</p>
+      }
+      @case ('Accepted') {
+        <p class="request-status">{{ type() === 'Lost' ? 'Match approved. Confirm recovery after the item has been handed over.' : 'Match approved.' }}</p>
+      }
+      @case ('Rejected') { <p class="request-status">Match rejected.</p> }
+      @case ('Confirmed') { <p class="request-status">Recovery confirmed.</p> }
+      @case ('Invalidated') { <p class="request-status">Request closed.</p> }
+    }
+  } @else {
+    <p class="request-status">This match request is no longer available.</p>
+  }
+  @if (error() && selectedDecisionId()) { <p role="alert">{{ error() }}</p> }
+  <ng-container ngProjectAs="[preview-actions]">
+    @if (selectedDecision(); as decision) {
+      @if (decision.state === 'Requested') {
+        @if (type() === 'Found') {
+          <button class="primary" type="button" [disabled]="busy()" (click)="act(decision.decisionId, 'approve')">Approve match</button>
+          <button type="button" [disabled]="busy()" (click)="act(decision.decisionId, 'reject')">Reject match</button>
+        } @else {
+          <button type="button" [disabled]="busy()" (click)="act(decision.decisionId, 'cancel-acceptance')">Cancel request</button>
+        }
+      } @else if (decision.state === 'Accepted' && type() === 'Lost') {
+        <button class="primary" type="button" [disabled]="busy()" (click)="act(decision.decisionId, 'confirm-recovery')">Confirm recovery</button>
+        <button type="button" [disabled]="busy()" (click)="act(decision.decisionId, 'cancel-acceptance')">Cancel match</button>
+      }
+      <a class="button" [routerLink]="['/listings', decision.otherListingId]">View full report</a>
+    }
+  </ng-container>
+</sl-match-preview>

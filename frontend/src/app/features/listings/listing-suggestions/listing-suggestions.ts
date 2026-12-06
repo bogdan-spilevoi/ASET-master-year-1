@@ -1,8 +1,9 @@
 import { DecimalPipe } from '@angular/common';
 import { HttpErrorResponse } from '@angular/common/http';
-import { Component, computed, DOCUMENT, inject, input, OnChanges, OnDestroy, output, signal, SimpleChanges } from '@angular/core';
+import { Component, computed, DOCUMENT, inject, input, OnChanges, OnDestroy, output, signal, SimpleChanges, viewChild } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { catchError, EMPTY, exhaustMap, filter, finalize, fromEvent, interval, map, merge, Observable, of, startWith, Subscription, switchMap, tap } from 'rxjs';
+import { MatchPreview } from '../match-preview/match-preview';
 import { SuggestionThumbnail } from './suggestion-thumbnail';
 import { SessionService } from '../../../core/auth/session.service';
 import { apiError } from '../../../shared/api-error';
@@ -15,13 +16,22 @@ const automaticSearchAttempts = 9;
 
 @Component({
   selector: 'sl-listing-suggestions',
-  imports: [RouterLink, DecimalPipe, SuggestionThumbnail],
+  imports: [RouterLink, DecimalPipe, SuggestionThumbnail, MatchPreview],
   templateUrl: './listing-suggestions.html',
   styleUrl: './listing-suggestions.scss'
 })
 export class ListingSuggestions implements OnChanges, OnDestroy {
   readonly listingId = input.required<string>();
   readonly matchActionsDisabled = input(true);
+  readonly matchActionError = input('');
+  readonly preview = signal<{ item: SuggestedListing; thumbnail: SuggestionThumbnail } | null>(null);
+  readonly requestAttempted = signal(false);
+  readonly canRequestPreview = computed(() => {
+    const item = this.preview()?.item;
+    return item !== undefined && !this.unavailableMatches().has(item.listingId) &&
+      this.page()?.sourceRevision !== undefined && item.listingRevision !== undefined;
+  });
+  private readonly dialog = viewChild.required(MatchPreview);
   readonly unavailableMatches = input<ReadonlySet<string>>(new Set());
   readonly matchRequested = output<MatchRequest>();
   readonly page = signal<SuggestionPage | null>(null);
@@ -80,9 +90,19 @@ export class ListingSuggestions implements OnChanges, OnDestroy {
     });
   }
 
-  requestMatch(item: SuggestedListing) {
+  openPreview(item: SuggestedListing, thumbnail: SuggestionThumbnail) {
+    this.requestAttempted.set(false);
+    this.preview.set({ item, thumbnail });
+    this.dialog().open();
+  }
+
+  requestMatch() {
+    const item = this.preview()?.item;
     const lostRevision = this.page()?.sourceRevision;
-    if (lostRevision === undefined || item.listingRevision === undefined) return;
+    if (!item || lostRevision === undefined || item.listingRevision === undefined ||
+        !this.canRequestPreview() || this.matchActionsDisabled()) return;
+
+    this.requestAttempted.set(true);
     this.matchRequested.emit({ foundListingId: item.listingId, lostRevision, foundRevision: item.listingRevision });
   }
 

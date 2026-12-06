@@ -53,7 +53,7 @@ flowchart LR
     Web -->|"4.5 Read status and Qwen suggestions from Listings"| Listings
     Browser -->|"4.6 Save partial edits anytime; publish reviewed values after both results or an analysis error or timeout"| Web
     Listings -->|"4.7 After successful Lost publication, Angular opens the report and loads suggestions via 3.3.4"| Web
-    Browser -->|"5.1 Lost owner requests a suggested match. Found owner reviews the request on their report"| Web
+    Browser -->|"5.1 Lost owner opens the suggested photo in a preview and requests a match. Found owner reviews it on their report"| Web
     Web -->|"5.2 Route owner-only match reads and writes with the access cookie, browser marker and account ID"| Listings
     Browser -->|"5.3 Lost owner confirms recovery after approval and physical handover"| Web
     Web -->|"5.4 Route confirmation and return the recovery status"| Listings
@@ -64,3 +64,11 @@ The owner-only Match requests panel uses the Listings decision API through Nginx
 Public profile layout review: the badge and card layout use the existing public author, listing and thumbnail requests.
 
 Runtime image review (2026-12-05). The Docker build updates the installed Alpine packages before copying the Angular bundle and Nginx configuration. Nginx serves the same assets and proxies the Auth and Listings routes shown above.
+
+The board and report detail layout groups the existing category, location, photo and match actions. The responsive layout uses the same API routes, authentication and payloads shown above.
+
+The active filter controls send the same board query parameters as the existing filters. Loading placeholders, result motion and match status badges render from client state and make no extra requests.
+
+The match preview reuses the already authorized thumbnail and calls the existing match-request endpoint only after the owner chooses **Request match**.
+
+Opening an existing match request previews the other report through the public photo route. The modal uses the same owner-authorized decision actions.
