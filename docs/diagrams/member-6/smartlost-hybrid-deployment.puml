@@ -10,7 +10,7 @@ Deployment_Node(client, "Campus user device", "Desktop or mobile device") {
   }
 }
 
-Deployment_Node(azure, "Azure for Students subscription", "Shared with SmartRemoteManager") {
+Deployment_Node(azure, "Azure for Students subscription", "Shared student subscription") {
   Deployment_Node(swa, "Static Web Apps Free", "Global managed static hosting", "Azure default HTTPS domain; validate supported resource location before provisioning.") {
     Node(assets, "Angular static assets", "Versioned HTML / JavaScript / CSS", "Serves the distribution downloaded by the browser. No managed API linking assumed.")
   }

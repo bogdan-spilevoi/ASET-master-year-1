@@ -1,12 +1,10 @@
 # Deployment extension points
 
-Deployment is intentionally inactive. This repository has no provisioned/verified Azure
-infrastructure or active deployment workflow. The
-[Azure student architecture proposal](AZURE_STUDENT_ARCHITECTURE.md) targets cloud
-applications in Switzerland North and local AI through an authenticated tunnel,
-with HTTP scale-to-zero and at most one month in the shared student subscription.
-Active free benefits and shared capacity still require verification.
-Kubernetes is not a selected requirement.
+The [Azure staging platform](../deploy/azure/README.md) defines a dedicated
+Terraform deployment in Sweden Central with a remote Azure Blob backend. Start
+there to plan the network, registry, Container Apps environment, PostgreSQL and
+Key Vault. The workload deployment and GitHub workflow remain pending.
+Inference stays on the AI machine behind the authenticated tunnel.
 
 [Member 6's UML and C4 deployment diagrams](diagrams/member-6/README.md) show the
 proposed CI infrastructure and Azure/local runtime placement as editable sources.
@@ -31,10 +29,9 @@ successful main CI → publish immutable scanned images → verify release prove
 
 Before activating the template:
 
-1. Select the hosting resources, registry and deployment tooling after availability and
-   budget checks. The student proposal is not provisioned infrastructure. If Kubernetes
-   is selected instead, choose its distribution/version and Helm or Kustomize explicitly.
-   Keep versioned deployment configuration under `deploy/`.
+1. Review the [Terraform platform plan](../deploy/azure/README.md) and confirm
+   subscription benefits, resource quotas and cost before provisioning. Keep
+   versioned deployment configuration under `deploy/`.
 2. Build .NET 10 Linux containers with multi-stage Dockerfiles, non-root users, small runtime
    images and pinned base-image digests. Configure runtime limits, dependency readiness,
    startup/liveness checks and restricted identities for the selected host. Kubernetes

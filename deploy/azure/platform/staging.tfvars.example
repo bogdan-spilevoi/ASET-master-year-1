@@ -1,0 +1,3 @@
+subscription_id = "<azure-subscription-id>"
+name_prefix     = "<globally-unique-prefix>"
+registry_sku    = "Standard"

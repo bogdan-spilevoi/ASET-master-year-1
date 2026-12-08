@@ -95,7 +95,7 @@ unit suite check their respective models and collect generated-code coverage.
 The [current hosting proposal](docs/AZURE_STUDENT_ARCHITECTURE.md) uses globally
 distributed static frontend hosting, APIs and persistent data in Switzerland North,
 with Qwen/DINOv3 on a local host through an authenticated HTTPS tunnel. It targets up to one month, accepts HTTP
-cold starts and accounts for student free benefits shared with SmartRemoteManager.
+cold starts and accounts for student free benefits shared with other applications.
 Cloud deployment remains a proposal. Local Kind uses the authenticated laptop inference API.
 
 The optional MediatR aspects can be combined in this order:
@@ -1041,6 +1041,7 @@ change as code/configuration, using relative links and verified, secret-safe exa
 - [Infrastructure, coverage and contributor onboarding](.github/README.md)
 - [C# coding standards](docs/CODING_STANDARDS.md)
 - [GitHub protections and security setup](docs/GITHUB_SETUP.md)
+- [Azure staging Terraform configuration and runbook](deploy/azure/README.md)
 - [Deployment plan and activation requirements](docs/DEPLOYMENT.md)
 - [Azure student resource/CI proposal and USD 100 budget assumptions](docs/AZURE_STUDENT_ARCHITECTURE.md)
 - [AuthService module README](docs/AUTHSERVICE.md)

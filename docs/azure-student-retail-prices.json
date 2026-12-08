@@ -51,7 +51,7 @@
     }
   ],
   "sharedFoundationAssumptions": [
-    "Existing SmartRemoteManager Container Apps environment, VNet, PostgreSQL server and ACR reused as read-only references.",
+    "Existing shared Container Apps environment, VNet, PostgreSQL server and ACR reused as read-only references.",
     "No additional registry/server/environment/VM fixed charge is assumed. Existing charges continue and are not counted as zero."
   ],
   "scenarios": [
