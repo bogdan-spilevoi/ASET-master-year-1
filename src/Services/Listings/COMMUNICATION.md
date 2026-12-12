@@ -376,6 +376,22 @@ The Kind node publishes Listings on loopback port 5082 and Auth on port 5080.
 Matching uses port-forwarding and each database stays internal. Changing Kind mappings requires node recreation and
 database backup/restore; applying the Service patch alone does not publish a host port.
 
+## Azure staging runtime
+
+[Workload configuration](../../../deploy/azure/workloads/)
+
+```mermaid
+flowchart LR
+    Frontend[Public Nginx] -->|"1. Listing routes via internal HTTPS"| Listings[Listings API]
+    Listings -->|"2. Listing state, photo data and outbox"| DB[(Private Listings PostgreSQL)]
+    Listings -->|"3. Cache and suggestion budgets"| Redis[Internal Redis]
+    Listings -->|"4. Internal suggestion query"| Matching[Matching API]
+    Matching -->|"5. Authenticated photo read via internal port 8082 listener"| Photos[Listings photo app]
+    Photos -->|"6. Read the requested photo revision"| DB
+    Worker[Listings outbox worker] -->|"7. Claim, complete or retry deliveries"| DB
+    Worker -->|"8. Publish snapshots and wait for confirmation"| RabbitMQ[Internal RabbitMQ]
+```
+
 ## Current NMF modeling flow
 
 Solid numbered arrows describe local modeling tools and tests, not a running service.
@@ -724,6 +740,8 @@ The separate draft-analysis flow above handles explicit requests to process the 
 - [Proposed publication activity](../../../docs/diagrams/member-4/smartlost-publication-activity.puml)
 
 ## Review notes
+
+- The .NET runtime and shared cryptography dependency updates preserve the Listings API, database, worker and Matching interactions documented above.
 
 - 2026-12-03: Reviewed the loopback bindings for Auth and Matching in root Compose.
   The Listings host routes still use `127.0.0.1:5081` and `127.0.0.1:5433`, and

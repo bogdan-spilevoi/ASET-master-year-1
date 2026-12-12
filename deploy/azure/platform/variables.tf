@@ -24,6 +24,35 @@ variable "registry_sku" {
   }
 }
 
+variable "postgresql_sku_name" {
+  description = "AzureRM compute tier and SKU for the staging PostgreSQL server."
+  type        = string
+  default     = "B_Standard_B1ms"
+}
+
+variable "postgresql_location" {
+  description = "Optional alternate Azure region for PostgreSQL when the staging region has insufficient capacity."
+  type        = string
+  default     = null
+}
+
+variable "postgresql_cross_region_peering_enabled" {
+  description = "Enable traffic-metered peering between the Container Apps and PostgreSQL networks."
+  type        = bool
+  default     = false
+}
+
+variable "postgresql_zone" {
+  description = "Optional PostgreSQL availability zone for retrying a regional capacity failure."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.postgresql_zone == null ? true : contains(["1", "2", "3"], var.postgresql_zone)
+    error_message = "Use zone 1, 2, or 3, or let Azure select the zone."
+  }
+}
+
 variable "postgresql_admin_password" {
   description = "PostgreSQL bootstrap administrator password supplied at plan and apply time."
   type        = string

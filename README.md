@@ -390,15 +390,16 @@ after the pinned base image. The CI Trivy image gate fails on HIGH/CRITICAL find
 The standalone `AIModels/` folder is also excluded from the AuthService image build context.
 Compose mounts the ignored Docker settings file read-only at runtime.
 
-All application runtime Dockerfiles update inherited Ubuntu `apt` and
-`libapt-pkg6.0t64` packages for [USN-8996-1 / CVE-2026-109518](https://ubuntu.com/security/notices/USN-8996-1).
-They use HTTPS package sources during the update, require both packages to be at least
-`2.8.4ubuntu0.1`, clear package lists and then run the application as a non-root user.
+Auth and Listings runtime Dockerfiles patch inherited Ubuntu APT and GNU C Library
+packages. They use HTTPS package sources, require APT packages at least
+`2.8.4ubuntu0.1` and GNU C Library packages at least `2.39-0ubuntu8.13`, clear
+package lists, and then run the application as a non-root user.
+[APT advisory](https://ubuntu.com/security/notices/USN-8996-1) · [GNU C Library advisory](https://ubuntu.com/security/notices/USN-9730-1)
 If the fixed packages are unavailable, image build fails. Existing Trivy HIGH/CRITICAL
 and secret-scan failure gates remain enabled; updating NuGet packages alone cannot fix
 an inherited operating-system package.
 Both Auth (`SmartLost.AuthService.Api/Dockerfile`, `SmartLost.AuthService.Worker/Dockerfile`)
-and Listings pin their `10.0.401` SDK and ASP.NET `10.0.15` runtime digests, run as the
+and Listings pin their `10.0.401` SDK and ASP.NET `10.0.16` runtime digests, run as the
 built-in non-root `app` user (UID/GID `1654`), and expose an opt-in EF `migrations`
 bundle target for Kubernetes migration Jobs, including the patched .NET runtime for
 [GHSA-p3jp-9v83-76w9](https://github.com/dotnet/runtime/security/advisories/GHSA-p3jp-9v83-76w9).
@@ -604,7 +605,8 @@ with `Jwt__SigningKey` and the separate `auth-email-protection` Secret for API a
 explicit `auth-migrate` and `listings-migrate` EF bundle Jobs run before the applications.
 Both Auth and Listings API/worker Dockerfiles build separate images (`runtime` and opt-in
 `migrations` targets) alongside the [patched broker Dockerfile](deploy/kubernetes/images/rabbitmq/Dockerfile).
-The broker image runs RabbitMQ directly and removes the unused Pebble executable affected by CVE-2026-97054.
+The broker image runs RabbitMQ directly, patches APT and GNU C Library, and removes the
+unused Pebble executable affected by CVE-2026-97054.
 
 Matching runs [two API pods and its own PostgreSQL StatefulSet](deploy/kubernetes/README.md#matching-api-and-postgresql)
 in the same `smartlost-local` cluster and `smartlost` namespace. The API has an internal
@@ -874,7 +876,7 @@ Container validation also builds the Angular production bundle from the npm lock
 
 | Area | Current configuration |
 | --- | --- |
-| SDK / target | SDK **10.0.401** pinned exactly in `global.json` and Docker build images; backend targets `net10.0`; Auth runtime uses `aspnet:10.0`, Listings runtime uses `aspnet:10.0.15`; Listings base images are also pinned by manifest digest |
+| SDK / target | SDK **10.0.401** pinned exactly in `global.json` and Docker builds. The backend targets `net10.0`. Auth, Listings and Matching runtime images use digest-pinned ASP.NET **10.0.16**. |
 | Style / analysis | `.editorconfig`, .NET 10 recommended analyzers, nullable references, warnings as errors |
 | Dependencies | Locked restore and direct/transitive NuGet auditing; lock files required with projects; local `dotnet-ef` 10.0.12 and `NMF-Ecore2Code` 2.0.467 pinned in `.config/dotnet-tools.json`; Auth, Listings and Matching Modeling reference `NMF-Basics` 2.0.467 |
 | Tests / coverage | All tests must pass; unit tests check Auth migration/model drift, PostgreSQL SQL generation and the NMF Auth and Listings models; **Coverlet** collects unit line coverage; inline workflow gates require **strictly above 80%** overall and on changed executable code; declaration-only interfaces, enums, empty records without primary constructors/members and const-only static classes are recognized regardless of location; 20 inline classifier regression checks, including optional interface method parameters, run before missing-file exceptions |
@@ -1041,7 +1043,7 @@ change as code/configuration, using relative links and verified, secret-safe exa
 - [Infrastructure, coverage and contributor onboarding](.github/README.md)
 - [C# coding standards](docs/CODING_STANDARDS.md)
 - [GitHub protections and security setup](docs/GITHUB_SETUP.md)
-- [Azure staging Terraform configuration and runbook](deploy/azure/README.md)
+- [Azure staging runbook for Terraform, database setup and Container Apps workloads](deploy/azure/README.md)
 - [Deployment plan and activation requirements](docs/DEPLOYMENT.md)
 - [Azure student resource/CI proposal and USD 100 budget assumptions](docs/AZURE_STUDENT_ARCHITECTURE.md)
 - [AuthService module README](docs/AUTHSERVICE.md)

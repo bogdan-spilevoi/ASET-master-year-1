@@ -1,3 +1,7 @@
 subscription_id = "<azure-subscription-id>"
 name_prefix     = "<globally-unique-prefix>"
 registry_sku    = "Standard"
+# postgresql_zone = "1"
+# postgresql_sku_name = "B_Standard_B1ms"
+# postgresql_location = "denmarkeast"
+# postgresql_cross_region_peering_enabled = true

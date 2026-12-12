@@ -295,10 +295,10 @@ integration tests. API startup never migrates. Solid arrows are implemented.
 ```mermaid
 sequenceDiagram
     participant Op as EF CLI / migrate Job / integration test
-    participant DB as Matching PostgreSQL 16 + pgvector
+    participant DB as Matching PostgreSQL + pgvector
     participant API as Matching API
     Op->>DB: 1. Read __EFMigrationsHistory and apply pending migrations in one transaction
-    Op->>DB: 1.1 EnablePgvector: CREATE EXTENSION IF NOT EXISTS vector
+    Op->>DB: 1.1 EnablePgvector: reuse vector or install it if absent
     Op->>DB: 1.2 REINDEX TABLE for the five Matching tables
     DB-->>Op: 2. Commit, or roll back and exit nonzero
     API->>DB: 3. /health/ready compares migration history (read-only)
@@ -307,8 +307,9 @@ sequenceDiagram
 
 Arrow 1.2 rebuilds text indexes written by the former `postgres:16-alpine` (musl) image.
 They are misordered under glibc collation, and an existing embedding cannot be found by its
-photo/model index until they are rebuilt. A missing superuser privilege for arrow 1.1
-fails the whole migration (arrow 2) without partial changes. Until the migration is applied,
+photo/model index until they are rebuilt. Azure database bootstrap installs `vector` as
+the server administrator before the scoped migrator runs arrow 1.1. If `vector` is absent
+and the migrator cannot install it, the migration rolls back (arrow 2). Until it is applied,
 readiness returns 503. The development hybrid ranking loads vectors into memory (arrow 6.2.1
 above). Internal visual ranking uses pgvector. Auth and Listings databases are separate and
 have no pgvector.
@@ -422,6 +423,19 @@ and the demo endpoints. The photo-analysis cache is the shared Redis
 API readiness probe, and a Redis outage only reruns inference. Matching
 has no NodePort or Kind host mapping. Its test endpoints do not call Listings.
 
+## Azure staging runtime
+
+[Workload configuration](../../../deploy/azure/workloads/)
+
+```mermaid
+flowchart LR
+    Listings[Listings API] -->|"1. Internal HTTPS ranking request"| Match[Matching API and workers]
+    Broker[Internal RabbitMQ] -->|"2. Draft and listing snapshot deliveries"| Match
+    Match -->|"3. Read ranking data and persist projections or retry state"| DB[(Private Matching PostgreSQL and pgvector)]
+    Match -->|"4. Fetch the exact revision with the service API key"| Photos[Internal Listings photo app]
+    Match -->|"5. HTTPS inference with the AI API key"| Tunnel[Remote AI runtime]
+```
+
 ## Current model-test interactions
 
 The NMF model tests are unchanged. They construct generated model objects and
@@ -449,6 +463,8 @@ pair rejections to each ranked batch.
 - [Proposed matching components](../../../docs/diagrams/member-5/smartlost-matching-components.puml)
 
 ## Review notes
+
+- The .NET runtime and shared cryptography dependency updates preserve the Matching API, database, worker and inference interactions documented above.
 
 - The Listings approval flow stages both reports as reserved after finder approval.
   The Matching feed integration fixture now creates approvals through a request and

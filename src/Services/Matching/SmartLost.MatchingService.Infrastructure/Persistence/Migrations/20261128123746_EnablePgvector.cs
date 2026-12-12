@@ -17,8 +17,16 @@ public partial class EnablePgvector : Migration
     /// <inheritdoc />
     protected override void Up(MigrationBuilder migrationBuilder)
     {
-        migrationBuilder.AlterDatabase()
-            .Annotation("Npgsql:PostgresExtension:vector", ",,");
+        // Managed PostgreSQL may check extension-install privileges even with IF NOT EXISTS.
+        migrationBuilder.Sql("""
+            DO $pgvector$
+            BEGIN
+                IF NOT EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'vector') THEN
+                    CREATE EXTENSION IF NOT EXISTS vector;
+                END IF;
+            END;
+            $pgvector$;
+            """);
 
         // The pgvector image uses glibc collation; musl-built text B-tree indexes are misordered there.
         // Rebuilding keeps unique targets and lookups correct on a reused volume; fresh databases are empty.

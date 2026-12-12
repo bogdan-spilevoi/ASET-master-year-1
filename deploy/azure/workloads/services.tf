@@ -1,0 +1,112 @@
+locals {
+  services = merge({
+    auth-api        = { name = "auth", image = "auth-api", dll = "SmartLost.AuthService.Api", port = 8080, min_replicas = 0 }
+    listings-api    = { name = "listings", image = "listings-api", dll = "SmartLost.ListingsService.Api", port = 8080, min_replicas = 0 }
+    listings-photo  = { name = "photos", image = "listings-api", dll = "SmartLost.ListingsService.Api", port = 8082, min_replicas = 0 }
+    matching-api    = { name = "matching", image = "matching-api", dll = "SmartLost.MatchingService.Api", port = 8080, min_replicas = 1 }
+    auth-worker     = { name = "auth-outbox", image = "auth-worker", dll = "SmartLost.AuthService.Worker", port = 0, min_replicas = 1 }
+    listings-worker = { name = "listings-outbox", image = "listings-worker", dll = "SmartLost.ListingsService.Worker", port = 0, min_replicas = 1 }
+  }, { for name, worker in local.email_worker : name => worker.service })
+}
+
+resource "azurerm_container_app" "service" {
+  for_each = local.services
+
+  name                         = "smartlost-stg-${each.value.name}"
+  resource_group_name          = data.azurerm_resource_group.staging.name
+  container_app_environment_id = data.azurerm_container_app_environment.staging.id
+  workload_profile_name        = "Consumption"
+  revision_mode                = "Single"
+  tags                         = local.tags
+
+  identity {
+    type         = "UserAssigned"
+    identity_ids = [azurerm_user_assigned_identity.pull[each.key].id]
+  }
+
+  registry {
+    server   = data.azurerm_container_registry.staging.login_server
+    identity = azurerm_user_assigned_identity.pull[each.key].id
+  }
+
+  dynamic "secret" {
+    for_each = toset(values(local.secret_environment[each.key]))
+    content {
+      name                = local.secret_aliases[secret.value]
+      identity            = azurerm_user_assigned_identity.pull[each.key].id
+      key_vault_secret_id = "${local.vault_uri}/secrets/${secret.value}"
+    }
+  }
+
+  dynamic "ingress" {
+    for_each = each.value.port > 0 ? [each.value.port] : []
+    content {
+      external_enabled = false
+      transport        = "http"
+      target_port      = ingress.value
+
+      traffic_weight {
+        latest_revision = true
+        percentage      = 100
+      }
+    }
+  }
+
+  template {
+    min_replicas = each.value.min_replicas
+    max_replicas = 1
+
+    container {
+      name    = each.value.name
+      image   = var.images[each.value.image]
+      cpu     = 0.25
+      memory  = "0.5Gi"
+      command = ["/bin/sh", "-euc"]
+      args = concat([<<-SH
+        umask 077
+        printf '%s' "$POSTGRESQL_CA_BUNDLE" > /tmp/smartlost-postgres-ca.pem
+        exec dotnet "/app/${each.value.dll}.dll" "$@"
+      SH
+      ], ["smartlost"], try(local.service_arguments[each.key], []))
+
+      dynamic "env" {
+        for_each = local.service_environment[each.key]
+        content {
+          name  = env.key
+          value = env.value
+        }
+      }
+
+      dynamic "env" {
+        for_each = local.secret_environment[each.key]
+        content {
+          name        = env.key
+          secret_name = local.secret_aliases[env.value]
+        }
+      }
+
+      dynamic "startup_probe" {
+        for_each = each.value.port > 0 ? [each.value.port] : []
+        content {
+          transport               = "TCP"
+          port                    = startup_probe.value
+          interval_seconds        = 5
+          failure_count_threshold = 24
+        }
+      }
+
+      dynamic "readiness_probe" {
+        for_each = each.key == "matching-api" ? [each.value.port] : []
+        content {
+          transport        = "HTTP"
+          path             = "/health/ready"
+          port             = readiness_probe.value
+          interval_seconds = 10
+          timeout          = 5
+        }
+      }
+    }
+  }
+
+  depends_on = [azurerm_container_app.data, azurerm_role_assignment.registry, azurerm_role_assignment.secret]
+}

@@ -22,6 +22,14 @@ output "postgresql_server_fqdn" {
   value = azurerm_postgresql_flexible_server.staging.fqdn
 }
 
+output "postgresql_server_name" {
+  value = azurerm_postgresql_flexible_server.staging.name
+}
+
+output "postgresql_location" {
+  value = azurerm_postgresql_flexible_server.staging.location
+}
+
 output "database_names" {
   value = { for service, database in azurerm_postgresql_flexible_server_database.service : service => database.name }
 }

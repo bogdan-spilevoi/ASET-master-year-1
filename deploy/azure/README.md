@@ -11,8 +11,8 @@ separately so runs can share state and take a lock.
 | Data | Private PostgreSQL 17 Flexible Server, B1ms, 32 GiB, seven-day backup retention, and separate Auth, Listings, and Matching databases |
 | Secrets | Standard Azure Key Vault using Azure RBAC |
 
-Terraform allows the `vector` extension on PostgreSQL. Matching installs it in its
-database through the existing migration. The PostgreSQL bootstrap password uses
+Terraform allows the `vector` extension on PostgreSQL. The database bootstrap
+installs it for Matching before migrations. The PostgreSQL bootstrap password uses
 an ephemeral input and a write-only provider argument.
 
 ## Plan staging from your Mac
@@ -75,14 +75,134 @@ Once the plan and costs are approved, supply the bootstrap password again and ru
 local. The outputs identify the registry, environment, vault, and PostgreSQL
 endpoint for the workload release.
 
-## After the platform
+## Recover a partial apply
 
-Deploy the same-origin Angular/Nginx frontend, internal Auth, Listings and Matching
-APIs, and the continuous workers in a subsequent workload step. Provision private
-RabbitMQ and Redis connectivity, seed Key Vault with real values, publish the
-scanned images, and run migrations from within the Azure network. Matching will
-continue to use the remote AI machine through the authenticated tunnel.
+If PostgreSQL creation returns `RegionalAllocationFailed`, check
+`terraform state list` and the server status in Azure. If the server was never
+created, set `postgresql_zone` in your local `staging.tfvars` to an explicitly
+supported zone in Sweden Central. Keep the existing state and generate a fresh
+plan with the bootstrap password. When only PostgreSQL failed, expect five
+additions for the server, extension allowlist and three databases. Review any
+change or replacement of an existing resource before applying.
 
-The platform adds infrastructure and service databases. The service communication
-diagrams describe the runtime interactions, which begin with the workload rollout.
+If B1ms capacity is unavailable across the staging region, set
+`postgresql_location` to another region allowed by the subscription. Remove any
+previous `postgresql_zone` override to let Azure select the zone in the new
+region. After provisioning, set `postgresql_zone` to the zone Azure assigned.
+The plan adds a database VNet, a delegated subnet and a link to the
+existing private DNS zone. The server name includes the alternate region to
+avoid Azure conflicts with an earlier creation attempt. The Container Apps
+environment stays in its current region.
+
+Check pricing and subscription allowances before changing `postgresql_sku_name`.
+Azure's catalogue lists supported SKUs and zones. Capacity is confirmed at apply.
+[Azure PostgreSQL capacity troubleshooting](https://learn.microsoft.com/en-us/azure/postgresql/troubleshoot/how-to-resolve-capacity-errors)
+
+## Connect a cross-region database
+
+With an alternate database region, set
+`postgresql_cross_region_peering_enabled = true` in the local staging inputs
+after approving traffic charges. The next plan adds one link in each direction
+between the existing networks. Both networks use the existing private DNS zone.
+Check that both links show `Connected`, then use a Container Apps job to resolve
+the PostgreSQL hostname and run a TLS-verified query before deploying workloads.
+[Global VNet peering pricing](https://azure.microsoft.com/en-us/pricing/details/virtual-network/)
+
+Use full TLS hostname verification for database jobs. For Linux containers that
+require an explicit trust bundle, use the published Azure PostgreSQL root CAs.
+[Azure PostgreSQL TLS setup](https://learn.microsoft.com/en-us/azure/postgresql/security/security-tls-how-to-connect)
+
+## Stage images and apply migrations
+
+Use the [database role bootstrap](postgresql/bootstrap-roles.sql) through a
+private Container Apps job on each service database. Supply the intended database
+in `PGDATABASE`, the role names in `SMARTLOST_MIGRATOR_ROLE` and
+`SMARTLOST_RUNTIME_ROLE`, and the corresponding SCRAM verifiers through
+`SMARTLOST_MIGRATOR_VERIFIER` and `SMARTLOST_RUNTIME_VERIFIER`. The bootstrap
+uses the administrator login to install `vector` in Matching and to give each
+runtime role access to objects created by its own migrator. Matching's EF migration
+reuses the installed extension without requesting Azure's extension-install privileges.
+
+Store `staging-<service>-db-runtime` and `staging-<service>-db-migrator` in Key
+Vault. A migration job uses its service's `ConnectionStrings__*Database` from the
+migrator secret. Give its managed identity registry pull access and read access
+to that one secret. Write the Azure PostgreSQL CA bundle to the path used by
+`Root Certificate` before running the EF bundle with `SSL Mode=VerifyFull`.
+
+Build the API, worker and frontend images for `linux/amd64`, including the three
+API Dockerfiles' `migrations` targets. Scan them and push to ACR. Use the
+published digests for manual migration jobs and wait for their executions to
+succeed. Check `__EFMigrationsHistory` in each database before rolling out
+workloads, and revoke runtime write privileges on that table after its first
+migration.
+
+## Deploy staging workloads
+
+The [workload Terraform root](workloads/) reuses the platform and keeps its
+state in `workloads.tfstate` in the same Blob container. It deploys the public
+Angular/Nginx frontend, internal Auth, Listings and Matching APIs, internal
+Listings photo access on port 8082, and the Auth identity and Listings outbox
+workers. Matching calls the remote AI machine through the authenticated tunnel.
+Only the frontend has public ingress.
+
+RabbitMQ has internal TCP ingress and one replica with an Azure Files share.
+The share's account accepts network traffic from the Container Apps subnet,
+which needs the Storage service endpoint defined by the platform. Redis has
+internal TCP ingress and uses one in-memory replica for caching and rate
+limits. The frontend and HTTP-only APIs can scale to zero. Matching and the
+outbox workers stay running to process work.
+
+Run the database bootstrap and migrations first. Stage the service secrets
+above along with `staging-rabbitmq-password`, `staging-redis-password` and
+`staging-redis-connection`. The latter is a StackExchange.Redis connection string
+with endpoint `smartlost-stg-redis:6379`, the same Redis password, and
+`abortConnect=false`. Give the Terraform operator permission to grant the
+workload identities access to individual secrets and ACR. Terraform references
+Key Vault URLs for application secrets. The Azure Files SMB access key is held
+in the restricted remote state.
+
+Build and scan RabbitMQ from the [RabbitMQ Dockerfile](../kubernetes/images/rabbitmq/Dockerfile)
+and Redis from the [Azure Redis Dockerfile](images/redis/Dockerfile). Fill in
+[the staging inputs](workloads/staging.tfvars.example) with the scanned image
+digests and the path to the Azure PostgreSQL CA bundle. From the repository root:
+
+```sh
+terraform -chdir=deploy/azure/workloads init \
+  -backend-config=../platform/staging.backend.hcl -backend-config=key=workloads.tfstate
+terraform -chdir=deploy/azure/workloads fmt -check
+terraform -chdir=deploy/azure/workloads validate
+terraform -chdir=deploy/azure/workloads plan -var-file=staging.tfvars -out=staging.tfplan
+terraform -chdir=deploy/azure/workloads apply staging.tfplan
+WEBSITE=$(terraform -chdir=deploy/azure/workloads output -raw website_url)
+curl -fsS "$WEBSITE/healthz"
+curl -fsS "$WEBSITE/api/categories"
+```
+
+Verify the webpage, browser-cookie registration and login, and a public listings
+API read through the same URL.
+
+## Enable staging verification email
+
+Use an authenticated SMTP relay with STARTTLS, typically on port 587, and
+an address that the relay allows SmartLost to send from. In the staging Key
+Vault, create `staging-smtp-username` and `staging-smtp-password` with the
+provider's SMTP credentials. Gmail uses `smtp.gmail.com` on port 587 and Yahoo
+Mail uses `smtp.mail.yahoo.com` on port 587. Use the mailbox address and an app
+password for either provider.
+[Key Vault secret setup](https://learn.microsoft.com/en-us/azure/key-vault/secrets/quick-create-portal) ·
+[Gmail SMTP settings](https://support.google.com/mail/answer/7104828) ·
+[Google app passwords](https://support.google.com/accounts/answer/185833) ·
+[Yahoo SMTP settings](https://help.yahoo.com/kb/imap-settings-sln4075.html)
+
+Set `smtp.host`, `smtp.port` and `smtp.from_address` in the
+[workload inputs](workloads/staging.tfvars.example). Review and apply the workload
+plan. It adds a private Auth worker in `Email` mode with its own identity and
+secret access. It reuses Auth's runtime database, confirmation key and public
+confirmation URL. The SMTP credentials enter the worker through Key Vault references.
+
+Register with a mailbox you control or request a fresh verification link from
+Profile. Follow the link and confirm the email on the staging site, then check
+the verified badge. If delivery fails, inspect the Auth email worker logs
+and outbox retry state.
+
 [Release and GitHub Actions activation requirements](../../docs/DEPLOYMENT.md)

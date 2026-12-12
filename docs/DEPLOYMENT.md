@@ -1,10 +1,10 @@
 # Deployment extension points
 
 The [Azure staging platform](../deploy/azure/README.md) defines a dedicated
-Terraform deployment in Sweden Central with a remote Azure Blob backend. Start
-there to plan the network, registry, Container Apps environment, PostgreSQL and
-Key Vault. The workload deployment and GitHub workflow remain pending.
-Inference stays on the AI machine behind the authenticated tunnel.
+Terraform deployment in Sweden Central with a remote Azure Blob backend. The
+runbook covers the platform and the manual workload rollout to Container Apps.
+The GitHub deployment workflow remains pending. Inference stays on the AI
+machine behind the authenticated tunnel.
 
 [Member 6's UML and C4 deployment diagrams](diagrams/member-6/README.md) show the
 proposed CI infrastructure and Azure/local runtime placement as editable sources.
