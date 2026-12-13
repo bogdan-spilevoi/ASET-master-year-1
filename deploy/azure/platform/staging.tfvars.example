@@ -1,6 +1,7 @@
 subscription_id = "<azure-subscription-id>"
 name_prefix     = "<globally-unique-prefix>"
 registry_sku    = "Standard"
+# key_vault_operator_ipv4_cidrs = ["203.0.113.10/32"]
 # postgresql_zone = "1"
 # postgresql_sku_name = "B_Standard_B1ms"
 # postgresql_location = "denmarkeast"

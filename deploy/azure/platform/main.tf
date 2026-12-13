@@ -69,4 +69,11 @@ resource "azurerm_key_vault" "staging" {
   rbac_authorization_enabled = true
   soft_delete_retention_days = 7
   tags                       = local.tags
+
+  network_acls {
+    default_action             = "Deny"
+    bypass                     = "AzureServices"
+    ip_rules                   = var.key_vault_operator_ipv4_cidrs
+    virtual_network_subnet_ids = [azurerm_subnet.container_apps.id]
+  }
 }

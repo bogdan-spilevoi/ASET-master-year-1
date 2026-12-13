@@ -328,7 +328,7 @@ nu presupune că există deja reduceri, privilegii sau integrări cu sistemele c
 | Testare | Teste pentru AuthService și building blocks; Coverlet, praguri strict peste 80% și respingerea suitelor goale/nepromovate | Integrare pe PostgreSQL real și testele viitoarelor servicii |
 | Securitate | Gitleaks, Trivy, actionlint, audit NuGet, Dependabot | Validarea noilor dependențe și configurații prin aceleași gate-uri |
 | Docker | Dockerfile AuthService, Compose cu API/PostgreSQL, exemple `appsettings`, `.dockerignore`, pași CI pentru scanare imagini și SBOM | Containere pentru viitoarele servicii |
-| CD | Plan și template inactiv în `docs/examples/deploy.yml` | Registry, OIDC, infrastructură, aprobări, deploy, smoke tests și rollback |
+| CD | Workflow GitHub Actions pentru Azure staging, după trecerea CI pe `main` | [Configurarea și activarea deploy-ului](DEPLOYMENT.md) |
 | Cloud/date | PostgreSQL configurat local pentru AuthService; fără resurse cloud implementate | Bazele Listings/Matching, Blob Storage, Terraform și AKS |
 
 Build-ul, formatarea și unit tests sunt configurate pentru Linux, Windows și macOS;

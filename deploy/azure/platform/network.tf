@@ -17,7 +17,7 @@ resource "azurerm_subnet" "container_apps" {
   resource_group_name  = azurerm_resource_group.staging.name
   virtual_network_name = azurerm_virtual_network.staging.name
   address_prefixes     = ["10.24.0.0/24"]
-  service_endpoints    = ["Microsoft.Storage"]
+  service_endpoints    = ["Microsoft.KeyVault", "Microsoft.Storage"]
 
   delegation {
     name = "container-apps"

@@ -138,3 +138,12 @@ jobs:
         run: |
           test "$REVISIONS_RESULT" = success
           test "$VALIDATION_RESULT" = success
+
+  deploy-staging:
+    name: Deploy validated main to staging
+    needs: required
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.DEPLOYMENTS_ENABLED == 'true'
+    uses: ./.github/workflows/deploy-staging.yml
+    permissions:
+      contents: read
+      id-token: write

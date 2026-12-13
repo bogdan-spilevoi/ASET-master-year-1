@@ -674,8 +674,9 @@ dotnet ef migrations has-pending-model-changes --project src/Services/Auth/Smart
 
 The [AuthService database guide](docs/AUTHSERVICE.md#database-and-migrations) contains
 connection setup, migration creation/application and SQL generation commands. Design-time
-commands use the Infrastructure factory without running API startup. Migration
-application is an explicit operation; no deployment workflow is active.
+commands use the Infrastructure factory without running API startup. Local migration
+application is explicit. The gated [Azure staging workflow](docs/DEPLOYMENT.md)
+runs the private migration jobs before rolling out service images.
 
 The checked-in EF migrations are the source of truth. See
 [manual application commands](docs/AUTHSERVICE.md#apply-the-refresh-token-migration-yourself).
@@ -961,9 +962,9 @@ After adding projects, apply formatting locally with `dotnet format Aset.slnx`.
 The [main ruleset](.github/main-ruleset.json) is checked in; **activation on GitHub has not been verified**.
 It requires an up-to-date PR, an independent approval, resolved discussions and `CI / Required`,
 and blocks force-push/deletion. An administrator must complete [GitHub setup](docs/GITHUB_SETUP.md).
-Workflow files exist, but a successful hosted CI run has not been verified. No deployment or
-README-writing workflow is active; the [deployment template](docs/examples/deploy.yml) is
-outside `.github/workflows/` and its unfinished inline steps fail until implemented.
+The [Azure staging workflow](docs/DEPLOYMENT.md) deploys the validated `main`
+commit after `CI / Required` passes when the staging environment, Azure identity
+and deployment switch are configured. No README-writing workflow is configured.
 
 ## Development conventions
 

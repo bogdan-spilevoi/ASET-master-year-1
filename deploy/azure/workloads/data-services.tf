@@ -11,7 +11,7 @@ resource "azurerm_storage_account" "broker" {
 
   network_rules {
     default_action             = "Deny"
-    bypass                     = ["None"]
+    bypass                     = ["AzureServices"]
     virtual_network_subnet_ids = [data.azurerm_container_app_environment.staging.infrastructure_subnet_id]
   }
 }

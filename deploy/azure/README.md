@@ -9,7 +9,7 @@ separately so runs can share state and take a lock.
 | Networking | VNet with separate delegated subnets for Container Apps and PostgreSQL, plus private PostgreSQL DNS |
 | Compute and images | One Container Apps environment with a Consumption workload profile and an ACR registry with admin credentials disabled |
 | Data | Private PostgreSQL 17 Flexible Server, B1ms, 32 GiB, seven-day backup retention, and separate Auth, Listings, and Matching databases |
-| Secrets | Standard Azure Key Vault using Azure RBAC |
+| Secrets | Standard Key Vault using Azure RBAC and a default-deny network policy for the Container Apps subnet, approved operator IPs and supported trusted Azure services |
 
 Terraform allows the `vector` extension on PostgreSQL. The database bootstrap
 installs it for Matching before migrations. The PostgreSQL bootstrap password uses
@@ -36,6 +36,12 @@ cp staging.tfvars.example staging.tfvars
 Select the subscription in Azure CLI and use the same ID in `staging.tfvars`.
 The backend uses the current Azure CLI login and Microsoft Entra authentication.
 Commit the provider lock file to keep the provider selection reproducible.
+
+Set `key_vault_operator_ipv4_cidrs` in the local inputs to the public IPv4
+addresses or ranges approved for operator access to Key Vault. Operator access
+also requires Key Vault RBAC. Before rolling out the firewall to existing staging,
+verify a Container Apps workload can resolve its Key Vault references and that
+the operator can still manage secrets from the approved network.
 
 ```sh
 az account show --query '{Name:name, ID:id, State:state}' -o table
@@ -146,8 +152,9 @@ workers. Matching calls the remote AI machine through the authenticated tunnel.
 Only the frontend has public ingress.
 
 RabbitMQ has internal TCP ingress and one replica with an Azure Files share.
-The share's account accepts network traffic from the Container Apps subnet,
-which needs the Storage service endpoint defined by the platform. Redis has
+The share's account denies other network traffic by default and allows the Container Apps
+subnet and supported trusted Azure services. The subnet uses the Storage service
+endpoint defined by the platform. Redis has
 internal TCP ingress and uses one in-memory replica for caching and rate
 limits. The frontend and HTTP-only APIs can scale to zero. Matching and the
 outbox workers stay running to process work.
@@ -204,5 +211,27 @@ Register with a mailbox you control or request a fresh verification link from
 Profile. Follow the link and confirm the email on the staging site, then check
 the verified badge. If delivery fails, inspect the Auth email worker logs
 and outbox retry state.
+
+## Prepare the GitHub deployment identity
+
+Keep the identity inputs in the Git-ignored `platform/staging-cd.auto.tfvars.json`
+so subsequent platform plans retain the identity and role assignments.
+
+```json
+{
+  "github_staging_cd": {
+    "repository": "<github-owner>/<github-repository>",
+    "state_container_id": "/subscriptions/<subscription-id>/resourceGroups/<state-resource-group>/providers/Microsoft.Storage/storageAccounts/<state-account>/blobServices/default/containers/<state-container>",
+    "enable_environment_federation": false
+  }
+}
+```
+
+Use the platform plan and apply commands above to create the release identity and
+its Azure role assignments. Use `terraform output -raw github_staging_client_id`
+to retrieve the client ID. After a GitHub admin has restricted the `staging`
+environment to `main`, set `enable_environment_federation` to `true`, review the
+new platform plan and apply it. Apply outstanding Azure Files storage networking
+changes through the workload Terraform root before enabling image-only releases.
 
 [Release and GitHub Actions activation requirements](../../docs/DEPLOYMENT.md)

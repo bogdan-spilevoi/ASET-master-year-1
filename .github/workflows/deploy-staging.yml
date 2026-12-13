@@ -1,0 +1,308 @@
+name: Azure staging deployment
+
+on:
+  workflow_call:
+
+jobs:
+  deploy:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.DEPLOYMENTS_ENABLED == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    environment: staging
+    concurrency:
+      group: azure-staging
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write
+    defaults:
+      run:
+        shell: bash
+    env:
+      ARM_USE_OIDC: 'true'
+      ARM_USE_CLI: 'false'
+      ARM_USE_AZUREAD: 'true'
+      ARM_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+      ARM_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+      ARM_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      TF_IN_AUTOMATION: 'true'
+      STAGING_GROUP: rg-smartlost-staging
+
+    steps:
+      - name: Check that the validated commit is still at the head of main
+        id: candidate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [[ "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" != "$GITHUB_SHA" ]]; then
+            echo 'current=false' >> "$GITHUB_OUTPUT"
+            echo 'A newer revision of main superseded this release.'
+            exit 0
+          fi
+          echo 'current=true' >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.candidate.outputs.current == 'true'
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        if: steps.candidate.outputs.current == 'true'
+        with:
+          name: containers-${{ github.sha }}
+          path: ${{ runner.temp }}/staging-artifacts
+
+      - uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3
+        if: steps.candidate.outputs.current == 'true'
+        with:
+          terraform_version: 1.17.3
+          terraform_wrapper: false
+
+      - uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3
+        if: steps.candidate.outputs.current == 'true'
+        with:
+          client-id: ${{ env.ARM_CLIENT_ID }}
+          tenant-id: ${{ env.ARM_TENANT_ID }}
+          subscription-id: ${{ env.ARM_SUBSCRIPTION_ID }}
+
+      - name: Read staging configuration and capture the deployed image digests
+        if: steps.candidate.outputs.current == 'true'
+        env:
+          TFSTATE_STORAGE_ACCOUNT: ${{ vars.TFSTATE_STORAGE_ACCOUNT }}
+          TFSTATE_CONTAINER: ${{ vars.TFSTATE_CONTAINER }}
+          STAGING_INPUTS: ${{ secrets.STAGING_TFVARS_JSON }}
+          STAGING_CA_BUNDLE: ${{ secrets.STAGING_POSTGRESQL_CA_PEM }}
+        run: |
+          set -euo pipefail
+          umask 077
+          release="$RUNNER_TEMP/staging-release"
+          mkdir -p "$release"
+          [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
+          [[ "$TFSTATE_STORAGE_ACCOUNT" =~ ^[a-z0-9]{3,24}$ && "$TFSTATE_CONTAINER" =~ ^[a-z0-9-]+$ ]]
+          grep -q '^-----BEGIN CERTIFICATE-----$' <<< "$STAGING_CA_BUNDLE"
+          printf '%s\n' "$STAGING_CA_BUNDLE" > "$release/ca.pem"
+          jq -e --arg sub "$ARM_SUBSCRIPTION_ID" --arg ca "$release/ca.pem" '
+            select(.subscription_id == $sub and (.registry_name | test("^[a-z0-9]{5,50}$"))) |
+            del(.images) | .postgresql_ca_bundle_path = $ca
+          ' <<< "$STAGING_INPUTS" > "$release/config.json"
+
+          terraform -chdir=deploy/azure/workloads init -input=false -lockfile=readonly \
+            -backend-config="storage_account_name=$TFSTATE_STORAGE_ACCOUNT" \
+            -backend-config="container_name=$TFSTATE_CONTAINER" -backend-config=key=workloads.tfstate
+          terraform -chdir=deploy/azure/workloads validate
+          terraform -chdir=deploy/azure/workloads show -json |
+            jq -e '
+              def image($address): .values.root_module.resources[] |
+                select(.address == $address) | .values.template[0].container[0].image;
+              {
+                "auth-api": image("azurerm_container_app.service[\"auth-api\"]"),
+                "auth-worker": image("azurerm_container_app.service[\"auth-worker\"]"),
+                "listings-api": image("azurerm_container_app.service[\"listings-api\"]"),
+                "listings-worker": image("azurerm_container_app.service[\"listings-worker\"]"),
+                "matching-api": image("azurerm_container_app.service[\"matching-api\"]"),
+                frontend: image("azurerm_container_app.frontend"),
+                rabbitmq: image("azurerm_container_app.data[\"rabbitmq\"]"),
+                redis: image("azurerm_container_app.data[\"redis\"]")
+              } | select(length == 8 and all(.[]; test("@sha256:[0-9a-f]{64}$")))
+            ' > "$release/previous-images.json"
+          jq --slurpfile images "$release/previous-images.json" '.images = $images[0]' "$release/config.json" > "$release/rollback.tfvars.json"
+
+      - name: Publish CI-validated images by digest
+        if: steps.candidate.outputs.current == 'true'
+        run: |
+          set -euo pipefail
+          release="$RUNNER_TEMP/staging-release"
+          artifacts="$RUNNER_TEMP/staging-artifacts"
+          manifest="$artifacts/manifest.json"
+          registry=$(jq -er .registry_name "$release/config.json")
+          server="$registry.azurecr.io"
+          mapfile -t image_names < <(printf '%s\n' auth-api auth-worker listings-api listings-worker matching-api frontend \
+            auth-migrations listings-migrations matching-migrations | sort)
+          jq -e --arg sha "$GITHUB_SHA" --args '
+            .commit == $sha and (.release | keys) == $ARGS.positional
+          ' "${image_names[@]}" < "$manifest" > /dev/null
+          az acr login --name "$registry" --only-show-errors
+          tag="$GITHUB_SHA-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          for name in "${image_names[@]}"; do
+            archive=$(jq -er --arg n "$name" '.release[$n].archive' "$manifest")
+            source_tag=$(jq -er --arg n "$name" '.release[$n].tag' "$manifest")
+            image_id=$(jq -er --arg n "$name" '.release[$n].image_id' "$manifest")
+            [[ "$archive" =~ ^(service-[0-9]+|[a-z-]+-migrations)\.tar$ ]]
+            [[ "$source_tag" =~ ^aset-ci/[a-z0-9-]+:$GITHUB_SHA$ && "$image_id" =~ ^sha256:[0-9a-f]{64}$ ]]
+            docker load --input "$artifacts/$archive"
+            [[ "$(docker image inspect --format '{{.Id}} {{.Os}}/{{.Architecture}}' "$source_tag")" == "$image_id linux/amd64" ]]
+            target="$server/smartlost/$name:$tag"
+            docker tag "$source_tag" "$target"
+            docker push "$target"
+            digest=$(az acr repository show --name "$registry" --image "smartlost/$name:$tag" --query digest -o tsv --only-show-errors)
+            [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+            printf '%s\t%s/smartlost/%s@%s\n' "$name" "$server" "$name" "$digest" >> "$release/images.tsv"
+            docker image rm "$target" "$source_tag" > /dev/null
+            rm "$artifacts/$archive"
+          done
+          jq -Rn --arg commit "$GITHUB_SHA" '
+            {commit: $commit, images: [inputs | split("\t") | {key: .[0], value: .[1]}] | from_entries}
+          ' < "$release/images.tsv" > "$release/release.json"
+          jq --slurpfile release "$release/release.json" '
+            .images += ($release[0].images | with_entries(select(.key | endswith("-migrations") | not)))
+          ' "$release/rollback.tfvars.json" > "$release/candidate.tfvars.json"
+
+      - name: Review image-only Terraform plan
+        if: steps.candidate.outputs.current == 'true'
+        run: |
+          set -euo pipefail
+          release="$RUNNER_TEMP/staging-release"
+          cat > "$release/check-plan.jq" <<'JQ'
+          def key: {
+            "azurerm_container_app.frontend": "frontend",
+            "azurerm_container_app.service[\"auth-api\"]": "auth-api",
+            "azurerm_container_app.service[\"auth-worker\"]": "auth-worker",
+            "azurerm_container_app.service[\"auth-email\"]": "auth-worker",
+            "azurerm_container_app.service[\"listings-api\"]": "listings-api",
+            "azurerm_container_app.service[\"listings-photo\"]": "listings-api",
+            "azurerm_container_app.service[\"listings-worker\"]": "listings-worker",
+            "azurerm_container_app.service[\"matching-api\"]": "matching-api"
+          }[.];
+          def configuration: del(.template[0].container[0].image,
+            .latest_revision_name, .latest_revision_fqdn, .outbound_ip_addresses);
+          all(.resource_changes[]?;
+            .change.actions == ["no-op"] or .change.actions == ["read"] or
+            (.change.actions == ["update"] and (.address | key) != null and
+              .change.after.template[0].container[0].image == $candidate[0].images[.address | key] and
+              (.change.before | configuration) == (.change.after | configuration)))
+          JQ
+          if ! terraform -chdir=deploy/azure/workloads plan -input=false -no-color -lock-timeout=3m -refresh=false \
+            -var-file="$release/candidate.tfvars.json" -out="$release/deploy.tfplan" > "$release/deploy-plan.log" 2>&1; then
+            grep '^Error:' "$release/deploy-plan.log" || true
+            exit 1
+          fi
+          if ! terraform -chdir=deploy/azure/workloads show -json "$release/deploy.tfplan" |
+            jq -e --slurpfile candidate "$release/candidate.tfvars.json" -f "$release/check-plan.jq"; then
+            echo '::error::The plan includes changes beyond the expected staging application image digests.'
+            exit 1
+          fi
+
+      - name: Run existing private migration jobs
+        id: migrations
+        if: steps.candidate.outputs.current == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          release="$RUNNER_TEMP/staging-release"
+          if [[ "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" != "$GITHUB_SHA" ]]; then
+            echo 'A newer revision of main superseded this release before migrations.'
+            exit 0
+          fi
+          for service in auth listings matching; do
+            job="smartlost-stg-$service-migrate"
+            image=$(jq -er --arg n "$service-migrations" '.images[$n]' "$release/release.json")
+            az containerapp job update -g "$STAGING_GROUP" -n "$job" --container-name migrate --image "$image" --only-show-errors -o none
+            [[ "$(az containerapp job show -g "$STAGING_GROUP" -n "$job" --query 'properties.template.containers[?name==`migrate`].image | [0]' -o tsv --only-show-errors)" == "$image" ]]
+            execution=$(az containerapp job start -g "$STAGING_GROUP" -n "$job" --query name -o tsv --only-show-errors)
+            [[ -n "$execution" ]]
+            deadline=$((SECONDS + 360))
+            until (( SECONDS >= deadline )); do
+              status=$(az containerapp job execution list -g "$STAGING_GROUP" -n "$job" \
+                --query "[?name=='$execution'].properties.status | [0]" -o tsv --only-show-errors)
+              case "$status" in
+                Succeeded) break ;;
+                Failed|Stopped|Canceled)
+                  echo "::error::Migration execution $execution ended with $status."
+                  exit 1 ;;
+              esac
+              sleep 8
+            done
+            [[ "${status:-}" == Succeeded ]] || { echo "::error::Migration execution $execution timed out."; exit 1; }
+            printf '%s succeeded\n' "$execution"
+          done
+          echo 'complete=true' >> "$GITHUB_OUTPUT"
+
+      - name: Apply workload plan and verify the release
+        if: steps.migrations.outputs.complete == 'true'
+        run: |
+          set -euo pipefail
+          release="$RUNNER_TEMP/staging-release"
+          tf() { terraform -chdir=deploy/azure/workloads "$@"; }
+          url=$(tf output -raw website_url)
+          [[ "$url" =~ ^https://smartlost-stg-web\.[a-z0-9.-]+\.azurecontainerapps\.io$ ]]
+
+          http_check() {
+            local path="$1" expected="$2" response="$release/probe-response" status
+            for attempt in 1 2 3; do
+              status=$(curl --silent --show-error --connect-timeout 10 --max-time 60 \
+                --output "$response" --write-out '%{http_code}' "$url$path") || status=000
+              if [[ "$status" == "$expected" ]]; then
+                printf '%s returned HTTP %s\n' "$path" "$status"
+                return 0
+              fi
+              sleep 3
+            done
+            echo "::error::$path returned HTTP $status, expected $expected."
+            return 1
+          }
+
+          verify() {
+            local config="$1" app name expected latest ready deadline observed
+            http_check /healthz 204 || return 1
+            http_check / 200 && grep -q '<title>SmartLost' "$release/probe-response" || return 1
+            http_check /api/categories 200 && jq -e 'type == "array"' "$release/probe-response" > /dev/null || return 1
+            http_check /api/listings 200 && jq -e '.items | type == "array"' "$release/probe-response" > /dev/null || return 1
+            http_check /api/auth/me 401 || return 1
+            while read -r app name; do
+              expected=$(jq -er --arg name "$name" '.images[$name]' "$config") || return 1
+              deadline=$((SECONDS + 120))
+              until (( SECONDS >= deadline )); do
+                observed=$(az containerapp show -g "$STAGING_GROUP" -n "smartlost-stg-$app" -o json --only-show-errors \
+                  --query '{image:properties.template.containers[0].image,latest:properties.latestRevisionName,ready:properties.latestReadyRevisionName}') || return 1
+                latest=$(jq -r '.latest // ""' <<< "$observed")
+                ready=$(jq -r '.ready // ""' <<< "$observed")
+                if [[ "$(jq -r .image <<< "$observed")" == "$expected" && -n "$latest" && "$latest" == "$ready" ]]; then
+                  break
+                fi
+                sleep 5
+              done
+              if [[ -z "$latest" || "$latest" != "$ready" || "$(jq -r .image <<< "$observed")" != "$expected" ]]; then
+                echo "::error::The $app revision did not become ready with the expected digest."
+                return 1
+              fi
+            done <<'APPS'
+          web frontend
+          auth auth-api
+          auth-outbox auth-worker
+          auth-email auth-worker
+          listings listings-api
+          photos listings-api
+          listings-outbox listings-worker
+          matching matching-api
+          APPS
+          }
+
+          if tf apply -input=false -no-color -lock-timeout=3m "$release/deploy.tfplan" &&
+            verify "$release/candidate.tfvars.json"; then
+            printf '[SmartLost staging](%s) deployed from `%s`.\n' "$url" "$GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          echo "::error::Staging rollout failed. Restoring the previous workload digests."
+          if tf plan -input=false -no-color -lock-timeout=3m -refresh=false -var-file="$release/rollback.tfvars.json" -out="$release/rollback.tfplan" \
+            > "$release/rollback-plan.log" 2>&1 &&
+            tf show -json "$release/rollback.tfplan" |
+              jq -e --slurpfile candidate "$release/rollback.tfvars.json" -f "$release/check-plan.jq" &&
+            tf apply -input=false -no-color -lock-timeout=3m "$release/rollback.tfplan" &&
+            verify "$release/rollback.tfvars.json"; then
+            echo 'Previous workload digests restored and verified.'
+          else
+            echo "::error::Staging rollback failed. Review the latest Container Apps revisions and workload state."
+          fi
+          exit 1
+
+      - name: Preserve the deployed release manifest
+        if: steps.migrations.outputs.complete == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: staging-release-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/staging-release/release.json
+          if-no-files-found: error

@@ -1,69 +1,63 @@
-# Deployment extension points
+# Azure staging releases
 
-The [Azure staging platform](../deploy/azure/README.md) defines a dedicated
-Terraform deployment in Sweden Central with a remote Azure Blob backend. The
-runbook covers the platform and the manual workload rollout to Container Apps.
-The GitHub deployment workflow remains pending. Inference stays on the AI
-machine behind the authenticated tunnel.
+[Azure staging](../deploy/azure/README.md) runs on Azure Container Apps with
+private PostgreSQL and a remote Terraform backend. GitHub Actions can deploy a
+successful push to protected `main` after the staging setup below. Inference
+uses the remote AI machine.
 
-[Member 6's UML and C4 deployment diagrams](diagrams/member-6/README.md) show the
-proposed CI infrastructure and Azure/local runtime placement as editable sources.
+## What runs on main
 
-`docs/examples/deploy.yml` lives outside the workflow
-directory, and every unimplemented step exits with a failure directly in the workflow YAML.
-A missing deployment implementation must never produce a successful deployment.
+1. [CI](../.github/workflows/ci.yml) builds, tests and scans the merge commit. The
+   container artifact includes the six SmartLost application images and three EF
+   migration images, their image IDs and their CycloneDX SBOMs.
+2. After `CI / Required` passes, the [staging workflow](../.github/workflows/deploy-staging.yml)
+   checks the current `main` commit and uses the artifact from that same run.
+   It checks the archive image IDs and publishes the images to staging ACR with
+   a commit/run tag. Deployment uses the returned SHA-256 digests.
+3. The workflow previews the rollout with the existing [workload Terraform root](../deploy/azure/workloads/)
+   and allows only application image updates. It then runs the existing private
+   Auth, Listings and Matching migration jobs and waits for each to succeed.
+4. Terraform applies the reviewed plan. The workflow checks the public website,
+   categories, listings and the Auth endpoint, and verifies the new revisions.
+   A failed rollout attempts to restore the previous application images and the
+   release still fails. Use backward-compatible migrations so both releases can
+   run against the resulting schema.
 
-CI already creates scanned images and CycloneDX SBOMs when service Dockerfiles exist. It retains
-image archives as Actions artifacts, without registry push permissions. PR container builds
-validate changes but must not deploy to trusted environments. After merge, a successful `main`
-revision is the promotion source.
+Staging releases run one at a time. RabbitMQ and Redis use the digests recorded
+in the existing workload state. Platform, service settings and stateful dependency
+changes use the [manual Terraform procedure](../deploy/azure/README.md).
 
-The intended release sequence is:
+## Enable automatic staging releases
 
-```text
-successful main CI → publish immutable scanned images → verify release provenance
-  → deploy staging → smoke tests → production environment approval
-  → deploy identical image digests → health verification
-  → rollback to recorded healthy digests if deployment/health fails → verify rollback
-```
+1. A repository admin selects **Settings → Environments → staging** and allows
+   deployments only from the `main` branch. Keep `CI / Required` on protected
+   `main`. See [GitHub setup](GITHUB_SETUP.md) and [GitHub environment settings](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments).
+2. Azure Terraform creates the deployment identity and scopes its release access
+   to staging ACR, the existing application and migration resources, and
+   `workloads.tfstate`. After the GitHub branch restriction is configured,
+   enable `github_staging_cd.enable_environment_federation` in the platform
+   inputs and apply a plan that adds the GitHub `staging` trust. [Azure OIDC setup](https://learn.microsoft.com/en-us/azure/developer/github/connect-from-azure-openid-connect)
+3. Add the following settings to the GitHub `staging` environment. In the
+   Terraform input JSON, preserve the current workload configuration including
+   SMTP. The workflow fills in the image digests and the CA file path.
 
-Before activating the template:
+| Kind | Name | Value |
+| --- | --- | --- |
+| Secret | `AZURE_CLIENT_ID` | Platform Terraform output `github_staging_client_id` |
+| Secret | `AZURE_TENANT_ID` | Staging Azure directory ID |
+| Secret | `AZURE_SUBSCRIPTION_ID` | Staging Azure subscription ID |
+| Secret | `STAGING_TFVARS_JSON` | Existing workload input JSON with `images` and `postgresql_ca_bundle_path` removed |
+| Secret | `STAGING_POSTGRESQL_CA_PEM` | Current Azure PostgreSQL CA bundle in PEM format |
+| Variable | `TFSTATE_STORAGE_ACCOUNT` | The staging Terraform state storage account |
+| Variable | `TFSTATE_CONTAINER` | The existing staging Terraform state container |
 
-1. Review the [Terraform platform plan](../deploy/azure/README.md) and confirm
-   subscription benefits, resource quotas and cost before provisioning. Keep
-   versioned deployment configuration under `deploy/`.
-2. Build .NET 10 Linux containers with multi-stage Dockerfiles, non-root users, small runtime
-   images and pinned base-image digests. Configure runtime limits, dependency readiness,
-   startup/liveness checks and restricted identities for the selected host. Kubernetes
-   manifests and version validation apply only if that hosting option is selected.
-3. Add a trusted `main` publishing job after **`CI / Required`**. Push once with commit/digest
-   identifiers, generate attestations and publish a manifest mapping each service to its image
-   digest and SBOM. Never rebuild between staging and production.
-4. Implement the release-verification step to verify the manifest's registry, signatures/provenance,
-   source repository, successful CI run, and commit reachable from protected `main`. A user-supplied
-   digest by itself is not sufficient authorization to deploy.
-5. Configure `staging`/`production` environments in GitHub with production required reviewers,
-   self-review disabled, and `main`-only deployment. Confirm the repository's plan supports
-   these controls. Configure least-privilege OIDC for each environment; avoid long-lived
-   kubeconfig/cloud keys. Authentication must persist across the job's deployment steps.
-6. Implement deployment steps with bounded rollout timeouts and smoke tests that exercise
-   critical routes and dependencies after staging rollout. Verify health with bounded retries,
-   ready-pod checks and external service probes; process start alone is not success.
-7. Record the previously healthy release before production mutation. Implement the rollback
-   step to restore that exact release after either rollout or health failure.
-   Keep the original job failed even when rollback succeeds. Surface rollback failure for
-   operator action. Use backward-compatible database migrations; image rollback cannot undo
-   destructive database/schema changes. Handle first-deployment failure explicitly when no
-   prior release exists.
-8. Validate failure cases in staging: rollout timeout, smoke failure, unhealthy release,
-   failed rollback and cancelled deployment. Configure independent cluster-level health
-   monitoring/remediation because a cancelled or lost GitHub runner cannot guarantee rollback.
-9. Copy `docs/examples/deploy.yml` to `.github/workflows/deploy.yml`, replace the authentication
-   placeholders with the provider's pinned OIDC action, implement the workflow steps, and set
-   repository variable `DEPLOYMENTS_ENABLED=true` only after review. The template supports manual promotion;
-   automatic promotion may be added later from successful `main` CI with the same provenance gate.
+Database, SMTP and AI credentials are read from Key Vault by the existing Azure
+runtime identities. The workflow authenticates to Azure via OIDC.
 
-The template serializes promotions (`cancel-in-progress: false`) and never deploys from a PR
-workflow. Kubernetes API compatibility and service contract compatibility become additional
-checks when manifests/contracts exist; today's compatibility matrix checks the .NET code across
-Linux, Windows and macOS.
+4. Set the repository Actions variable `DEPLOYMENTS_ENABLED=true`. Merge the
+   workflow through the usual PR and CI checks. The next eligible push to
+   `main` deploys after CI passes.
+
+See the [Azure runbook](../deploy/azure/README.md#prepare-the-github-deployment-identity)
+for platform inputs and plan commands. Production promotion and its approval
+settings are a separate rollout.

@@ -24,6 +24,21 @@ variable "registry_sku" {
   }
 }
 
+variable "key_vault_operator_ipv4_cidrs" {
+  description = "Public IPv4 addresses or CIDR ranges approved for operator access to the staging Key Vault."
+  type        = set(string)
+  default     = []
+
+  validation {
+    condition = alltrue([
+      for range in var.key_vault_operator_ipv4_cidrs :
+      can(cidrnetmask(strcontains(range, "/") ? range : "${range}/32")) &&
+      try(tonumber(split("/", range)[1]) > 0, !strcontains(range, "/"))
+    ])
+    error_message = "Use an IPv4 address or IPv4 CIDR range narrower than /0."
+  }
+}
+
 variable "postgresql_sku_name" {
   description = "AzureRM compute tier and SKU for the staging PostgreSQL server."
   type        = string
