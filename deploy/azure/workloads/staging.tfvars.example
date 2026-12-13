@@ -1,0 +1,24 @@
+subscription_id             = "<staging-subscription-id>"
+environment_name            = "<container-apps-environment>"
+registry_name               = "<staging-registry-name>"
+vault_name                  = "<staging-key-vault-name>"
+broker_storage_account_name = "<unique-storage-account>"
+postgresql_ca_bundle_path    = "/absolute/path/to/azure-postgresql-ca.pem"
+
+# Enable the Auth email worker once both SMTP secrets exist in Key Vault.
+# smtp = {
+#   host         = "smtp.example.com"
+#   port         = 587
+#   from_address = "smartlost@example.com"
+# }
+
+images = {
+  auth-api        = "<registry>.azurecr.io/smartlost/auth-api@sha256:<digest>"
+  auth-worker     = "<registry>.azurecr.io/smartlost/auth-worker@sha256:<digest>"
+  listings-api    = "<registry>.azurecr.io/smartlost/listings-api@sha256:<digest>"
+  listings-worker = "<registry>.azurecr.io/smartlost/listings-worker@sha256:<digest>"
+  matching-api    = "<registry>.azurecr.io/smartlost/matching-api@sha256:<digest>"
+  frontend        = "<registry>.azurecr.io/smartlost/frontend@sha256:<digest>"
+  rabbitmq        = "<registry>.azurecr.io/smartlost/rabbitmq@sha256:<digest>"
+  redis           = "<registry>.azurecr.io/smartlost/redis@sha256:<digest>"
+}

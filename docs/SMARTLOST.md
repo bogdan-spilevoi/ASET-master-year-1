@@ -6,7 +6,7 @@ Planul curent folosește Azure în Switzerland North pentru interfață, API-uri
 date, iar Qwen și DINOv3 rulează local printr-un tunel HTTPS autentificat.
 Găzduirea pentru prezentare durează cel mult o lună și acceptă pornirea la cerere.
 [Planul Azure actual](AZURE_STUDENT_ARCHITECTURE.md) descrie resursele partajate
-cu SmartRemoteManager, beneficiile gratuite și automatizarea prin CI.
+beneficiile gratuite și automatizarea prin CI.
 Schițele inițiale de mai jos păstrează contextul proiectului; cerințele și
 sursele PlantUML actualizate descriu separarea dintre cloud Matching și AI local.
 Starea implementării este documentată în [README](../README.md).
@@ -328,7 +328,7 @@ nu presupune că există deja reduceri, privilegii sau integrări cu sistemele c
 | Testare | Teste pentru AuthService și building blocks; Coverlet, praguri strict peste 80% și respingerea suitelor goale/nepromovate | Integrare pe PostgreSQL real și testele viitoarelor servicii |
 | Securitate | Gitleaks, Trivy, actionlint, audit NuGet, Dependabot | Validarea noilor dependențe și configurații prin aceleași gate-uri |
 | Docker | Dockerfile AuthService, Compose cu API/PostgreSQL, exemple `appsettings`, `.dockerignore`, pași CI pentru scanare imagini și SBOM | Containere pentru viitoarele servicii |
-| CD | Plan și template inactiv în `docs/examples/deploy.yml` | Registry, OIDC, infrastructură, aprobări, deploy, smoke tests și rollback |
+| CD | Workflow GitHub Actions pentru Azure staging, după trecerea CI pe `main` | [Configurarea și activarea deploy-ului](DEPLOYMENT.md) |
 | Cloud/date | PostgreSQL configurat local pentru AuthService; fără resurse cloud implementate | Bazele Listings/Matching, Blob Storage, Terraform și AKS |
 
 Build-ul, formatarea și unit tests sunt configurate pentru Linux, Windows și macOS;

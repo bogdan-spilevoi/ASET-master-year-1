@@ -85,6 +85,12 @@ analysis requests. The suggestions feed lets Lost owners review Found candidates
 for rank and Listings for visibility, current revisions and review history. Apply `AddSuggestionDismissals` before using
 the feed. [Listings API contract](SmartLost.ListingsService.Api/README.md#suggestions-and-not-my-item)
 
+## Azure staging
+
+The [Azure runbook](../../../deploy/azure/README.md) deploys Listings behind the
+public frontend, with a separate internal listener for Matching photo reads and
+a worker for RabbitMQ outbox delivery.
+
 ## Development
 
 From the repository root, using the pinned SDK:

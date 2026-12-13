@@ -13,6 +13,7 @@ and the hosted runners' native shells. Start with the [repository README](../REA
 | [`ci.yml`](workflows/ci.yml): `revisions` | Select the current revision and changed-code baseline; enforce service communication documentation review |
 | [`ci.yml`](workflows/ci.yml): `validate` | Call the reusable workflow once for the selected revision |
 | [`ci.yml`](workflows/ci.yml): `required` | Expose the stable `CI / Required` merge gate |
+| [`deploy-staging.yml`](workflows/deploy-staging.yml) | Publish the images from the successful `main` run, run private migration jobs, apply the staging Terraform plan and smoke-test Azure |
 | [`validate-commit.yml`](workflows/validate-commit.yml): `build-test` | Microservice solution inventory, locked restore, build, formatting/analyzers, Coverlet/unit tests, integration tests, passing-test checks |
 | [`validate-commit.yml`](workflows/validate-commit.yml): `security` | Workflow lint, Gitleaks, Trivy, container creation and SBOMs |
 
@@ -52,7 +53,10 @@ assess until those files exist.
 
 TRX and Coverlet Cobertura reports are retained as `tests-<commit>-<OS>` for 14 days. If Dockerfiles
 exist, scanned image archives, CycloneDX SBOMs and a manifest mapping the commit to Dockerfiles
-are retained as `containers-<commit>` for 7 days. Packaging builds the service and infrastructure images from the repository root and builds the Angular/Nginx image with `frontend/` as its context. It does not push images to a registry or deploy them.
+are retained as `containers-<commit>` for 7 days. Packaging builds the service and infrastructure
+images from the repository root and builds the Angular/Nginx image with `frontend/` as its
+context. On a push to `main`, CI also builds and scans the three database migration
+images. Staging deployment reads that same run's artifact after the required gate passes.
 The final aggregate gate is unchanged by individual job or matrix names.
 
 ## Coverlet coverage and test gates
@@ -192,8 +196,7 @@ Actions are pinned by commit; scanner binaries (Gitleaks, Trivy, actionlint) are
 and checksum directly in the security job. Dependabot is configured for Actions, NuGet and
 Docker. SDK and scanner version/checksum updates require a deliberate change to their configuration.
 
-The [main ruleset](main-ruleset.json) needs administrator activation as described in
-[GitHub setup](../docs/GITHUB_SETUP.md). The [deployment example](../docs/examples/deploy.yml)
-is outside the workflow directory; every unfinished step exits with failure. Complete the
-[deployment guide](../docs/DEPLOYMENT.md) before activation. No README-writing automation exists;
-future automation must follow [AGENTS.md](../AGENTS.md#readme-automation).
+See [GitHub setup](../docs/GITHUB_SETUP.md) for the administrator-managed
+[main ruleset](main-ruleset.json). Complete the
+[staging deployment setup](../docs/DEPLOYMENT.md) before enabling deployments.
+Any future README-writing automation must follow [AGENTS.md](../AGENTS.md#readme-automation).

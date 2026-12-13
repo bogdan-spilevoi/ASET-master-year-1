@@ -372,7 +372,7 @@ jobs:
     name: Security and container artifacts
     needs: build-test
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45
     defaults:
       run:
         working-directory: source
@@ -424,7 +424,7 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
-          $dockerfiles = @(foreach ($root in @('src/Services', 'deploy/kubernetes/images')) {
+          $dockerfiles = @(foreach ($root in @('src/Services', 'deploy/kubernetes/images', 'deploy/azure/images')) {
             if (Test-Path $root) {
               Get-ChildItem $root -Recurse -Filter Dockerfile -File |
                 Where-Object { $_.FullName -notmatch '[/\\](bin|obj)[/\\]' } |
@@ -441,17 +441,50 @@ jobs:
           $output = 'artifacts/containers'
           New-Item -ItemType Directory -Force $output | Out-Null
           $sha = (git rev-parse HEAD).Trim()
+          $paths = @($dockerfiles | ForEach-Object {
+            [IO.Path]::GetRelativePath((Get-Location).Path, $_.FullName).Replace('\', '/')
+          })
+          $manifest = @{ commit = $sha; services = $paths; release = @{} }
+          $runtime = @{
+            'src/Services/Auth/SmartLost.AuthService.Api/Dockerfile' = 'auth-api'
+            'src/Services/Auth/SmartLost.AuthService.Worker/Dockerfile' = 'auth-worker'
+            'src/Services/Listings/SmartLost.ListingsService.Api/Dockerfile' = 'listings-api'
+            'src/Services/Listings/SmartLost.ListingsService.Worker/Dockerfile' = 'listings-worker'
+            'src/Services/Matching/SmartLost.MatchingService.Api/Dockerfile' = 'matching-api'
+            'frontend/Dockerfile' = 'frontend'
+          }
+          $releaseBuild = $env:GITHUB_EVENT_NAME -eq 'push' -and $env:GITHUB_REF -eq 'refs/heads/main'
+
+          function Save-ValidatedImage([string] $Tag, [string] $Name, [string] $ReleaseName) {
+            trivy image --exit-code 1 --severity HIGH,CRITICAL --scanners vuln,secret $Tag
+            trivy image --format cyclonedx --output "$output/$Name.sbom.json" $Tag
+            docker save --output "$output/$Name.tar" $Tag
+            if ($ReleaseName) {
+              $manifest.release[$ReleaseName] = @{
+                archive = "$Name.tar"
+                tag = $Tag
+                image_id = (docker image inspect --format '{{.Id}}' $Tag).Trim()
+              }
+            }
+          }
+
           for ($index = 0; $index -lt $dockerfiles.Count; $index++) {
             $tag = "aset-ci/service-$index`:$sha"
             $context = if ($dockerfiles[$index].Directory.Name -eq 'frontend') { 'frontend' } else { '.' }
             docker build --pull --file $dockerfiles[$index].FullName --tag $tag $context
-            trivy image --exit-code 1 --severity HIGH,CRITICAL --scanners vuln,secret $tag
-            trivy image --format cyclonedx --output "$output/service-$index.sbom.json" $tag
-            docker save --output "$output/service-$index.tar" $tag
+            $releaseName = if ($releaseBuild) { $runtime[$paths[$index]] }
+            Save-ValidatedImage $tag "service-$index" $releaseName
           }
-          @{ commit = $sha; services = @($dockerfiles | ForEach-Object {
-            [IO.Path]::GetRelativePath((Get-Location).Path, $_.FullName).Replace('\', '/')
-          }) } | ConvertTo-Json -Depth 3 | Set-Content "$output/manifest.json"
+          if ($releaseBuild) {
+            foreach ($service in @('Auth', 'Listings', 'Matching')) {
+              $name = "$($service.ToLowerInvariant())-migrations"
+              $tag = "aset-ci/$name`:$sha"
+              docker build --pull --target migrations --file "src/Services/$service/SmartLost.${service}Service.Api/Dockerfile" --tag $tag .
+              Save-ValidatedImage $tag $name $name
+            }
+            if ($manifest.release.Count -ne 9) { throw 'Expected six runtime and three migration images.' }
+          }
+          $manifest | ConvertTo-Json -Depth 5 | Set-Content "$output/manifest.json"
       - name: Store validated container artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

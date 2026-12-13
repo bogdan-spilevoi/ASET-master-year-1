@@ -141,14 +141,16 @@ Matching owns the `matchingservice` PostgreSQL database. Only Matching accesses 
 The database runs PostgreSQL 16.16 with pgvector 0.8.7 from the digest-pinned
 `pgvector/pgvector:0.8.7-pg16-trixie` image in Compose, Kubernetes and the integration
 tests. Auth and Listings keep their own `postgres:16-alpine` databases without pgvector.
-The `EnablePgvector` migration creates the `vector` extension (superuser required; the local
-`matchingservice` user is one) and does not change the `real[]` column, so existing DINOv3
+The `EnablePgvector` migration reuses an installed `vector` extension or installs it if absent.
+On Azure, the database bootstrap installs it before the scoped migration role runs. The
+migration keeps the `real[]` column, so existing DINOv3
 embeddings remain usable without re-uploading photos or rerunning inference. Cosine distance
 is `"Vector"::vector <=> @query::real[]::vector`. The migration also runs `REINDEX TABLE`
 on the five Matching tables (including `__EFMigrationsHistory`): text indexes built by the
 former Alpine (musl) image are misordered under the Debian (glibc) collation, and without the
 rebuild an existing embedding is no longer found by its photo/model index. Its `Down` drops the
-extension without `CASCADE` and keeps the vectors. Visual search ranks inside PostgreSQL.
+extension without `CASCADE` and keeps the vectors. On Azure that rollback requires the
+extension owner. Visual search ranks inside PostgreSQL.
 The development hybrid demo reads vectors for its in-process scoring.
 
 There are no foreign keys to Listings or Auth. Photo access goes through Listings using the
@@ -328,6 +330,12 @@ The local overlay sets `Development` for Swagger and the demo endpoints. Postgre
 `matching-db:5432`. `deploy matching` starts the shared Redis cache and continues with a warning if readiness times out.
 `POST /api/matching/demo/seed` deletes every Matching row. Run it only against a
 disposable Kubernetes database.
+
+## Azure staging
+
+The [Azure runbook](../../../deploy/azure/README.md) deploys an internal Matching
+API with hosted consumers and workers, private PostgreSQL and Redis, and HTTPS
+inference through the remote AI tunnel.
 
 ## Health endpoints (all environments)
 

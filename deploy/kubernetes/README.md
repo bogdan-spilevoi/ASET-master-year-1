@@ -125,7 +125,7 @@ prints a warning and reports the rollout as successful.
 | [base/listings/worker-deployment.yaml](base/listings/worker-deployment.yaml) | One Publish worker, no Service or published port; JSON/Secret shared with Listings. |
 | [base/rabbitmq/](base/rabbitmq/) | Internal headless Service and broker StatefulSet/PVC; AMQP 5672, management 15672. |
 | [monitoring/](monitoring/) | Optional local Grafana dashboard and Prometheus collection and alerts. RabbitMQ exposes its metrics on internal port 15692. |
-| [images/rabbitmq/Dockerfile](images/rabbitmq/Dockerfile) | Digest-pinned broker with patched Ubuntu apt libraries. The upstream entrypoint starts RabbitMQ directly as the `rabbitmq` user. The image omits the unused Pebble supervisor. |
+| [images/rabbitmq/Dockerfile](images/rabbitmq/Dockerfile) | Digest-pinned broker with patched Ubuntu APT and GNU C Library packages. The upstream entrypoint starts RabbitMQ directly as the `rabbitmq` user. The image omits the unused Pebble supervisor. |
 | [local/auth/.env.example](local/auth/.env.example) | Placeholder Auth DB password, connection string and 32+ char `jwt-signing-key`; never a checked-in Secret. |
 | [local/rabbitmq/.env.example](local/rabbitmq/.env.example) | Separate ignored broker credentials/cookie file. |
 | [overlays/local/kustomization.yaml](overlays/local/kustomization.yaml) | `smartlost` namespace, three Auth and Listings replicas each, two Matching replicas, Auth and Listings NodePorts, and the Matching Development patch. |
@@ -134,7 +134,7 @@ prints a warning and reports the rollout as successful.
 | [migrations/auth-job.yaml](migrations/auth-job.yaml) | Explicit Auth migration bundle; one attempt, five-minute deadline. |
 | [migrations/listings-job.yaml](migrations/listings-job.yaml) | Explicit Listings migration bundle; one attempt, five-minute deadline. |
 | [local/.env.example](local/.env.example) | Placeholder credentials for ignored Listings `.env`; never a checked-in Secret. |
-| [Auth Dockerfile](../../src/Services/Auth/SmartLost.AuthService.Api/Dockerfile) | Default `runtime` API target and opt-in `migrations` target, sharing the patched `10.0.15` runtime base. |
+| [Auth Dockerfile](../../src/Services/Auth/SmartLost.AuthService.Api/Dockerfile) | Default `runtime` API target and opt-in `migrations` target, sharing the patched `10.0.16` runtime base. |
 | [base/matching/](base/matching/) | Matching API Deployment/ClusterIP Service, settings and environment ConfigMaps, and its own PostgreSQL StatefulSet/headless Service; every object is labeled `smartlost/service=matching`. |
 | [base/redis/](base/redis/) | Shared query-cache Deployment and ClusterIP Service `redis:6379`; no PVC, NodePort or host mapping. |
 | [local/redis/.env.example](local/redis/.env.example) | Placeholder password and `ConnectionStrings__Redis` value for the ignored `local/redis/.env`. |

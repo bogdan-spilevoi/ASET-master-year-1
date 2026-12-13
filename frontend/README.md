@@ -46,6 +46,12 @@ From the repository root, use `./k8s.sh up` for a configured new cluster. With A
 
 Open [SmartLost](http://localhost:4200). Keep the forwarding command running while using the site. The [Deployment and Service](../deploy/kubernetes/base/web/) run one Nginx replica in the smartlost namespace.
 
+## Azure staging
+
+The [Azure workload runbook](../deploy/azure/README.md) deploys this same-origin
+frontend with public HTTPS. The workload config adapts the Nginx API upstreams
+to the internal Container Apps domains. The staging website URL is a Terraform output.
+
 ## Develop with live reload
 
 With Auth and Listings reachable locally on ports 5080 and 5082, use Node 24.15+ in the 24.x series and npm. Stop the web port-forward first, or choose another dev port with `npm start -- --port 4201`.

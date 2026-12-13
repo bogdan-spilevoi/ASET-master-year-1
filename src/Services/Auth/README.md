@@ -61,6 +61,13 @@ The confirmation Outbox payload (v2) contains the recipient, encrypted token and
 The email worker renders the subject, text and HTML at delivery time with `AuthEmailComposer`.
 See [worker setup and upgrade](SmartLost.AuthService.Worker/README.md#confirmation-email-delivery).
 
+## Azure staging
+
+The [Azure runbook](../../../deploy/azure/README.md) deploys the Auth API behind
+the public frontend and runs the identity outbox worker against RabbitMQ.
+The [verification email setup](../../../deploy/azure/README.md#enable-staging-verification-email)
+adds the separate email worker with SMTP credentials from Key Vault.
+
 ## Container security maintenance
 
 The [API Dockerfile](SmartLost.AuthService.Api/Dockerfile) and

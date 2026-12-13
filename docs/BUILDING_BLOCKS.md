@@ -1,7 +1,7 @@
 # SmartLost building blocks
 
 Reusable .NET 10 class libraries adapted from the result, entity, domain-event, pagination, pipeline and Outbox patterns in
-SmartRemoteManager. Services consume them through `ProjectReference` in this repository.
+the services in this repository. Services consume them through `ProjectReference`.
 They contain technical primitives and own no database, service entities or business rules.
 
 ## Projects and boundaries

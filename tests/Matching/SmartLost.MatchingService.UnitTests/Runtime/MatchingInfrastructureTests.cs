@@ -133,13 +133,14 @@ public sealed class MatchingInfrastructureTests
         Migration migration = assembly.CreateMigration(entry.Value, context.Database.ProviderName!);
         Assert.NotNull(migration.TargetModel!.FindEntityType(typeof(ImageEmbedding).FullName!));
         Assert.Empty(migration.UpOperations.OfType<AlterColumnOperation>());
-        Assert.NotNull(Assert.Single(migration.UpOperations.OfType<AlterDatabaseOperation>()).FindAnnotation("Npgsql:PostgresExtension:vector"));
+        Assert.Empty(migration.UpOperations.OfType<AlterDatabaseOperation>());
         Assert.Equal(5, migration.UpOperations.OfType<SqlOperation>().Count(operation => operation.Sql.StartsWith("REINDEX TABLE ", StringComparison.Ordinal)));
         Assert.NotNull(Assert.Single(migration.DownOperations.OfType<AlterDatabaseOperation>()).OldDatabase.FindAnnotation("Npgsql:PostgresExtension:vector"));
 
         const string MapCoordinatesMigration = "20261128115324_MapCoordinates";
         IMigrator migrator = context.GetService<IMigrator>();
         string up = migrator.GenerateScript(MapCoordinatesMigration, entry.Key);
+        Assert.Contains("IF NOT EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'vector') THEN", up, StringComparison.Ordinal);
         Assert.Contains("CREATE EXTENSION IF NOT EXISTS vector;", up, StringComparison.Ordinal);
         Assert.Contains("REINDEX TABLE \"ImageEmbeddings\";", up, StringComparison.Ordinal);
         Assert.DoesNotContain("ALTER TABLE", up, StringComparison.Ordinal);

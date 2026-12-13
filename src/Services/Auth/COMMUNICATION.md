@@ -302,7 +302,31 @@ on `http://localhost:8025` through `./k8s.sh ui mailpit`.
 - [Worker host](SmartLost.AuthService.Worker/Program.cs) and [worker operation and receiver contract](SmartLost.AuthService.Worker/README.md)
 - [Auth Kubernetes manifests](../../../deploy/kubernetes/base/auth), [Mailpit manifests](../../../deploy/kubernetes/base/mailpit) and [Auth migration Job](../../../deploy/kubernetes/migrations/auth-job.yaml)
 
+## Azure staging runtime
+
+[Workload configuration](../../../deploy/azure/workloads/)
+
+```mermaid
+flowchart LR
+    Browser -->|"1. HTTPS browser session"| Frontend[Public Nginx]
+    Frontend -->|"2. /api/auth through internal HTTPS"| Auth[Auth API]
+    Auth -->|"3. Account and outbox transaction"| DB[(Private Auth PostgreSQL)]
+    Worker[Auth identity worker] -->|"4. Claim committed events"| DB
+    Worker -->|"5. Publish and await broker confirmation"| Broker[Internal RabbitMQ]
+    Worker -->|"6. Complete delivery or schedule retry"| DB
+    Email[Auth email worker when enabled] -->|"7. Claim confirmation email outbox rows"| DB
+    Vault[Azure Key Vault] -->|"8. Supply SMTP credentials and confirmation key"| Email
+    Email -->|"9. Submit verification email over STARTTLS"| SMTP[Configured SMTP relay]
+    Email -->|"10. Complete delivery or schedule retry"| DB
+```
+
+Nginx maps the configured public origin to the routed Auth origin and preserves
+browser fetch metadata. The staging `smtp` Terraform input enables the email worker.
+Its links point to the public frontend's confirmation route.
+
 ## Review notes
+
+- The .NET runtime and shared cryptography dependency updates preserve the Auth API, database, worker and RabbitMQ interactions documented above.
 
 - 2026-12-03: Compose publishes the Auth API as `127.0.0.1:8080:8080` and
   PostgreSQL as `127.0.0.1:5432:5432`. The API and email worker still use

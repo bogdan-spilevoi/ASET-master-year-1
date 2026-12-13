@@ -1,8 +1,15 @@
 # SmartLost Azure and local AI architecture
 
+The [Azure staging plan](../deploy/azure/README.md) supersedes this initial
+proposal for region, resource ownership, frontend hosting and initial costs.
+It defines a dedicated Sweden Central platform. The earlier shared-resource
+pricing below is historical. The authenticated tunnel remains the inference path.
+
+## Initial October proposal
+
 Status: **proposal, not deployed**. Updated **17 October 2026** after the user selected
 Switzerland North, local AI through a tunnel, at most one month in the same student
-subscription as SmartRemoteManager, and HTTP cold starts after inactivity.
+subscription as the existing shared application, and HTTP cold starts after inactivity.
 This replaces the earlier Azure VM proposal and its multi-month cost assumptions.
 
 ## Recommended resources
@@ -12,7 +19,7 @@ private PostgreSQL databases, private Blob Storage and Key Vault**. Qwen and
 DINOv3 execute on the user's computer; cloud Matching owns projections, cached
 vectors, relevance calculation and processing state.
 
-Prefer reusing the existing SmartRemoteManager foundation below. Its Terraform
+Prefer reusing the existing the existing shared application foundation below. Its Terraform
 configuration was inspected, but live existence, permissions, benefit coverage
 and spare capacity have not been authenticated. Shared resources remain owned
 by their original Terraform state; read them as data sources in SmartLost.
@@ -38,7 +45,7 @@ the regional backend/data target, not exclusive frontend content residency.
 Validate the supported Static Web Apps resource location before provisioning.
 See Microsoft's [global hosting explanation](https://learn.microsoft.com/en-us/azure/static-web-apps/faq#how-do-i-ensure-my-app-is-deployed-to-a-specific-azure-region).
 
-A shared PostgreSQL server requires capacity checks alongside SmartRemoteManager.
+A shared PostgreSQL server requires capacity checks alongside the existing shared application.
 Use small service connection pools and no warm minimum; release connections while
 waiting for inference. Do not alter the other application's tables or grants.
 The reference targets PostgreSQL 17 while Auth integration fixtures currently use
@@ -53,7 +60,7 @@ usage deducted from credit** separately. Benefits are not duplicated per project
 | --- | --- | --- |
 | ACR Standard | One Standard registry with 100 GB and 10 webhooks for 12 months | Existing eligible registry usage within the allowance can be free. USD 0.6666/day is its retail fallback, not necessarily its student bill. |
 | PostgreSQL Flexible Server | 750 B1ms hours/month, 32 GB storage and 32 GB backup for 12 months | Share one eligible server within its limits; three databases do not confer three server allowances. |
-| Container Apps Consumption | 180,000 vCPU-seconds, 360,000 GiB-seconds and 2 million requests/month | Ongoing grant shared with SmartRemoteManager and jobs. Scale-to-zero does not remove networking or log charges. |
+| Container Apps Consumption | 180,000 vCPU-seconds, 360,000 GiB-seconds and 2 million requests/month | Ongoing grant shared with the existing shared application and jobs. Scale-to-zero does not remove networking or log charges. |
 | Static Web Apps Free | Ongoing Free plan with included HTTPS | Check actual size/bandwidth limits and use direct API calls with CORS. |
 | Blob Storage / Key Vault | Limited introductory allowances in the general free-service catalogue | Confirm actual subscription eligibility and covered meters before setting cost to zero. |
 | Networking and logging | Not made free by the Container Apps compute grant | Shared load-balancer/IP and log charges still count on the subscription bill. |
@@ -81,7 +88,7 @@ Spare subscription grants may cover this compute. Use **USD 5 to 10 incremental
 spend as a planning target**, including modest storage/logging/traffic, subject
 to deployment measurements. It is not a quote or hard cap. Existing foundation
 charges are not zero because they are reused. Compare the combined bill with the
-measured SmartRemoteManager baseline; local Terraform is not an actual invoice.
+measured the existing shared application baseline; local Terraform is not an actual invoice.
 
 ## Local inference and availability
 
@@ -196,7 +203,7 @@ The requirements and affected text diagrams must represent cloud Matching callin
 an explicit local AI runtime through an external relay. The earlier exclusive
 Azure-inference requirement is superseded by the user's choice.
 
-Inspected: repository code/CI/containers, SmartRemoteManager Terraform/workflows,
+Inspected: repository code/CI/containers, the existing shared application Terraform/workflows,
 official offers and public retail rates. Not performed: authenticated Azure
 benefit/capacity checks, shared resource mutation, Terraform plan/apply,
 deployment, migrations, inference or application tests.

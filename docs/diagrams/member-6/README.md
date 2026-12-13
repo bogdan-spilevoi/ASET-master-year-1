@@ -70,7 +70,7 @@ The intended release order remains the architecture document's order:
    readiness and the critical hybrid flow, recording local AI status separately.
 
 Entra federation needs an initial trusted bootstrap for this repository. It does
-not grant access merely because SmartRemoteManager already has OIDC. Runtime/job
+not grant access merely because another application already has OIDC. Runtime/job
 managed identities have narrowly scoped registry, Key Vault and Blob permissions.
 Database credentials use distinct service runtime/migrator roles. Secret sync
 does not itself rotate the corresponding database password.
@@ -90,7 +90,7 @@ failed after a successful image rollback; schemas are not automatically reversed
 Shared ACR, Container Apps environment/VNet and PostgreSQL retain their original
 Terraform owner. SmartLost may add only its own apps/jobs, repositories, databases,
 roles and scoped supporting resources. Never manage a shared resource from two
-states or modify SmartRemoteManager's tables/grants. Backend storage reuse also
+states or modify another application's tables/grants. Backend storage reuse also
 requires a unique SmartLost state key and authorised access.
 
 The diagram groups API apps to keep the release view readable. The C4 view expands
@@ -176,7 +176,7 @@ tunnel, not only successful fallback.
 
 The architecture checks active 12-month ACR Standard and PostgreSQL allowances
 before applying retail prices, plus the ongoing Container Apps grant and Static
-Web Apps Free. Benefits and capacity are shared with SmartRemoteManager and do
+Web Apps Free. Benefits and capacity are shared with another application and do
 not multiply per diagram, database or project. Reused infrastructure can still
 incur charges; networking, logs and excess usage are not made free by app
 scale-to-zero. These diagrams contain no promise of a zero bill or proven SLA.

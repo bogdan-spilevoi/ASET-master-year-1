@@ -95,7 +95,7 @@ unit suite check their respective models and collect generated-code coverage.
 The [current hosting proposal](docs/AZURE_STUDENT_ARCHITECTURE.md) uses globally
 distributed static frontend hosting, APIs and persistent data in Switzerland North,
 with Qwen/DINOv3 on a local host through an authenticated HTTPS tunnel. It targets up to one month, accepts HTTP
-cold starts and accounts for student free benefits shared with SmartRemoteManager.
+cold starts and accounts for student free benefits shared with other applications.
 Cloud deployment remains a proposal. Local Kind uses the authenticated laptop inference API.
 
 The optional MediatR aspects can be combined in this order:
@@ -390,15 +390,16 @@ after the pinned base image. The CI Trivy image gate fails on HIGH/CRITICAL find
 The standalone `AIModels/` folder is also excluded from the AuthService image build context.
 Compose mounts the ignored Docker settings file read-only at runtime.
 
-All application runtime Dockerfiles update inherited Ubuntu `apt` and
-`libapt-pkg6.0t64` packages for [USN-8996-1 / CVE-2026-109518](https://ubuntu.com/security/notices/USN-8996-1).
-They use HTTPS package sources during the update, require both packages to be at least
-`2.8.4ubuntu0.1`, clear package lists and then run the application as a non-root user.
+Auth and Listings runtime Dockerfiles patch inherited Ubuntu APT and GNU C Library
+packages. They use HTTPS package sources, require APT packages at least
+`2.8.4ubuntu0.1` and GNU C Library packages at least `2.39-0ubuntu8.13`, clear
+package lists, and then run the application as a non-root user.
+[APT advisory](https://ubuntu.com/security/notices/USN-8996-1) · [GNU C Library advisory](https://ubuntu.com/security/notices/USN-9730-1)
 If the fixed packages are unavailable, image build fails. Existing Trivy HIGH/CRITICAL
 and secret-scan failure gates remain enabled; updating NuGet packages alone cannot fix
 an inherited operating-system package.
 Both Auth (`SmartLost.AuthService.Api/Dockerfile`, `SmartLost.AuthService.Worker/Dockerfile`)
-and Listings pin their `10.0.401` SDK and ASP.NET `10.0.15` runtime digests, run as the
+and Listings pin their `10.0.401` SDK and ASP.NET `10.0.16` runtime digests, run as the
 built-in non-root `app` user (UID/GID `1654`), and expose an opt-in EF `migrations`
 bundle target for Kubernetes migration Jobs, including the patched .NET runtime for
 [GHSA-p3jp-9v83-76w9](https://github.com/dotnet/runtime/security/advisories/GHSA-p3jp-9v83-76w9).
@@ -604,7 +605,8 @@ with `Jwt__SigningKey` and the separate `auth-email-protection` Secret for API a
 explicit `auth-migrate` and `listings-migrate` EF bundle Jobs run before the applications.
 Both Auth and Listings API/worker Dockerfiles build separate images (`runtime` and opt-in
 `migrations` targets) alongside the [patched broker Dockerfile](deploy/kubernetes/images/rabbitmq/Dockerfile).
-The broker image runs RabbitMQ directly and removes the unused Pebble executable affected by CVE-2026-97054.
+The broker image runs RabbitMQ directly, patches APT and GNU C Library, and removes the
+unused Pebble executable affected by CVE-2026-97054.
 
 Matching runs [two API pods and its own PostgreSQL StatefulSet](deploy/kubernetes/README.md#matching-api-and-postgresql)
 in the same `smartlost-local` cluster and `smartlost` namespace. The API has an internal
@@ -672,8 +674,9 @@ dotnet ef migrations has-pending-model-changes --project src/Services/Auth/Smart
 
 The [AuthService database guide](docs/AUTHSERVICE.md#database-and-migrations) contains
 connection setup, migration creation/application and SQL generation commands. Design-time
-commands use the Infrastructure factory without running API startup. Migration
-application is an explicit operation; no deployment workflow is active.
+commands use the Infrastructure factory without running API startup. Local migration
+application is explicit. The gated [Azure staging workflow](docs/DEPLOYMENT.md)
+runs the private migration jobs before rolling out service images.
 
 The checked-in EF migrations are the source of truth. See
 [manual application commands](docs/AUTHSERVICE.md#apply-the-refresh-token-migration-yourself).
@@ -874,7 +877,7 @@ Container validation also builds the Angular production bundle from the npm lock
 
 | Area | Current configuration |
 | --- | --- |
-| SDK / target | SDK **10.0.401** pinned exactly in `global.json` and Docker build images; backend targets `net10.0`; Auth runtime uses `aspnet:10.0`, Listings runtime uses `aspnet:10.0.15`; Listings base images are also pinned by manifest digest |
+| SDK / target | SDK **10.0.401** pinned exactly in `global.json` and Docker builds. The backend targets `net10.0`. Auth, Listings and Matching runtime images use digest-pinned ASP.NET **10.0.16**. |
 | Style / analysis | `.editorconfig`, .NET 10 recommended analyzers, nullable references, warnings as errors |
 | Dependencies | Locked restore and direct/transitive NuGet auditing; lock files required with projects; local `dotnet-ef` 10.0.12 and `NMF-Ecore2Code` 2.0.467 pinned in `.config/dotnet-tools.json`; Auth, Listings and Matching Modeling reference `NMF-Basics` 2.0.467 |
 | Tests / coverage | All tests must pass; unit tests check Auth migration/model drift, PostgreSQL SQL generation and the NMF Auth and Listings models; **Coverlet** collects unit line coverage; inline workflow gates require **strictly above 80%** overall and on changed executable code; declaration-only interfaces, enums, empty records without primary constructors/members and const-only static classes are recognized regardless of location; 20 inline classifier regression checks, including optional interface method parameters, run before missing-file exceptions |
@@ -959,9 +962,9 @@ After adding projects, apply formatting locally with `dotnet format Aset.slnx`.
 The [main ruleset](.github/main-ruleset.json) is checked in; **activation on GitHub has not been verified**.
 It requires an up-to-date PR, an independent approval, resolved discussions and `CI / Required`,
 and blocks force-push/deletion. An administrator must complete [GitHub setup](docs/GITHUB_SETUP.md).
-Workflow files exist, but a successful hosted CI run has not been verified. No deployment or
-README-writing workflow is active; the [deployment template](docs/examples/deploy.yml) is
-outside `.github/workflows/` and its unfinished inline steps fail until implemented.
+The [Azure staging workflow](docs/DEPLOYMENT.md) deploys the validated `main`
+commit after `CI / Required` passes when the staging environment, Azure identity
+and deployment switch are configured. No README-writing workflow is configured.
 
 ## Development conventions
 
@@ -1041,6 +1044,7 @@ change as code/configuration, using relative links and verified, secret-safe exa
 - [Infrastructure, coverage and contributor onboarding](.github/README.md)
 - [C# coding standards](docs/CODING_STANDARDS.md)
 - [GitHub protections and security setup](docs/GITHUB_SETUP.md)
+- [Azure staging runbook for Terraform, database setup and Container Apps workloads](deploy/azure/README.md)
 - [Deployment plan and activation requirements](docs/DEPLOYMENT.md)
 - [Azure student resource/CI proposal and USD 100 budget assumptions](docs/AZURE_STUDENT_ARCHITECTURE.md)
 - [AuthService module README](docs/AUTHSERVICE.md)
