@@ -44,6 +44,24 @@ variable "smtp" {
   }
 }
 
+variable "outbox_scaler_secrets" {
+  description = "Key Vault secret names for the optional Auth and Listings PostgreSQL scale rules."
+  type = object({
+    auth     = optional(string)
+    listings = optional(string)
+  })
+  default  = {}
+  nullable = false
+
+  validation {
+    condition = alltrue([
+      for secret_name in values(var.outbox_scaler_secrets) :
+      secret_name == null ? true : can(regex("^[A-Za-z0-9-]{1,127}$", secret_name))
+    ])
+    error_message = "Use valid Key Vault secret names for the outbox scaler connections."
+  }
+}
+
 variable "images" {
   description = "Scanned runtime image references from the staging ACR, pinned by SHA-256 digest."
   type        = map(string)

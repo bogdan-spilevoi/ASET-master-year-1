@@ -38,6 +38,15 @@ resource "azurerm_container_app" "service" {
     }
   }
 
+  dynamic "secret" {
+    for_each = try([local.outbox_scaling[each.key]], [])
+    content {
+      name                = "outbox-scale-db"
+      identity            = azurerm_user_assigned_identity.pull[each.key].id
+      key_vault_secret_id = "${local.vault_uri}/secrets/${secret.value.secret_name}"
+    }
+  }
+
   dynamic "ingress" {
     for_each = each.value.port > 0 ? [each.value.port] : []
     content {
@@ -53,8 +62,28 @@ resource "azurerm_container_app" "service" {
   }
 
   template {
-    min_replicas = each.value.min_replicas
-    max_replicas = 1
+    min_replicas                = contains(keys(local.outbox_scaling), each.key) ? 0 : each.value.min_replicas
+    max_replicas                = 1
+    polling_interval_in_seconds = contains(keys(local.outbox_scaling), each.key) ? 15 : null
+    cooldown_period_in_seconds  = contains(keys(local.outbox_scaling), each.key) ? 90 : null
+
+    dynamic "custom_scale_rule" {
+      for_each = try([local.outbox_scaling[each.key]], [])
+      content {
+        name             = "outbox-work"
+        custom_rule_type = "postgresql"
+        metadata = {
+          query                      = trimspace(custom_scale_rule.value.query)
+          targetQueryValue           = "1"
+          activationTargetQueryValue = "0"
+        }
+
+        authentication {
+          secret_name       = "outbox-scale-db"
+          trigger_parameter = "connection"
+        }
+      }
+    }
 
     container {
       name    = each.value.name

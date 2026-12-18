@@ -156,8 +156,9 @@ The share's account denies other network traffic by default and allows the Conta
 subnet and supported trusted Azure services. The subnet uses the Storage service
 endpoint defined by the platform. Redis has
 internal TCP ingress and uses one in-memory replica for caching and rate
-limits. The frontend and HTTP-only APIs can scale to zero. Matching and the
-outbox workers stay running to process work.
+limits. The frontend and HTTP-only APIs can scale to zero. Matching stays
+running, and outbox workers stay running by default. The [outbox scaling
+option](#scale-outbox-workers-to-zero) lets those workers sleep when idle.
 
 Run the database bootstrap and migrations first. Stage the service secrets
 above along with `staging-rabbitmq-password`, `staging-redis-password` and
@@ -187,6 +188,56 @@ curl -fsS "$WEBSITE/api/categories"
 
 Verify the webpage, browser-cookie registration and login, and a public listings
 API read through the same URL.
+
+## Start and stop staging for demos
+
+Sign in to Azure CLI with the account that can start and stop SmartLost staging.
+The script uses the subscription and environment in the existing local
+`deploy/azure/workloads/staging.tfvars.json` file. It requires `az`, `jq` and
+`curl`. Run these commands from the repository root.
+
+```sh
+./deploy/azure/staging-apps.sh start
+./deploy/azure/staging-apps.sh status
+./deploy/azure/staging-apps.sh stop
+```
+
+`start` starts RabbitMQ and Redis first, starts the APIs and workers, and
+brings the frontend up last. It waits for the frontend and Listings API to
+answer, then prints the website URL. `stop` takes the frontend down first and
+stops RabbitMQ and Redis after the APIs and workers. A rerun skips apps already
+in the requested state.
+
+The site and background jobs pause while the apps are stopped. PostgreSQL,
+the registry, storage and other infrastructure stay provisioned and can still
+incur charges. RabbitMQ keeps its Azure Files data. Redis starts with an empty
+cache and fresh rate-limit counters.
+
+## Scale outbox workers to zero
+
+Azure polls PostgreSQL for work every 15 seconds when an outbox worker is
+at zero replicas. It starts a worker when its query finds work and allows it
+to scale back to zero after about 90 seconds of inactivity. Allow up to one
+polling interval plus container startup time for new work. The queries cover
+new and due outbox messages, active delivery claims, and pending Listings
+catalog refreshes. The Auth publisher and email worker check their own message types.
+
+1. After migrations, run [the scaler role bootstrap](postgresql/bootstrap-outbox-scaler.sql)
+   from the private PostgreSQL job against `smartlost_auth` and `smartlost_listings`
+   as `smartlost_admin`. Supply the corresponding role password's SCRAM verifier
+   through `SMARTLOST_OUTBOX_SCALER_VERIFIER` for each database.
+2. Store a PostgreSQL connection URI for each role in a Key Vault secret. Use the
+   server's DNS hostname, a URL-encoded password and `sslmode=verify-full` in the
+   URI. Use the credentials for `smartlost_auth_outbox_scaler` and
+   `smartlost_listings_outbox_scaler`. These roles can read the columns needed by
+   the scale queries.
+3. Configure `outbox_scaler_secrets` in the [workload inputs](workloads/staging.tfvars.example)
+   for Auth, Listings, or both. Review and apply the workload Terraform plan.
+   Include the same setting in `STAGING_TFVARS_JSON` for subsequent image releases.
+4. Verify that the configured workers reach zero replicas. Register a staging
+   account to check that the Auth workers wake and send verification email, then
+   publish a report and confirm it reaches Matching. Check the Container Apps
+   system logs for PostgreSQL scaler errors.
 
 ## Enable staging verification email
 
