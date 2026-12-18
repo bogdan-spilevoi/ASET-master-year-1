@@ -326,6 +326,9 @@ Its links point to the public frontend's confirmation route.
 
 ## Review notes
 
+- 2026-12-18: the ASP.NET runtime pin refresh patches inherited Ubuntu packages
+  during image construction. Auth loads its endpoints, database settings, and Outbox routes from application configuration.
+
 - The .NET runtime and shared cryptography dependency updates preserve the Auth API, database, worker and RabbitMQ interactions documented above.
 
 - 2026-12-03: Compose publishes the Auth API as `127.0.0.1:8080:8080` and

@@ -144,6 +144,7 @@ jobs:
     needs: required
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.DEPLOYMENTS_ENABLED == 'true'
     uses: ./.github/workflows/deploy-staging.yml
+    secrets: inherit
     permissions:
       contents: read
       id-token: write

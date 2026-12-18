@@ -386,7 +386,11 @@ Listings uses its own [API Dockerfile](src/Services/Listings/SmartLost.ListingsS
 and the same root Compose file. There is no separate Listings Compose stack.
 The API image uses locked restore and excludes local settings from its build context.
 The .NET runtime images run `apt-get upgrade` to apply Ubuntu security fixes published
-after the pinned base image. The CI Trivy image gate fails on HIGH/CRITICAL findings.
+after the pinned base image. The shared ASP.NET `10.0.16` runtime digest includes the patched Ubuntu `login`
+and `passwd` packages. The [RabbitMQ Dockerfile](deploy/kubernetes/images/rabbitmq/Dockerfile)
+checks the patched Ubuntu `login.defs` and `passwd` versions at build time.
+[USN-9867-1](https://ubuntu.com/security/notices/USN-9867-1)
+The CI Trivy image gate fails on HIGH/CRITICAL findings.
 The standalone `AIModels/` folder is also excluded from the AuthService image build context.
 Compose mounts the ignored Docker settings file read-only at runtime.
 
@@ -964,7 +968,8 @@ It requires an up-to-date PR, an independent approval, resolved discussions and 
 and blocks force-push/deletion. An administrator must complete [GitHub setup](docs/GITHUB_SETUP.md).
 The [Azure staging workflow](docs/DEPLOYMENT.md) deploys the validated `main`
 commit after `CI / Required` passes when the staging environment, Azure identity
-and deployment switch are configured. No README-writing workflow is configured.
+and deployment switch are configured. The reusable deploy job uses the GitHub
+`staging` environment secrets for Azure OIDC login. No README-writing workflow is configured.
 
 ## Development conventions
 
@@ -1045,6 +1050,9 @@ change as code/configuration, using relative links and verified, secret-safe exa
 - [C# coding standards](docs/CODING_STANDARDS.md)
 - [GitHub protections and security setup](docs/GITHUB_SETUP.md)
 - [Azure staging runbook for Terraform, database setup and Container Apps workloads](deploy/azure/README.md)
+- [Start and stop the Azure staging apps for demos](deploy/azure/README.md#start-and-stop-staging-for-demos)
+- [Scale Azure outbox workers to zero](deploy/azure/README.md#scale-outbox-workers-to-zero)
+- [Scale Azure Matching to zero](deploy/azure/README.md#scale-matching-to-zero)
 - [Deployment plan and activation requirements](docs/DEPLOYMENT.md)
 - [Azure student resource/CI proposal and USD 100 budget assumptions](docs/AZURE_STUDENT_ARCHITECTURE.md)
 - [AuthService module README](docs/AUTHSERVICE.md)

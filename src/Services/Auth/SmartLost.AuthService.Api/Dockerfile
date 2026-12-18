@@ -12,7 +12,7 @@ RUN dotnet ef migrations bundle --no-build --configuration Release \
     --startup-project src/Services/Auth/SmartLost.AuthService.Infrastructure \
     --context AuthDbContext --output /app/migrations/efbundle
 
-FROM mcr.microsoft.com/dotnet/aspnet:10.0.16@sha256:e4f02c02f087efd118ac2d279306df7ef2c686945dd9e42e53a5666564830cd7 AS runtime-base
+FROM mcr.microsoft.com/dotnet/aspnet:10.0.16@sha256:48d998547a4ababd526e52f9d11420393ca8671648025978813ec7f46feae8b4 AS runtime-base
 # USN-8996-1: patch inherited APT packages; use HTTPS while updating APT itself.
 RUN sed -i 's|http://|https://|g' /etc/apt/sources.list.d/ubuntu.sources \
     && apt-get update \

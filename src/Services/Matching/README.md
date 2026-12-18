@@ -326,6 +326,8 @@ From the repository root, for an existing cluster:
 The helper creates `matching-credentials` for PostgreSQL and applies `matching-ai-runtime`
 for the laptop API. The image comes from this service's Dockerfile, and `--target migrations`
 builds an EF bundle for `MatchingDbContext`. The API rolls out after the migration Job succeeds.
+The API and migration images use the refreshed ASP.NET `10.0.16` runtime digest with
+patched Ubuntu `login` and `passwd` packages. [USN-9867-1](https://ubuntu.com/security/notices/USN-9867-1)
 The local overlay sets `Development` for Swagger and the demo endpoints. PostgreSQL stays internal at
 `matching-db:5432`. `deploy matching` starts the shared Redis cache and continues with a warning if readiness times out.
 `POST /api/matching/demo/seed` deletes every Matching row. Run it only against a
@@ -335,7 +337,10 @@ disposable Kubernetes database.
 
 The [Azure runbook](../../../deploy/azure/README.md) deploys an internal Matching
 API with hosted consumers and workers, private PostgreSQL and Redis, and HTTPS
-inference through the remote AI tunnel.
+inference through the remote AI tunnel. Optional
+[Azure scale-to-zero](../../../deploy/azure/README.md#scale-matching-to-zero)
+wakes Matching for either RabbitMQ queue, due PostgreSQL work, or an internal
+HTTP request.
 
 ## Health endpoints (all environments)
 

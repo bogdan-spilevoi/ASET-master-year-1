@@ -51,14 +51,28 @@ locals {
   }
   vault_uri = trimsuffix(data.azurerm_key_vault.staging.vault_uri, "/")
 
-  secret_scopes = merge([
-    for app, secrets in local.secret_environment : {
-      for secret_name in toset(values(secrets)) : "${app}/${secret_name}" => {
+  secret_scopes = merge(
+    merge([
+      for app, secrets in local.secret_environment : {
+        for secret_name in toset(values(secrets)) : "${app}/${secret_name}" => {
+          app    = app
+          secret = secret_name
+        }
+      }
+    ]...),
+    {
+      for app, rule in local.outbox_scaling : "${app}/${rule.secret_name}" => {
         app    = app
+        secret = rule.secret_name
+      }
+    },
+    {
+      for secret_name in toset(values(local.matching_scaler_secrets)) : "matching-api/${secret_name}" => {
+        app    = "matching-api"
         secret = secret_name
       }
     }
-  ]...)
+  )
 }
 
 resource "azurerm_user_assigned_identity" "pull" {
