@@ -12,6 +12,12 @@ postgresql_ca_bundle_path    = "/absolute/path/to/azure-postgresql-ca.pem"
 #   from_address = "smartlost@example.com"
 # }
 
+# Enable worker scale-to-zero after creating the PostgreSQL scaler roles and Key Vault secrets.
+# outbox_scaler_secrets = {
+#   auth     = "staging-auth-outbox-scaler"
+#   listings = "staging-listings-outbox-scaler"
+# }
+
 images = {
   auth-api        = "<registry>.azurecr.io/smartlost/auth-api@sha256:<digest>"
   auth-worker     = "<registry>.azurecr.io/smartlost/auth-worker@sha256:<digest>"
