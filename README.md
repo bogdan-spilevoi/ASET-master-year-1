@@ -387,7 +387,9 @@ and the same root Compose file. There is no separate Listings Compose stack.
 The API image uses locked restore and excludes local settings from its build context.
 The .NET runtime images run `apt-get upgrade` to apply Ubuntu security fixes published
 after the pinned base image. The shared ASP.NET `10.0.16` runtime digest includes the patched Ubuntu `login`
-and `passwd` packages. [USN-9867-1](https://ubuntu.com/security/notices/USN-9867-1)
+and `passwd` packages. The [RabbitMQ Dockerfile](deploy/kubernetes/images/rabbitmq/Dockerfile)
+checks the patched Ubuntu `login.defs` and `passwd` versions at build time.
+[USN-9867-1](https://ubuntu.com/security/notices/USN-9867-1)
 The CI Trivy image gate fails on HIGH/CRITICAL findings.
 The standalone `AIModels/` folder is also excluded from the AuthService image build context.
 Compose mounts the ignored Docker settings file read-only at runtime.
