@@ -464,6 +464,9 @@ pair rejections to each ranked batch.
 
 ## Review notes
 
+- 2026-12-18: the ASP.NET runtime pin refresh patches inherited Ubuntu packages
+  during image construction. Matching loads its database, RabbitMQ, photo reader, and AI addresses from runtime configuration.
+
 - The .NET runtime and shared cryptography dependency updates preserve the Matching API, database, worker and inference interactions documented above.
 
 - The Listings approval flow stages both reports as reserved after finder approval.

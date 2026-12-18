@@ -326,6 +326,8 @@ From the repository root, for an existing cluster:
 The helper creates `matching-credentials` for PostgreSQL and applies `matching-ai-runtime`
 for the laptop API. The image comes from this service's Dockerfile, and `--target migrations`
 builds an EF bundle for `MatchingDbContext`. The API rolls out after the migration Job succeeds.
+The API and migration images use the refreshed ASP.NET `10.0.16` runtime digest with
+patched Ubuntu `login` and `passwd` packages. [USN-9867-1](https://ubuntu.com/security/notices/USN-9867-1)
 The local overlay sets `Development` for Swagger and the demo endpoints. PostgreSQL stays internal at
 `matching-db:5432`. `deploy matching` starts the shared Redis cache and continues with a warning if readiness times out.
 `POST /api/matching/demo/seed` deletes every Matching row. Run it only against a
