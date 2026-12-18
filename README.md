@@ -964,7 +964,8 @@ It requires an up-to-date PR, an independent approval, resolved discussions and 
 and blocks force-push/deletion. An administrator must complete [GitHub setup](docs/GITHUB_SETUP.md).
 The [Azure staging workflow](docs/DEPLOYMENT.md) deploys the validated `main`
 commit after `CI / Required` passes when the staging environment, Azure identity
-and deployment switch are configured. No README-writing workflow is configured.
+and deployment switch are configured. The reusable deploy job uses the GitHub
+`staging` environment secrets for Azure OIDC login. No README-writing workflow is configured.
 
 ## Development conventions
 
