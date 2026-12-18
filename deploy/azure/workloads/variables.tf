@@ -62,6 +62,25 @@ variable "outbox_scaler_secrets" {
   }
 }
 
+variable "matching_scaler_secrets" {
+  description = "Key Vault secret names for Matching scale-to-zero. Both connection URIs are required to enable it."
+  type = object({
+    rabbitmq   = string
+    postgresql = string
+  })
+  default = null
+
+  validation {
+    condition = var.matching_scaler_secrets == null ? true : (
+      alltrue([
+        for name in values(var.matching_scaler_secrets) :
+        can(regex("^[A-Za-z0-9-]{1,127}$", name))
+      ]) && try(lower(var.matching_scaler_secrets.rabbitmq) != lower(var.matching_scaler_secrets.postgresql), false)
+    )
+    error_message = "Use two distinct, valid Key Vault secret names for the Matching scalers."
+  }
+}
+
 variable "images" {
   description = "Scanned runtime image references from the staging ACR, pinned by SHA-256 digest."
   type        = map(string)

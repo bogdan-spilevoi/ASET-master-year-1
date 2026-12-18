@@ -1052,6 +1052,7 @@ change as code/configuration, using relative links and verified, secret-safe exa
 - [Azure staging runbook for Terraform, database setup and Container Apps workloads](deploy/azure/README.md)
 - [Start and stop the Azure staging apps for demos](deploy/azure/README.md#start-and-stop-staging-for-demos)
 - [Scale Azure outbox workers to zero](deploy/azure/README.md#scale-outbox-workers-to-zero)
+- [Scale Azure Matching to zero](deploy/azure/README.md#scale-matching-to-zero)
 - [Deployment plan and activation requirements](docs/DEPLOYMENT.md)
 - [Azure student resource/CI proposal and USD 100 budget assumptions](docs/AZURE_STUDENT_ARCHITECTURE.md)
 - [AuthService module README](docs/AUTHSERVICE.md)

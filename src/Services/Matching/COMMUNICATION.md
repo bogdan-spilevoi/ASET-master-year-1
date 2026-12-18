@@ -12,6 +12,35 @@ Browser cookie transport review for the shared ASP.NET Core library. Auth and Li
 opt into the cookie adapter. Matching's private HTTP routes use the service key, and its
 event consumers use RabbitMQ credentials.
 
+## Azure staging scale-to-zero
+
+These paths apply when the workload's Matching scaling rules are enabled.
+
+```mermaid
+sequenceDiagram
+    participant L as Listings
+    participant O as Listings Outbox publisher
+    participant R as RabbitMQ
+    participant A as Azure Container Apps scaler
+    participant M as Matching API and hosted workers
+    participant DB as Matching PostgreSQL
+    O->>R: 1. Declare the durable queues and publish draft requests or listing snapshots
+    A->>R: 2. Check both queue depths over private AMQP
+    A->>DB: 3. Check due work and outstanding claims using the read-only scaler role
+    alt Either queue has work or PostgreSQL work is due
+        A->>M: 4. Start the Matching replica
+        M->>R: 5. Consume and acknowledge broker work after the database commit
+        M->>DB: 6. Process new work or resume a durable retry
+    else An internal HTTP request arrives
+        L->>A: 7. Call the Matching API through internal ingress
+        A->>M: 8. Start the replica and route the request
+    end
+```
+
+The PostgreSQL rule covers photo analysis, photo focus, published embeddings,
+automatic suggestions and lexical backfill. Future retries can become due
+after scale-in. Their schedule is kept in PostgreSQL.
+
 ## Local performance metrics
 
 ```mermaid

@@ -156,9 +156,9 @@ The share's account denies other network traffic by default and allows the Conta
 subnet and supported trusted Azure services. The subnet uses the Storage service
 endpoint defined by the platform. Redis has
 internal TCP ingress and uses one in-memory replica for caching and rate
-limits. The frontend and HTTP-only APIs can scale to zero. Matching stays
-running, and outbox workers stay running by default. The [outbox scaling
-option](#scale-outbox-workers-to-zero) lets those workers sleep when idle.
+limits. The frontend and HTTP-only APIs can scale to zero. Matching and
+outbox workers run one replica by default. Enable [Matching scaling](#scale-matching-to-zero)
+or [outbox scaling](#scale-outbox-workers-to-zero) to let them sleep when idle.
 
 Run the database bootstrap and migrations first. Stage the service secrets
 above along with `staging-rabbitmq-password`, `staging-redis-password` and
@@ -238,6 +238,49 @@ catalog refreshes. The Auth publisher and email worker check their own message t
    account to check that the Auth workers wake and send verification email, then
    publish a report and confirm it reaches Matching. Check the Container Apps
    system logs for PostgreSQL scaler errors.
+
+## Scale Matching to zero
+
+Matching can run zero or one replica when `matching_scaler_secrets` is set.
+Azure polls both RabbitMQ queues (`smartlost.matching.draft-analysis` and
+`smartlost.matching.listing-snapshots`) and Matching PostgreSQL every 15 seconds
+at zero replicas. A message on either queue, a due database retry, or an internal
+HTTP request wakes the app. Active claims keep the database rule active. Its
+query also covers automatic suggestions and eligible lexical backfill.
+The app can return to zero after about 90 seconds of inactivity. The first HTTP
+call after scale-in can be slow or hit the Listings client's five-second timeout
+while Matching starts.
+[Azure Container Apps scaling](https://learn.microsoft.com/azure/container-apps/scale-app) ·
+[KEDA RabbitMQ scaler](https://keda.sh/docs/2.21/scalers/rabbitmq-queue/) ·
+[KEDA PostgreSQL scaler](https://keda.sh/docs/2.21/scalers/postgresql/)
+
+1. After migrations, run [the Matching scaler role bootstrap](postgresql/bootstrap-matching-scaler.sql)
+   from the private PostgreSQL job against `smartlost_matching` as `smartlost_admin`.
+   Supply the dedicated role password's SCRAM verifier through
+   `SMARTLOST_MATCHING_SCALER_VERIFIER`. The role can read only the work-state
+   columns used by the trigger.
+2. In staging Key Vault, create `staging-matching-postgresql-scaler` with the
+   PostgreSQL URI for `smartlost_matching_scaler`. Use the server DNS name,
+   a URL-encoded password and `sslmode=verify-full`. Create
+   `staging-matching-rabbitmq-scaler` with the private AMQP connection URI
+   `amqp://<broker-user>:<encoded-password>@<rabbitmq-fqdn>:5672/smartlost`.
+   Get the full private hostname with `az containerapp show -g rg-smartlost-staging
+   -n smartlost-stg-rabbitmq --query properties.configuration.ingress.fqdn -o tsv`.
+   Use a broker account that can passively inspect both durable queues. The
+   Listings publisher declares both queues before publishing, so it can fill
+   them while Matching is asleep.
+3. Set both secret names under `matching_scaler_secrets` in the
+   [workload inputs](workloads/staging.tfvars.example). Review and apply the
+   workload Terraform plan with the infrastructure operator identity.
+   Include the same setting in GitHub's `STAGING_TFVARS_JSON` after applying
+   so image-only releases preserve it.
+4. Check **Metrics → Replica Count** and the Container Apps system logs for
+   scaler errors. From zero, request draft photo analysis and publish a report
+   in separate runs to exercise each broker queue. Then let a staged database
+   retry become due with the queues empty and no HTTP traffic. Verify it wakes
+   Matching and resumes processing. Check an internal request from zero as well.
+   If a scaler fails to connect or activate, remove `matching_scaler_secrets`
+   from both sets of workload inputs and reapply to restore one warm replica.
 
 ## Enable staging verification email
 

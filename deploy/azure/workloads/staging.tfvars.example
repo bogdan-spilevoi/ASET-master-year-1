@@ -18,6 +18,12 @@ postgresql_ca_bundle_path    = "/absolute/path/to/azure-postgresql-ca.pem"
 #   listings = "staging-listings-outbox-scaler"
 # }
 
+# Enable Matching scale-to-zero after creating both scaler secrets.
+# matching_scaler_secrets = {
+#   rabbitmq   = "staging-matching-rabbitmq-scaler"
+#   postgresql = "staging-matching-postgresql-scaler"
+# }
+
 images = {
   auth-api        = "<registry>.azurecr.io/smartlost/auth-api@sha256:<digest>"
   auth-worker     = "<registry>.azurecr.io/smartlost/auth-worker@sha256:<digest>"

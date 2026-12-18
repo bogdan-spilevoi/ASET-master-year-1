@@ -6,10 +6,14 @@ locals {
     RabbitMq__Exchange    = "smartlost.events"
     RabbitMq__UserName    = "smartlost"
   }
+  matching_queues = {
+    draft-analysis    = "smartlost.matching.draft-analysis"
+    listing-snapshots = "smartlost.matching.listing-snapshots"
+  }
   # The bootstrap shell can discard environment variable names containing dots.
   matching_bindings = [
-    "--RabbitMq:Bindings:smartlost.matching.draft-analysis:0=listings.draft.analysis-requested",
-    "--RabbitMq:Bindings:smartlost.matching.listing-snapshots:0=listings.listing.search-snapshot",
+    "--RabbitMq:Bindings:${local.matching_queues.draft-analysis}:0=listings.draft.analysis-requested",
+    "--RabbitMq:Bindings:${local.matching_queues.listing-snapshots}:0=listings.listing.search-snapshot",
   ]
   service_arguments = {
     auth-worker = [

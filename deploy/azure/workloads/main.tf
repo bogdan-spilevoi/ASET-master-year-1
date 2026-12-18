@@ -65,6 +65,12 @@ locals {
         app    = app
         secret = rule.secret_name
       }
+    },
+    {
+      for secret_name in toset(values(local.matching_scaler_secrets)) : "matching-api/${secret_name}" => {
+        app    = "matching-api"
+        secret = secret_name
+      }
     }
   )
 }
