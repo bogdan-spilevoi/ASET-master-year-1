@@ -72,11 +72,12 @@ adds the separate email worker with SMTP credentials from Key Vault.
 
 The [API Dockerfile](SmartLost.AuthService.Api/Dockerfile) and
 [worker Dockerfile](SmartLost.AuthService.Worker/Dockerfile) use pinned `10.0.401` SDK
-and `10.0.15` ASP.NET runtime digests, patch Ubuntu APT packages before switching to the
+and `10.0.16` ASP.NET runtime digests, patch Ubuntu APT packages before switching to the
 built-in non-root `app` user (UID/GID `1654`), and expose an EF `migrations` bundle target
 for Kubernetes `auth-migrate`. Both `apt` and `libapt-pkg6.0t64` must be at least
 `2.8.4ubuntu0.1` for [USN-8996-1](https://ubuntu.com/security/notices/USN-8996-1).
-Package sources use HTTPS during this bootstrap update; missing fixes fail the build.
+Package sources use HTTPS during this bootstrap update. Missing fixes fail the build.
+The runtime digest includes the patched Ubuntu `login` and `passwd` packages. [USN-9867-1](https://ubuntu.com/security/notices/USN-9867-1)
 Runtime settings, database ownership and application commands are unchanged. CI builds
 every service Dockerfile on Linux and scans images with Trivy for HIGH/CRITICAL
 vulnerabilities and secrets.

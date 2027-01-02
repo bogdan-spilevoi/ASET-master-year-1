@@ -125,7 +125,7 @@ prints a warning and reports the rollout as successful.
 | [base/listings/worker-deployment.yaml](base/listings/worker-deployment.yaml) | One Publish worker, no Service or published port; JSON/Secret shared with Listings. |
 | [base/rabbitmq/](base/rabbitmq/) | Internal headless Service and broker StatefulSet/PVC; AMQP 5672, management 15672. |
 | [monitoring/](monitoring/) | Optional local Grafana dashboard and Prometheus collection and alerts. RabbitMQ exposes its metrics on internal port 15692. |
-| [images/rabbitmq/Dockerfile](images/rabbitmq/Dockerfile) | Digest-pinned broker with patched Ubuntu APT and GNU C Library packages. The upstream entrypoint starts RabbitMQ directly as the `rabbitmq` user. The image omits the unused Pebble supervisor. |
+| [images/rabbitmq/Dockerfile](images/rabbitmq/Dockerfile) | Digest-pinned broker with patched Ubuntu APT, GNU C Library, and [shadow packages](https://ubuntu.com/security/notices/USN-9867-1). The upstream entrypoint starts RabbitMQ directly as the `rabbitmq` user. The image omits the unused Pebble supervisor. |
 | [local/auth/.env.example](local/auth/.env.example) | Placeholder Auth DB password, connection string and 32+ char `jwt-signing-key`; never a checked-in Secret. |
 | [local/rabbitmq/.env.example](local/rabbitmq/.env.example) | Separate ignored broker credentials/cookie file. |
 | [overlays/local/kustomization.yaml](overlays/local/kustomization.yaml) | `smartlost` namespace, three Auth and Listings replicas each, two Matching replicas, Auth and Listings NodePorts, and the Matching Development patch. |

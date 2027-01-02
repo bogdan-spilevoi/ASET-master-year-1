@@ -7,6 +7,11 @@ locals {
     auth-worker     = { name = "auth-outbox", image = "auth-worker", dll = "SmartLost.AuthService.Worker", port = 0, min_replicas = 1 }
     listings-worker = { name = "listings-outbox", image = "listings-worker", dll = "SmartLost.ListingsService.Worker", port = 0, min_replicas = 1 }
   }, { for name, worker in local.email_worker : name => worker.service })
+
+  event_scaled_services = toset(concat(
+    keys(local.outbox_scaling),
+    local.matching_scaling_enabled ? ["matching-api"] : []
+  ))
 }
 
 resource "azurerm_container_app" "service" {
@@ -38,6 +43,24 @@ resource "azurerm_container_app" "service" {
     }
   }
 
+  dynamic "secret" {
+    for_each = try([local.outbox_scaling[each.key]], [])
+    content {
+      name                = "outbox-scale-db"
+      identity            = azurerm_user_assigned_identity.pull[each.key].id
+      key_vault_secret_id = "${local.vault_uri}/secrets/${secret.value.secret_name}"
+    }
+  }
+
+  dynamic "secret" {
+    for_each = each.key == "matching-api" ? local.matching_scaler_secrets : {}
+    content {
+      name                = secret.key
+      identity            = azurerm_user_assigned_identity.pull[each.key].id
+      key_vault_secret_id = "${local.vault_uri}/secrets/${secret.value}"
+    }
+  }
+
   dynamic "ingress" {
     for_each = each.value.port > 0 ? [each.value.port] : []
     content {
@@ -53,8 +76,50 @@ resource "azurerm_container_app" "service" {
   }
 
   template {
-    min_replicas = each.value.min_replicas
-    max_replicas = 1
+    min_replicas                = contains(local.event_scaled_services, each.key) ? 0 : each.value.min_replicas
+    max_replicas                = 1
+    polling_interval_in_seconds = contains(local.event_scaled_services, each.key) ? 15 : null
+    cooldown_period_in_seconds  = contains(local.event_scaled_services, each.key) ? 90 : null
+
+    dynamic "http_scale_rule" {
+      for_each = each.key == "matching-api" && local.matching_scaling_enabled ? [1] : []
+      content {
+        name                = "matching-http"
+        concurrent_requests = "1"
+      }
+    }
+
+    dynamic "custom_scale_rule" {
+      for_each = each.key == "matching-api" && local.matching_scaling_enabled ? local.matching_scale_rules : {}
+      content {
+        name             = custom_scale_rule.key
+        custom_rule_type = custom_scale_rule.value.type
+        metadata         = custom_scale_rule.value.metadata
+
+        authentication {
+          secret_name       = custom_scale_rule.value.secret
+          trigger_parameter = custom_scale_rule.value.parameter
+        }
+      }
+    }
+
+    dynamic "custom_scale_rule" {
+      for_each = try([local.outbox_scaling[each.key]], [])
+      content {
+        name             = "outbox-work"
+        custom_rule_type = "postgresql"
+        metadata = {
+          query                      = trimspace(custom_scale_rule.value.query)
+          targetQueryValue           = "1"
+          activationTargetQueryValue = "0"
+        }
+
+        authentication {
+          secret_name       = "outbox-scale-db"
+          trigger_parameter = "connection"
+        }
+      }
+    }
 
     container {
       name    = each.value.name

@@ -741,6 +741,9 @@ The separate draft-analysis flow above handles explicit requests to process the 
 
 ## Review notes
 
+- 2026-12-18: the ASP.NET runtime pin refresh patches inherited Ubuntu packages
+  during image construction. Listings loads its API, photo retrieval, database, and Outbox connections from runtime configuration.
+
 - The .NET runtime and shared cryptography dependency updates preserve the Listings API, database, worker and Matching interactions documented above.
 
 - 2026-12-03: Reviewed the loopback bindings for Auth and Matching in root Compose.

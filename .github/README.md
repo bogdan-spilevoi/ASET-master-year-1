@@ -199,4 +199,6 @@ Docker. SDK and scanner version/checksum updates require a deliberate change to 
 See [GitHub setup](../docs/GITHUB_SETUP.md) for the administrator-managed
 [main ruleset](main-ruleset.json). Complete the
 [staging deployment setup](../docs/DEPLOYMENT.md) before enabling deployments.
+The `deploy-staging` job uses `secrets: inherit` so the local reusable workflow can
+resolve the secrets from its GitHub `staging` environment.
 Any future README-writing automation must follow [AGENTS.md](../AGENTS.md#readme-automation).

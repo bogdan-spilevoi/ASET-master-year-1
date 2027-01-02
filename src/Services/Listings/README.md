@@ -36,6 +36,8 @@ its local PostgreSQL container alongside the Auth and Matching databases. The ex
 now exposes public category/listing/detail reads through [Application CQRS](SmartLost.ListingsService.Application/README.md).
 Its [Dockerfile](SmartLost.ListingsService.Api/Dockerfile) and the root Compose file
 run the API beside its own database, retaining a separate data volume.
+The API and worker pin the refreshed ASP.NET `10.0.16` runtime digest with patched
+Ubuntu `login` and `passwd` packages. [USN-9867-1](https://ubuntu.com/security/notices/USN-9867-1)
 A standalone [worker](SmartLost.ListingsService.Worker/README.md) supports read-only Inspect,
 RabbitMQ Publish and a finite snapshot Backfill mode. Local Kubernetes enables confirmed, persistent publishing to
 a durable queue. Authenticated users can [upload a draft with a photo](SmartLost.ListingsService.Api/README.md#upload-a-draft-from-swagger). Owners can request Qwen traits and DINO embeddings separately and poll the analysis from Listings Swagger. Owners can reopen, edit, delete and publish drafts, then record manual decisions, recovery or withdrawal. See the [Swagger walkthrough](SmartLost.ListingsService.Api/README.md#publish-and-recover-from-swagger).

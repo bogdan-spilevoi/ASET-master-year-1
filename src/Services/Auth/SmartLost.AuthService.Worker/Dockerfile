@@ -4,7 +4,7 @@ COPY . .
 RUN dotnet restore "src/Services/Auth/SmartLost.AuthService.Worker/SmartLost.AuthService.Worker.csproj" --locked-mode
 RUN dotnet publish "src/Services/Auth/SmartLost.AuthService.Worker/SmartLost.AuthService.Worker.csproj" --no-restore --configuration Release --output /app/publish /p:UseAppHost=false
 
-FROM mcr.microsoft.com/dotnet/aspnet:10.0.16@sha256:e4f02c02f087efd118ac2d279306df7ef2c686945dd9e42e53a5666564830cd7 AS runtime
+FROM mcr.microsoft.com/dotnet/aspnet:10.0.16@sha256:48d998547a4ababd526e52f9d11420393ca8671648025978813ec7f46feae8b4 AS runtime
 # Keep the same patched OS/runtime baseline as the Auth API.
 RUN sed -i 's|http://|https://|g' /etc/apt/sources.list.d/ubuntu.sources \
     && apt-get update \
