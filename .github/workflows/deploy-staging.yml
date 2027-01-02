@@ -51,7 +51,7 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         if: steps.candidate.outputs.current == 'true'
         with:
-          name: containers-${{ github.sha }}
+          name: release-containers-${{ github.sha }}
           path: ${{ runner.temp }}/staging-artifacts
 
       - uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3
@@ -118,30 +118,59 @@ jobs:
           manifest="$artifacts/manifest.json"
           registry=$(jq -er .registry_name "$release/config.json")
           server="$registry.azurecr.io"
-          mapfile -t image_names < <(printf '%s\n' auth-api auth-worker listings-api listings-worker matching-api frontend \
-            auth-migrations listings-migrations matching-migrations | sort)
+          image_names=(auth-api auth-worker listings-api listings-worker matching-api frontend
+            auth-migrations listings-migrations matching-migrations)
           jq -e --arg sha "$GITHUB_SHA" --args '
-            .commit == $sha and (.release | keys) == $ARGS.positional
+            .commit == $sha and (.release |
+              keys == ($ARGS.positional | sort) and (map(.tag) | unique | length) == length)
           ' "${image_names[@]}" < "$manifest" > /dev/null
+          docker load --input "$artifacts/images.tar.zst"
+          rm "$artifacts/images.tar.zst"
           az acr login --name "$registry" --only-show-errors
           tag="$GITHUB_SHA-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
-          for name in "${image_names[@]}"; do
-            archive=$(jq -er --arg n "$name" '.release[$n].archive' "$manifest")
+
+          publish_image() {
+            local name=$1 source_tag image_id target digest
             source_tag=$(jq -er --arg n "$name" '.release[$n].tag' "$manifest")
             image_id=$(jq -er --arg n "$name" '.release[$n].image_id' "$manifest")
-            [[ "$archive" =~ ^(service-[0-9]+|[a-z-]+-migrations)\.tar$ ]]
             [[ "$source_tag" =~ ^aset-ci/[a-z0-9-]+:$GITHUB_SHA$ && "$image_id" =~ ^sha256:[0-9a-f]{64}$ ]]
-            docker load --input "$artifacts/$archive"
-            [[ "$(docker image inspect --format '{{.Id}} {{.Os}}/{{.Architecture}}' "$source_tag")" == "$image_id linux/amd64" ]]
+            if [[ "$(docker image inspect --format '{{.Id}} {{.Os}}/{{.Architecture}}' "$source_tag")" != "$image_id linux/amd64" ]]; then
+              echo "The loaded $source_tag does not match the validated Linux amd64 image."
+              return 1
+            fi
             target="$server/smartlost/$name:$tag"
             docker tag "$source_tag" "$target"
             docker push "$target"
             digest=$(az acr repository show --name "$registry" --image "smartlost/$name:$tag" --query digest -o tsv --only-show-errors)
             [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
-            printf '%s\t%s/smartlost/%s@%s\n' "$name" "$server" "$name" "$digest" >> "$release/images.tsv"
             docker image rm "$target" "$source_tag" > /dev/null
-            rm "$artifacts/$archive"
+            printf '%s\t%s/smartlost/%s@%s\n' "$name" "$server" "$name" "$digest" > "$release/$name.tsv"
+          }
+
+          # Keep registry and Docker daemon concurrency bounded on the shared runner.
+          for ((index = 0; index < ${#image_names[@]}; index += 2)); do
+            batch=("${image_names[@]:index:2}")
+            pids=()
+            for name in "${batch[@]}"; do
+              publish_image "$name" > "$release/$name.publish.log" 2>&1 &
+              pids+=("$!")
+            done
+            failed=false
+            for worker in "${!pids[@]}"; do
+              name=${batch[$worker]}
+              if ! wait "${pids[$worker]}"; then
+                echo "::error::Failed to publish $name."
+                failed=true
+              fi
+              echo "::group::Publish $name"
+              cat "$release/$name.publish.log"
+              echo '::endgroup::'
+            done
+            [[ "$failed" == false ]] || exit 1
           done
+          for name in "${image_names[@]}"; do
+            cat "$release/$name.tsv"
+          done > "$release/images.tsv"
           jq -Rn --arg commit "$GITHUB_SHA" '
             {commit: $commit, images: [inputs | split("\t") | {key: .[0], value: .[1]}] | from_entries}
           ' < "$release/images.tsv" > "$release/release.json"
@@ -191,30 +220,61 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          umask 077
           release="$RUNNER_TEMP/staging-release"
           if [[ "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" != "$GITHUB_SHA" ]]; then
             echo 'A newer revision of main superseded this release before migrations.'
             exit 0
           fi
           start_migration() {
-            local job=$1 image=$2 configured_image
-            az containerapp job update -g "$STAGING_GROUP" -n "$job" --container-name migrate --image "$image" --only-show-errors -o none || return 1
-            configured_image=$(az containerapp job show -g "$STAGING_GROUP" -n "$job" \
-              --query 'properties.template.containers[?name==`migrate`].image | [0]' -o tsv --only-show-errors) || return 1
-            if [[ "$configured_image" != "$image" ]]; then
-              echo "::error::Migration job $job did not report the validated image." >&2
-              return 1
+            local job=$1 image=$2 template="$release/$1.execution.yaml" configured_image
+            # Azure replaces the execution template, so keep its existing settings.
+            az containerapp job show -g "$STAGING_GROUP" -n "$job" \
+              --query properties.template -o json --only-show-errors |
+              jq -e --arg image "$image" '
+                select([.containers[] | select(.name == "migrate")] | length == 1) |
+                (.containers[] | select(.name == "migrate") | .image) = $image
+              ' > "$template" || return 1
+
+            # The execution API omits settings such as mounted volumes and probes.
+            if jq -e '
+              def has_other_settings($supported):
+                with_entries(select(.key as $key | ($supported | index($key)) == null)) |
+                any(.[]; . != null and . != [] and . != {});
+              has_other_settings(["containers", "initContainers"]) or
+              any(.containers[], .initContainers[]?;
+                has_other_settings(["name", "image", "command", "args", "env", "resources"]))
+            ' "$template" > /dev/null; then
+              echo "Migration job $job requires its saved template. Updating its image before starting." >&2
+              az containerapp job update -g "$STAGING_GROUP" -n "$job" \
+                --container-name migrate --image "$image" --only-show-errors -o none || return 1
+              configured_image=$(az containerapp job show -g "$STAGING_GROUP" -n "$job" \
+                --query 'properties.template.containers[?name==`migrate`].image | [0]' -o tsv --only-show-errors) || return 1
+              if [[ "$configured_image" != "$image" ]]; then
+                echo "::error::Migration job $job did not report the validated image." >&2
+                return 1
+              fi
+              az containerapp job start -g "$STAGING_GROUP" -n "$job" --query name -o tsv --only-show-errors
+              return
             fi
-            az containerapp job start -g "$STAGING_GROUP" -n "$job" --query name -o tsv --only-show-errors
+            az containerapp job start -g "$STAGING_GROUP" -n "$job" \
+              --yaml "$template" --query name -o tsv --only-show-errors
           }
 
           wait_for_migration() {
-            local job=$1 execution=$2 deadline=$3 status
+            local job=$1 execution=$2 image=$3 deadline=$4 status observed_image
             while true; do
               status=$(az containerapp job execution list -g "$STAGING_GROUP" -n "$job" \
                 --query "[?name=='$execution'].properties.status | [0]" -o tsv --only-show-errors) || return 1
               case "$status" in
                 Succeeded)
+                  observed_image=$(az containerapp job execution show -g "$STAGING_GROUP" -n "$job" \
+                    --job-execution-name "$execution" --query 'properties.template.containers[?name==`migrate`].image | [0]' \
+                    -o tsv --only-show-errors) || return 1
+                  if [[ "$observed_image" != "$image" ]]; then
+                    echo "::error::Migration execution $execution did not report the validated image."
+                    return 1
+                  fi
                   printf '%s succeeded\n' "$execution"
                   return 0 ;;
                 Failed|Stopped|Canceled)
@@ -253,7 +313,7 @@ jobs:
 
           for index in "${!executions[@]}"; do
             job="smartlost-stg-${services[$index]}-migrate"
-            if ! wait_for_migration "$job" "${executions[$index]}" "${deadlines[$index]}"; then
+            if ! wait_for_migration "$job" "${executions[$index]}" "${images[$index]}" "${deadlines[$index]}"; then
               echo "::error::The ${services[$index]} migration did not succeed."
               failed=true
             fi
@@ -273,14 +333,20 @@ jobs:
           [[ "$url" =~ ^https://smartlost-stg-web\.[a-z0-9.-]+\.azurecontainerapps\.io$ ]]
 
           http_check() {
-            local path="$1" expected="$2" response="$release/probe-response" status
-            for attempt in 1 2 3; do
-              status=$(curl --silent --show-error --connect-timeout 10 --max-time 60 \
+            local path=$1 expected=$2 max_time=${3:-60} attempts=${4:-3}
+            local response="$release/probe-response" deadline=$((SECONDS + 186))
+            local attempt remaining request_timeout status=000
+            for ((attempt = 1; attempt <= attempts; attempt++)); do
+              remaining=$((deadline - SECONDS))
+              (( remaining > 0 )) || break
+              request_timeout=$((remaining < max_time ? remaining : max_time))
+              status=$(curl --silent --show-error --connect-timeout 10 --max-time "$request_timeout" \
                 --output "$response" --write-out '%{http_code}' "$url$path") || status=000
               if [[ "$status" == "$expected" ]]; then
                 printf '%s returned HTTP %s\n' "$path" "$status"
                 return 0
               fi
+              (( attempt < attempts && SECONDS + 3 < deadline )) || break
               sleep 3
             done
             echo "::error::$path returned HTTP $status, expected $expected."
@@ -289,7 +355,8 @@ jobs:
 
           verify() {
             local config="$1" app name expected latest ready deadline observed
-            http_check /healthz 204 || return 1
+            # Retry a cold ingress promptly within the full readiness window.
+            http_check /healthz 204 8 62 || return 1
             http_check / 200 && grep -q '<title>SmartLost' "$release/probe-response" || return 1
             http_check /api/categories 200 && jq -e 'type == "array"' "$release/probe-response" > /dev/null || return 1
             http_check /api/listings 200 && jq -e '.items | type == "array"' "$release/probe-response" > /dev/null || return 1

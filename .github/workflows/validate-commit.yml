@@ -21,13 +21,17 @@ env:
 
 jobs:
   build-test:
-    name: Build and test (${{ matrix.os }})
+    name: ${{ matrix.suite == 'integration' && 'Integration tests (Linux / Docker)' || format('Build and test ({0})', matrix.os) }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04, windows-2025, macos-15]
+        suite: [unit]
+        include:
+          - os: ubuntu-24.04
+            suite: integration
     defaults:
       run:
         working-directory: source
@@ -35,6 +39,7 @@ jobs:
     steps:
       # Use the event checkout for coverage policy and the selected revision for source.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: matrix.suite == 'unit'
         with:
           path: policy
           persist-credentials: false
@@ -107,10 +112,10 @@ jobs:
         if: steps.projects.outputs.has-projects == 'true'
         run: dotnet build Aset.slnx --no-restore --configuration Release --warnaserror
       - name: Verify formatting and naming
-        if: steps.projects.outputs.has-projects == 'true'
+        if: matrix.suite == 'unit' && steps.projects.outputs.has-projects == 'true'
         run: dotnet format Aset.slnx --no-restore --verify-no-changes --severity info
       - name: Unit tests with Coverlet
-        if: steps.projects.outputs.has-projects == 'true'
+        if: matrix.suite == 'unit' && steps.projects.outputs.has-projects == 'true'
         env:
           UNIT_PROJECTS: ${{ steps.projects.outputs.unit }}
         run: |
@@ -123,7 +128,7 @@ jobs:
               --collect:'XPlat Code Coverage' --settings ../policy/coverage.runsettings
           }
       - name: Enforce overall and changed-line Coverlet coverage
-        if: steps.projects.outputs.production != '[]'
+        if: matrix.suite == 'unit' && steps.projects.outputs.production != '[]'
         env:
           PRODUCTION_PROJECTS: ${{ steps.projects.outputs.production }}
           COVERAGE_BASE: ${{ inputs.coverage-base }}
@@ -317,7 +322,7 @@ jobs:
           }
           Assert-Coverage 'Changed executable line coverage' $changedHits.ToArray()
       - name: Integration tests (Linux / Docker)
-        if: runner.os == 'Linux' && steps.projects.outputs.has-projects == 'true'
+        if: matrix.suite == 'integration' && steps.projects.outputs.has-projects == 'true'
         env:
           INTEGRATION_PROJECTS: ${{ steps.projects.outputs.integration }}
         run: |
@@ -336,26 +341,21 @@ jobs:
       - name: Require nonempty, entirely passing test suites
         if: steps.projects.outputs.has-projects == 'true'
         env:
-          UNIT_PROJECTS: ${{ steps.projects.outputs.unit }}
-          INTEGRATION_PROJECTS: ${{ steps.projects.outputs.integration }}
+          TEST_SUITE: ${{ matrix.suite }}
+          TEST_PROJECTS: ${{ matrix.suite == 'integration' && steps.projects.outputs.integration || steps.projects.outputs.unit }}
         run: |
           $ErrorActionPreference = 'Stop'
-          $suites = @{ unit = @(ConvertFrom-Json $env:UNIT_PROJECTS) }
-          if ($env:RUNNER_OS -eq 'Linux') { $suites.integration = @(ConvertFrom-Json $env:INTEGRATION_PROJECTS) }
-          foreach ($kind in $suites.Keys) {
-            foreach ($project in $suites[$kind]) {
-              $name = [IO.Path]::GetFileNameWithoutExtension($project)
-              $reports = @(if (Test-Path "artifacts/tests/$kind/$name") {
-                Get-ChildItem "artifacts/tests/$kind/$name" -Filter *.trx -File
-              })
-              if ($reports.Count -eq 0) { throw "No test results from $project." }
-              foreach ($report in $reports) {
-                [xml] $trx = Get-Content $report.FullName -Raw
-                $counters = $trx.SelectSingleNode('//*[local-name()="Counters"]')
-                if (!$counters -or [int]$counters.executed -eq 0) { throw "No tests executed in $project." }
-                if ([int]$counters.total -ne [int]$counters.passed) {
-                  throw "All tests must pass; failed, skipped, or inconclusive tests in $project."
-                }
+          foreach ($project in (ConvertFrom-Json $env:TEST_PROJECTS)) {
+            $name = [IO.Path]::GetFileNameWithoutExtension($project)
+            $results = "artifacts/tests/$env:TEST_SUITE/$name"
+            $reports = @(if (Test-Path $results) { Get-ChildItem $results -Filter *.trx -File })
+            if ($reports.Count -eq 0) { throw "No test results from $project." }
+            foreach ($report in $reports) {
+              [xml] $trx = Get-Content $report.FullName -Raw
+              $counters = $trx.SelectSingleNode('//*[local-name()="Counters"]')
+              if (!$counters -or [int]$counters.executed -eq 0) { throw "No tests executed in $project." }
+              if ([int]$counters.total -ne [int]$counters.passed) {
+                throw "All tests must pass; failed, skipped, or inconclusive tests in $project."
               }
             }
           }
@@ -363,7 +363,7 @@ jobs:
         if: ${{ always() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: tests-${{ inputs.revision }}-${{ matrix.os }}
+          name: tests-${{ inputs.revision }}-${{ matrix.os }}${{ matrix.suite == 'integration' && '-integration' || '' }}
           path: source/artifacts/tests/
           if-no-files-found: ignore
           retention-days: 14
@@ -420,6 +420,7 @@ jobs:
         if: hashFiles('source/frontend/package.json') != ''
         run: docker build --target checks frontend
       - name: Build containers, scan images and generate SBOMs
+        id: images
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -455,16 +456,16 @@ jobs:
           }
           $releaseBuild = $env:GITHUB_EVENT_NAME -eq 'push' -and $env:GITHUB_REF -eq 'refs/heads/main'
 
-          function Save-ValidatedImage([string] $Tag, [string] $Name, [string] $ReleaseName) {
+          function Write-ValidatedImageArtifacts([string] $Tag, [string] $Name, [string] $ReleaseName) {
             trivy image --exit-code 1 --severity HIGH,CRITICAL --scanners vuln,secret $Tag
             trivy image --format cyclonedx --output "$output/$Name.sbom.json" $Tag
-            docker save --output "$output/$Name.tar" $Tag
             if ($ReleaseName) {
               $manifest.release[$ReleaseName] = @{
-                archive = "$Name.tar"
                 tag = $Tag
                 image_id = (docker image inspect --format '{{.Id}}' $Tag).Trim()
               }
+            } else {
+              docker save --output "$output/$Name.tar" $Tag
             }
           }
 
@@ -473,22 +474,41 @@ jobs:
             $context = if ($dockerfiles[$index].Directory.Name -eq 'frontend') { 'frontend' } else { '.' }
             docker build --pull --file $dockerfiles[$index].FullName --tag $tag $context
             $releaseName = if ($releaseBuild) { $runtime[$paths[$index]] }
-            Save-ValidatedImage $tag "service-$index" $releaseName
+            Write-ValidatedImageArtifacts $tag "service-$index" $releaseName
           }
           if ($releaseBuild) {
             foreach ($service in @('Auth', 'Listings', 'Matching')) {
               $name = "$($service.ToLowerInvariant())-migrations"
               $tag = "aset-ci/$name`:$sha"
               docker build --pull --target migrations --file "src/Services/$service/SmartLost.${service}Service.Api/Dockerfile" --tag $tag .
-              Save-ValidatedImage $tag $name $name
+              Write-ValidatedImageArtifacts $tag $name $name
             }
             if ($manifest.release.Count -ne 9) { throw 'Expected six runtime and three migration images.' }
           }
           $manifest | ConvertTo-Json -Depth 5 | Set-Content "$output/manifest.json"
+          if ($releaseBuild) {
+            $releaseOutput = 'artifacts/release-containers'
+            New-Item -ItemType Directory -Force $releaseOutput | Out-Null
+            $releaseTags = @($manifest.release.Values | ForEach-Object { $_.tag } | Sort-Object)
+            # Export shared layers once for the six runtime and three migration images.
+            docker save --output "$releaseOutput/images.tar" @releaseTags
+            zstd -1 --rm "$releaseOutput/images.tar"
+            Copy-Item "$output/manifest.json" "$releaseOutput/manifest.json"
+            'release=true' >> $env:GITHUB_OUTPUT
+          }
       - name: Store validated container artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: containers-${{ inputs.revision }}
           path: source/artifacts/containers/
           if-no-files-found: ignore
+          retention-days: 7
+      - name: Store staging release images
+        if: steps.images.outputs.release == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-containers-${{ inputs.revision }}
+          path: source/artifacts/release-containers/
+          compression-level: 0 # The image archive is already compressed with Zstandard.
+          if-no-files-found: error
           retention-days: 7

@@ -9,18 +9,23 @@ uses the remote AI machine.
 
 1. [CI](../.github/workflows/ci.yml) runs the build-and-test jobs alongside the
    workflow and security scans and container builds. Both paths validate the same
-   merge commit. The container artifact includes the six SmartLost application images
-   and three EF migration images, their image IDs and their CycloneDX SBOMs.
+   merge commit. CI exports the six SmartLost application images and three EF migration
+   images in a single shared-layer archive with their validated image IDs. CI retains
+   CycloneDX SBOMs with the container scan artifacts.
 2. After `CI / Required` passes, the [staging workflow](../.github/workflows/deploy-staging.yml)
    checks the current `main` commit and uses the artifact from that same run.
-   It checks the archive image IDs and publishes the images to staging ACR with
-   a commit/run tag. Deployment uses the returned SHA-256 digests.
+   It checks the loaded image IDs and architecture and publishes to staging ACR two
+   images at a time with a commit/run tag. Deployment uses the SHA-256 digests read from ACR.
 3. The workflow previews the rollout with the existing [workload Terraform root](../deploy/azure/workloads/)
    and allows only application image updates. The private Auth, Listings and
-   Matching migration jobs run concurrently against their own databases. The
-   rollout waits for all three executions to succeed.
-4. Terraform applies the reviewed plan. The workflow checks the public website,
-   categories, listings and the Auth endpoint, and verifies the new revisions.
+   Matching migration jobs run concurrently against their own databases. The workflow copies
+   each job's execution template and sets the release image. Jobs that require settings such
+   as mounted volumes keep using their saved template with an updated image. The rollout
+   checks that all three executions succeeded with the expected digests.
+4. Terraform applies the reviewed plan. The workflow retries `/healthz` with an
+   eight-second per-request timeout within a roughly three-minute readiness window.
+   It then checks the public website, categories, listings and Auth endpoint and verifies
+   the new revisions.
    A failed rollout attempts to restore the previous application images and the
    release still fails. Use backward-compatible migrations so both releases can
    run against the resulting schema.
