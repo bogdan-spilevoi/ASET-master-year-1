@@ -47,7 +47,7 @@ environment_id="/subscriptions/$subscription/resourceGroups/$group/providers/Mic
 
 list_apps() {
     az containerapp list --subscription "$subscription" --resource-group "$group" --only-show-errors \
-        --query '[].{id:id,name:name,environment:properties.environmentId || properties.managedEnvironmentId,status:properties.runningStatus,fqdn:properties.configuration.ingress.fqdn}' \
+        --query '[].{id:id,name:name,environment:properties.environmentId || properties.managedEnvironmentId,status:properties.runningStatus,fqdn:properties.configuration.ingress.fqdn,maxReplicas:properties.template.scale.maxReplicas}' \
         --output json |
         jq -ce --arg environment "$environment_id" '
             map(select((.name | startswith("smartlost-stg-"))
@@ -60,6 +60,34 @@ list_apps() {
                 end
             )})
         '
+}
+
+show_status() {
+    local apps name id status limit revisions health replicas
+    apps=$(list_apps)
+    printf 'APP\tAPP STATUS\tREVISION HEALTH\tREPLICAS\tLATEST MAX\n'
+    while IFS=$'\t' read -r name id status limit; do
+        if ! revisions=$(az rest --method get --subscription "$subscription" --only-show-errors \
+            --url "https://management.azure.com$id/revisions?api-version=2025-07-01" |
+            jq -ce '[.value[] | select(.properties.active) | .properties]'); then
+            printf '%s\t%s\tUnknown\t?\t%s\n' "$name" "$status" "$limit"
+            continue
+        fi
+
+        IFS=$'\t' read -r health replicas <<< "$(jq -r '
+            [if length == 0 then "No active revision"
+             elif any(.[]; .healthState == "Unhealthy" or .runningState == "Degraded" or .runningState == "Failed") then "Unhealthy"
+             elif all(.[]; .healthState == "Healthy") then "Healthy"
+             else "Pending" end, (map(.replicas // 0) | add // 0)]
+            | @tsv
+        ' <<< "$revisions")"
+        printf '%s\t%s\t%s\t%s\t%s\n' "$name" "$status" "$health" "$replicas" "$limit"
+
+        if [[ "$limit" =~ ^[0-9]+$ && "$replicas" =~ ^[0-9]+$ ]] && (( replicas > limit )); then
+            printf '%s has more active replicas than its latest revision limit (%s > %s). Check revision health and Container Apps system logs.\n' \
+                "$name" "$replicas" "$limit" >&2
+        fi
+    done < <(jq -r 'sort_by(.name)[] | [.name, .id, (.status // "Unknown"), (.maxReplicas // "?")] | @tsv' <<< "$apps")
 }
 
 wait_for_phase() {
@@ -98,10 +126,7 @@ change_phase() {
 }
 
 case "$operation" in
-    status)
-        printf 'APP\tSTATUS\n'
-        list_apps | jq -r 'sort_by(.name)[] | [.name, (.status // "Unknown")] | @tsv'
-        ;;
+    status) show_status ;;
     start)
         fqdn=$(list_apps | jq -er '
             .[] | select(.name == "smartlost-stg-web") | .fqdn

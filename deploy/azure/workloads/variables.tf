@@ -20,6 +20,13 @@ variable "broker_storage_account_name" {
   type        = string
 }
 
+variable "rabbitmq_small_profile" {
+  description = "Use 0.25 vCPU and 0.5 GiB for RabbitMQ on healthy low-traffic staging."
+  type        = bool
+  default     = false
+  nullable    = false
+}
+
 variable "postgresql_ca_bundle_path" {
   description = "Path to a PEM bundle of the published Azure PostgreSQL root CAs."
   type        = string

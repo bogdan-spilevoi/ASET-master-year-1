@@ -89,8 +89,8 @@ resource "azurerm_container_app" "data" {
     container {
       name    = each.key
       image   = var.images[each.key]
-      cpu     = each.key == "rabbitmq" ? 0.5 : 0.25
-      memory  = each.key == "rabbitmq" ? "1Gi" : "0.5Gi"
+      cpu     = each.key == "rabbitmq" && !var.rabbitmq_small_profile ? 0.5 : 0.25
+      memory  = each.key == "rabbitmq" && !var.rabbitmq_small_profile ? "1Gi" : "0.5Gi"
       command = each.key == "redis" ? ["/bin/sh", "-euc"] : null
       args = each.key == "redis" ? [<<-SH
         umask 077

@@ -5,6 +5,9 @@ vault_name                  = "<staging-key-vault-name>"
 broker_storage_account_name = "<unique-storage-account>"
 postgresql_ca_bundle_path    = "/absolute/path/to/azure-postgresql-ca.pem"
 
+# Use the smaller broker only after confirming durable storage and restart health.
+# rabbitmq_small_profile = true
+
 # Enable the Auth email worker once both SMTP secrets exist in Key Vault.
 # smtp = {
 #   host         = "smtp.example.com"

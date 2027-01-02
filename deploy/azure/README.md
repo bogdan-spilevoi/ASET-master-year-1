@@ -213,6 +213,33 @@ the registry, storage and other infrastructure stay provisioned and can still
 incur charges. RabbitMQ keeps its Azure Files data. Redis starts with an empty
 cache and fresh rate-limit counters.
 
+## Reduce idle Container Apps costs
+
+In Cost Analysis, filter to Azure Container Apps and group by resource
+and meter. Use the actual CPU and memory meters to compare idle and active
+costs. The demo status command reports active revision health and replica
+counts alongside each app's state. Investigate sustained replica counts
+above the configured limit, even when the app reports Running. Azure can
+briefly pre-warm extra replicas during maintenance.
+[Container Apps billing](https://learn.microsoft.com/azure/container-apps/billing) ·
+[Container Apps scaling](https://learn.microsoft.com/azure/container-apps/scale-app)
+
+For low traffic, start with the [outbox](#scale-outbox-workers-to-zero) and
+[Matching](#scale-matching-to-zero) wake-up rules. Keep the broker and Redis
+running while validating those rules. Redis also holds rate-limit counters
+used by the public APIs.
+
+Once RabbitMQ has one healthy replica, intact durable storage, and a
+verified restart, set `rabbitmq_small_profile = true` in the workload
+inputs to try 0.25 vCPU and 0.5 GiB. Keep the same setting in GitHub's
+`STAGING_TFVARS_JSON` after applying the operator plan. Verify queue
+depth, memory use, broker alarms, and publishing and consumption before
+keeping the smaller size. Restore the default profile if the broker
+restarts, alarms, or falls behind. If the running replica's storage is
+missing startup metadata, recover and verify the durable data before
+rolling out another broker revision.
+[RabbitMQ backups and recovery](https://www.rabbitmq.com/docs/backup)
+
 ## Scale outbox workers to zero
 
 Azure polls PostgreSQL for work every 15 seconds when an outbox worker is
