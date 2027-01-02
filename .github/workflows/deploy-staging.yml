@@ -196,28 +196,71 @@ jobs:
             echo 'A newer revision of main superseded this release before migrations.'
             exit 0
           fi
-          for service in auth listings matching; do
-            job="smartlost-stg-$service-migrate"
-            image=$(jq -er --arg n "$service-migrations" '.images[$n]' "$release/release.json")
-            az containerapp job update -g "$STAGING_GROUP" -n "$job" --container-name migrate --image "$image" --only-show-errors -o none
-            [[ "$(az containerapp job show -g "$STAGING_GROUP" -n "$job" --query 'properties.template.containers[?name==`migrate`].image | [0]' -o tsv --only-show-errors)" == "$image" ]]
-            execution=$(az containerapp job start -g "$STAGING_GROUP" -n "$job" --query name -o tsv --only-show-errors)
-            [[ -n "$execution" ]]
-            deadline=$((SECONDS + 360))
-            until (( SECONDS >= deadline )); do
+          start_migration() {
+            local job=$1 image=$2 configured_image
+            az containerapp job update -g "$STAGING_GROUP" -n "$job" --container-name migrate --image "$image" --only-show-errors -o none || return 1
+            configured_image=$(az containerapp job show -g "$STAGING_GROUP" -n "$job" \
+              --query 'properties.template.containers[?name==`migrate`].image | [0]' -o tsv --only-show-errors) || return 1
+            if [[ "$configured_image" != "$image" ]]; then
+              echo "::error::Migration job $job did not report the validated image." >&2
+              return 1
+            fi
+            az containerapp job start -g "$STAGING_GROUP" -n "$job" --query name -o tsv --only-show-errors
+          }
+
+          wait_for_migration() {
+            local job=$1 execution=$2 deadline=$3 status
+            while true; do
               status=$(az containerapp job execution list -g "$STAGING_GROUP" -n "$job" \
-                --query "[?name=='$execution'].properties.status | [0]" -o tsv --only-show-errors)
+                --query "[?name=='$execution'].properties.status | [0]" -o tsv --only-show-errors) || return 1
               case "$status" in
-                Succeeded) break ;;
+                Succeeded)
+                  printf '%s succeeded\n' "$execution"
+                  return 0 ;;
                 Failed|Stopped|Canceled)
                   echo "::error::Migration execution $execution ended with $status."
-                  exit 1 ;;
+                  return 1 ;;
               esac
+              if (( SECONDS >= deadline )); then
+                echo "::error::Migration execution $execution timed out."
+                return 1
+              fi
               sleep 8
             done
-            [[ "${status:-}" == Succeeded ]] || { echo "::error::Migration execution $execution timed out."; exit 1; }
-            printf '%s succeeded\n' "$execution"
+          }
+
+          services=(auth listings matching)
+          images=()
+          for service in "${services[@]}"; do
+            image=$(jq -er --arg n "$service-migrations" '.images[$n] | select(type == "string" and test("@sha256:[0-9a-f]{64}$"))' "$release/release.json")
+            images+=("$image")
           done
+
+          # Azure runs each execution against its own service database.
+          executions=()
+          deadlines=()
+          failed=false
+          for index in "${!services[@]}"; do
+            job="smartlost-stg-${services[$index]}-migrate"
+            if ! execution=$(start_migration "$job" "${images[$index]}") || [[ -z "$execution" ]]; then
+              echo "::error::Could not start migration job $job."
+              failed=true
+              break
+            fi
+            executions+=("$execution")
+            deadlines+=("$((SECONDS + 360))")
+          done
+
+          for index in "${!executions[@]}"; do
+            job="smartlost-stg-${services[$index]}-migrate"
+            if ! wait_for_migration "$job" "${executions[$index]}" "${deadlines[$index]}"; then
+              echo "::error::The ${services[$index]} migration did not succeed."
+              failed=true
+            fi
+          done
+          if [[ "$failed" == true ]]; then
+            exit 1
+          fi
           echo 'complete=true' >> "$GITHUB_OUTPUT"
 
       - name: Apply workload plan and verify the release

@@ -370,7 +370,7 @@ jobs:
 
   security:
     name: Security and container artifacts
-    needs: build-test
+    # Builds its own artifacts. CI / Required waits for both validation jobs.
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     defaults:

@@ -898,10 +898,10 @@ The configured workflows are:
   Target selection also checks service communication document presence and requires
   diagram updates or review notes alongside affected service changes. This read-only
   check never generates or commits documentation.
-- [Validate commit](.github/workflows/validate-commit.yml): builds, checks formatting/analyzers,
-  and runs unit tests on Linux, Windows and macOS for `Aset.slnx`; runs integration tests on Linux; then runs
-  workflow/security scans and builds/scans Dockerfiles under `src/Services` and `deploy/kubernetes/images`, retaining image archives
-  and SBOMs.
+- [Validate commit](.github/workflows/validate-commit.yml) builds and checks
+  `Aset.slnx` on Linux, Windows and macOS, with integration tests on Linux. Workflow and
+  security scans and container builds run alongside the build-and-test jobs. CI retains
+  the scanned image archives and SBOMs.
 
 The workflow executes these exact commands once projects exist (run from the repository root):
 
@@ -968,8 +968,10 @@ It requires an up-to-date PR, an independent approval, resolved discussions and 
 and blocks force-push/deletion. An administrator must complete [GitHub setup](docs/GITHUB_SETUP.md).
 The [Azure staging workflow](docs/DEPLOYMENT.md) deploys the validated `main`
 commit after `CI / Required` passes when the staging environment, Azure identity
-and deployment switch are configured. The reusable deploy job uses the GitHub
-`staging` environment secrets for Azure OIDC login. No README-writing workflow is configured.
+and deployment switch are configured. It runs the Auth, Listings, and Matching
+database migrations concurrently and waits for all three before rollout. The
+reusable deploy job uses the GitHub `staging` environment secrets for Azure OIDC
+login. No README-writing workflow is configured.
 
 ## Development conventions
 

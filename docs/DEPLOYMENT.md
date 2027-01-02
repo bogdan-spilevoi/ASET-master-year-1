@@ -7,16 +7,18 @@ uses the remote AI machine.
 
 ## What runs on main
 
-1. [CI](../.github/workflows/ci.yml) builds, tests and scans the merge commit. The
-   container artifact includes the six SmartLost application images and three EF
-   migration images, their image IDs and their CycloneDX SBOMs.
+1. [CI](../.github/workflows/ci.yml) runs the build-and-test jobs alongside the
+   workflow and security scans and container builds. Both paths validate the same
+   merge commit. The container artifact includes the six SmartLost application images
+   and three EF migration images, their image IDs and their CycloneDX SBOMs.
 2. After `CI / Required` passes, the [staging workflow](../.github/workflows/deploy-staging.yml)
    checks the current `main` commit and uses the artifact from that same run.
    It checks the archive image IDs and publishes the images to staging ACR with
    a commit/run tag. Deployment uses the returned SHA-256 digests.
 3. The workflow previews the rollout with the existing [workload Terraform root](../deploy/azure/workloads/)
-   and allows only application image updates. It then runs the existing private
-   Auth, Listings and Matching migration jobs and waits for each to succeed.
+   and allows only application image updates. The private Auth, Listings and
+   Matching migration jobs run concurrently against their own databases. The
+   rollout waits for all three executions to succeed.
 4. Terraform applies the reviewed plan. The workflow checks the public website,
    categories, listings and the Auth endpoint, and verifies the new revisions.
    A failed rollout attempts to restore the previous application images and the
