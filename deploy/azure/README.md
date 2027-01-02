@@ -213,6 +213,33 @@ the registry, storage and other infrastructure stay provisioned and can still
 incur charges. RabbitMQ keeps its Azure Files data. Redis starts with an empty
 cache and fresh rate-limit counters.
 
+## Reduce idle Container Apps costs
+
+In Cost Analysis, filter to Azure Container Apps and group by resource
+and meter. Use the actual CPU and memory meters to compare idle and active
+costs. The demo status command reports active revision health and replica
+counts alongside each app's state. Investigate sustained replica counts
+above the configured limit, even when the app reports Running. Azure can
+briefly pre-warm extra replicas during maintenance.
+[Container Apps billing](https://learn.microsoft.com/azure/container-apps/billing) ·
+[Container Apps scaling](https://learn.microsoft.com/azure/container-apps/scale-app)
+
+For low traffic, start with the [outbox](#scale-outbox-workers-to-zero) and
+[Matching](#scale-matching-to-zero) wake-up rules. Keep the broker and Redis
+running while validating those rules. Redis also holds rate-limit counters
+used by the public APIs.
+
+Once RabbitMQ has one healthy replica, intact durable storage, and a
+verified restart, set `rabbitmq_small_profile = true` in the workload
+inputs to try 0.25 vCPU and 0.5 GiB. Keep the same setting in GitHub's
+`STAGING_TFVARS_JSON` after applying the operator plan. Verify queue
+depth, memory use, broker alarms, and publishing and consumption before
+keeping the smaller size. Restore the default profile if the broker
+restarts, alarms, or falls behind. If the running replica's storage is
+missing startup metadata, recover and verify the durable data before
+rolling out another broker revision.
+[RabbitMQ backups and recovery](https://www.rabbitmq.com/docs/backup)
+
 ## Scale outbox workers to zero
 
 Azure polls PostgreSQL for work every 15 seconds when an outbox worker is
@@ -315,6 +342,8 @@ so subsequent platform plans retain the identity and role assignments.
 {
   "github_staging_cd": {
     "repository": "<github-owner>/<github-repository>",
+    "repository_owner_id": "<github-owner-id>",
+    "repository_id": "<github-repository-id>",
     "state_container_id": "/subscriptions/<subscription-id>/resourceGroups/<state-resource-group>/providers/Microsoft.Storage/storageAccounts/<state-account>/blobServices/default/containers/<state-container>",
     "enable_environment_federation": false
   }
@@ -327,5 +356,21 @@ to retrieve the client ID. After a GitHub admin has restricted the `staging`
 environment to `main`, set `enable_environment_federation` to `true`, review the
 new platform plan and apply it. Apply outstanding Azure Files storage networking
 changes through the workload Terraform root before enabling image-only releases.
+
+For a repository using immutable GitHub OIDC subjects, provide both numeric IDs
+in the platform inputs. GitHub lists them with the current repository name:
+
+```sh
+gh api repos/OWNER/REPOSITORY --jq '{owner_id: .owner.id, repository_id: .id}'
+```
+
+The credential uses
+`repo:OWNER@OWNER-ID/REPO@REPO-ID:environment:staging`. Repositories
+using the legacy subject format omit both IDs. For `AADSTS700213`,
+compare the subject, issuer and audience in the `azure/login` log
+with the staging identity's federated credential. Keep the GitHub environment
+restricted to `main` when updating the Azure trust.
+[GitHub OIDC subject formats](https://docs.github.com/en/actions/reference/security/oidc#immutable-subject-claims) ·
+[Microsoft Entra subject matching](https://learn.microsoft.com/en-us/entra/identity-platform/reference-breaking-changes)
 
 [Release and GitHub Actions activation requirements](../../docs/DEPLOYMENT.md)

@@ -36,7 +36,10 @@ changes use the [manual Terraform procedure](../deploy/azure/README.md).
    to staging ACR, the existing application and migration resources, and
    `workloads.tfstate`. After the GitHub branch restriction is configured,
    enable `github_staging_cd.enable_environment_federation` in the platform
-   inputs and apply a plan that adds the GitHub `staging` trust. [Azure OIDC setup](https://learn.microsoft.com/en-us/azure/developer/github/connect-from-azure-openid-connect)
+   inputs and apply a plan that adds the GitHub `staging` trust. Supply both
+   numeric GitHub IDs when the repository uses immutable OIDC subjects.
+   [Staging identity inputs](../deploy/azure/README.md#prepare-the-github-deployment-identity) ·
+   [Azure OIDC setup](https://learn.microsoft.com/en-us/azure/developer/github/connect-from-azure-openid-connect)
 3. Add the following settings to the GitHub `staging` environment. In the
    Terraform input JSON, preserve the current workload configuration including
    SMTP. The workflow fills in the image digests and the CA file path.

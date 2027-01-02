@@ -2,6 +2,8 @@ variable "github_staging_cd" {
   description = "Prepare staging CD access, then enable federation after the GitHub staging environment is restricted to main."
   type = object({
     repository                    = string
+    repository_owner_id           = optional(string)
+    repository_id                 = optional(string)
     state_container_id            = string
     enable_environment_federation = optional(bool, false)
   })
@@ -10,14 +12,26 @@ variable "github_staging_cd" {
   validation {
     condition = var.github_staging_cd == null ? true : (
       can(regex("^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$", var.github_staging_cd.repository)) &&
-      can(regex("^/subscriptions/[^/]+/resourceGroups/[^/]+/providers/Microsoft.Storage/storageAccounts/[^/]+/blobServices/default/containers/[^/]+$", var.github_staging_cd.state_container_id))
+      can(regex("^/subscriptions/[^/]+/resourceGroups/[^/]+/providers/Microsoft.Storage/storageAccounts/[^/]+/blobServices/default/containers/[^/]+$", var.github_staging_cd.state_container_id)) &&
+      (
+        (var.github_staging_cd.repository_owner_id == null && var.github_staging_cd.repository_id == null) ||
+        (can(regex("^[1-9][0-9]*$", var.github_staging_cd.repository_owner_id)) &&
+        can(regex("^[1-9][0-9]*$", var.github_staging_cd.repository_id)))
+      )
     )
-    error_message = "Use an owner/repository name and the Azure resource ID of the staging state container."
+    error_message = "Use an owner/repository name, the staging state container resource ID, and both numeric GitHub IDs when using immutable subjects."
   }
 }
 
 locals {
   github_staging_cd = var.github_staging_cd == null ? {} : { staging = var.github_staging_cd }
+  github_staging_oidc_repository = {
+    for name, config in local.github_staging_cd : name => config.repository_owner_id == null ? config.repository : format(
+      "%s@%s/%s@%s",
+      split("/", config.repository)[0], config.repository_owner_id,
+      split("/", config.repository)[1], config.repository_id
+    )
+  }
   github_staging_targets = {
     web              = "containerApps/smartlost-stg-web"
     auth             = "containerApps/smartlost-stg-auth"
@@ -54,7 +68,7 @@ resource "azurerm_federated_identity_credential" "github_staging" {
   user_assigned_identity_id = azurerm_user_assigned_identity.github_staging[each.key].id
   audience                  = ["api://AzureADTokenExchange"]
   issuer                    = "https://token.actions.githubusercontent.com"
-  subject                   = "repo:${each.value.repository}:environment:staging"
+  subject                   = "repo:${local.github_staging_oidc_repository[each.key]}:environment:staging"
 }
 
 resource "azurerm_role_definition" "github_staging_release" {
