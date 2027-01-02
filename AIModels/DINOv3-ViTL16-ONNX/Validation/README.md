@@ -25,10 +25,11 @@ conda create --prefix .tools/dinov3-export python=3.11 pip -y
 ```
 
 Skip environment creation if it already exists. [requirements.txt](requirements.txt)
-pins direct dependencies; [requirements-reference.lock.txt](requirements-reference.lock.txt)
-records current installed package versions used on this Mac, including Transformers
-5.19.0 and updated Hub/tokenizer dependencies. Earlier run reports retain their
-original environment under ignored artifacts. Native package availability
+pins direct dependencies. [requirements-reference.lock.txt](requirements-reference.lock.txt)
+pins the validation environment, including Transformers 5.25.0, the first release
+with the fix for [CVE-2026-145808](https://nvd.nist.gov/vuln/detail/CVE-2026-145808).
+The lock also pins the required Hub and kernels dependencies. Earlier run reports retain
+their original dependency versions under ignored artifacts. Native package availability
 on other operating systems must be checked separately.
 
 ## Generate reference arrays
@@ -49,7 +50,7 @@ loading inference. It discovers image extensions recursively and skips non-image
 files such as `manifest.csv`; the CSV checksum is recorded when present. Each image
 failure is recorded, and any failure produces exit code 1.
 
-The processor uses `AutoImageProcessor` with `use_fast=True` and `local_files_only=True`.
+The processor uses `AutoImageProcessor` with `backend="torchvision"` and `local_files_only=True`.
 Pillow decodes and converts images to RGB without explicit EXIF transpose or ICC
 transformation. CPU float32 ONNX inference requests `pooler_output`; the session is
 loaded once, with sequential execution and one intra/inter-op thread.
@@ -243,7 +244,7 @@ The CI-pinned Trivy 0.74.0 filesystem scan exited 0 with no HIGH/CRITICAL vulner
 or misconfiguration findings using the workflow's scanners and severity gate. Its local
 report is `artifacts/validation/trivy-dependencies-2026-10-13.json`. This verifies that
 security step locally, not a complete hosted CI/container run. Historical 4.57.6 processor
-source links explain the original parity implementation; new validation uses 5.19.0.
+source links explain the original parity implementation. This recorded run used 5.19.0.
 
 ### Recorded comparison and test results
 

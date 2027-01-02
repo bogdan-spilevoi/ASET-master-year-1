@@ -71,7 +71,7 @@ def main():
     # Record all installed packages, not just the direct reference requirements.
     with (output_dir / "requirements-reference.lock.txt").open("w", encoding="utf-8") as packages:
         subprocess.run([sys.executable, "-m", "pip", "list", "--format=freeze"], stdout=packages, check=True)
-    processor = AutoImageProcessor.from_pretrained(model_dir, local_files_only=True, use_fast=True)
+    processor = AutoImageProcessor.from_pretrained(model_dir, local_files_only=True, backend="torchvision")
     options = ort.SessionOptions()
     options.intra_op_num_threads = 1
     options.inter_op_num_threads = 1
