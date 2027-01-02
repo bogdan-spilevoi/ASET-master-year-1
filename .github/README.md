@@ -36,8 +36,9 @@ notes. The check validates presence and a document diff, not the diagram's meani
 reviewers must verify accuracy. It uses the same candidate/baseline as coverage on
 PR, main-push, merge-group and manual runs and never writes documentation.
 
-Each revision builds and runs unit tests on Linux, Windows and macOS; integration tests run on
-Linux with Docker available. Tests must provision isolated dependencies and clean them up.
+Each revision builds and runs unit tests on Linux, Windows and macOS. A separate Linux job
+builds the solution and runs the Docker-backed integration tests alongside those jobs. Tests
+must provision isolated dependencies and clean them up.
 The standalone [AI solution](../AIModels/README.md), `AIModels/AIModels.slnx`,
 is excluded from CI project inventory, restore/build/format/CLI checks and tests.
 Microservices, libraries and their tests must belong to `Aset.slnx`; project name and
@@ -51,13 +52,15 @@ bootstrap state; once production code exists, both unit and integration suites a
 Workflow lint and security scans still run in bootstrap. Trivy has no dependency/manifests to
 assess until those files exist.
 
-TRX and Coverlet Cobertura reports are retained as `tests-<commit>-<OS>` for 14 days. If Dockerfiles
-exist, scanned image archives, CycloneDX SBOMs and a manifest mapping the commit to Dockerfiles
-are retained as `containers-<commit>` for 7 days. Packaging builds the service and infrastructure
-images from the repository root and builds the Angular/Nginx image with `frontend/` as its
-context. On a push to `main`, CI also builds and scans the three database migration
-images. Staging deployment reads that same run's artifact after the required gate passes.
-The final aggregate gate is unchanged by individual job or matrix names.
+TRX and Coverlet Cobertura reports are retained as `tests-<commit>-<OS>` for 14 days. The Linux
+integration artifact uses the `-integration` suffix. When Dockerfiles exist, `containers-<commit>`
+retains the CycloneDX SBOMs, Dockerfile manifest and image archives outside the staging bundle
+for 7 days. Packaging uses the repository root as the context for service and infrastructure
+images and `frontend/` for the Angular/Nginx image.
+On a push to `main`, CI also builds and scans three migration images and bundles them with the
+six release application images in `release-containers-<commit>` for 7 days. The Zstandard
+archive stores shared image layers once. Staging downloads it from the same run after
+the required gate passes.
 
 ## Coverlet coverage and test gates
 
