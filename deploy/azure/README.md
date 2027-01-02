@@ -315,6 +315,8 @@ so subsequent platform plans retain the identity and role assignments.
 {
   "github_staging_cd": {
     "repository": "<github-owner>/<github-repository>",
+    "repository_owner_id": "<github-owner-id>",
+    "repository_id": "<github-repository-id>",
     "state_container_id": "/subscriptions/<subscription-id>/resourceGroups/<state-resource-group>/providers/Microsoft.Storage/storageAccounts/<state-account>/blobServices/default/containers/<state-container>",
     "enable_environment_federation": false
   }
@@ -327,5 +329,21 @@ to retrieve the client ID. After a GitHub admin has restricted the `staging`
 environment to `main`, set `enable_environment_federation` to `true`, review the
 new platform plan and apply it. Apply outstanding Azure Files storage networking
 changes through the workload Terraform root before enabling image-only releases.
+
+For a repository using immutable GitHub OIDC subjects, provide both numeric IDs
+in the platform inputs. GitHub lists them with the current repository name:
+
+```sh
+gh api repos/OWNER/REPOSITORY --jq '{owner_id: .owner.id, repository_id: .id}'
+```
+
+The credential uses
+`repo:OWNER@OWNER-ID/REPO@REPO-ID:environment:staging`. Repositories
+using the legacy subject format omit both IDs. For `AADSTS700213`,
+compare the subject, issuer and audience in the `azure/login` log
+with the staging identity's federated credential. Keep the GitHub environment
+restricted to `main` when updating the Azure trust.
+[GitHub OIDC subject formats](https://docs.github.com/en/actions/reference/security/oidc#immutable-subject-claims) ·
+[Microsoft Entra subject matching](https://learn.microsoft.com/en-us/entra/identity-platform/reference-breaking-changes)
 
 [Release and GitHub Actions activation requirements](../../docs/DEPLOYMENT.md)
